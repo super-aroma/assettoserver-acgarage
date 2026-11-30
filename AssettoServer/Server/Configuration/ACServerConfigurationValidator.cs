@@ -36,6 +36,7 @@ public class ACServerConfigurationValidator : AbstractValidator<ACServerConfigur
                 aiParams.RuleFor(ai => ai.CarSpecificOverrides).NotNull();
                 aiParams.RuleFor(ai => ai.AiBehaviorUpdateIntervalHz).GreaterThan(0);
                 aiParams.RuleFor(ai => ai.LaneCountSpecificOverrides).NotNull();
+                aiParams.RuleFor(ai => ai.YieldToPlayers).NotNull();
                 aiParams.RuleFor(ai => ai.FollowingModel).IsInEnum();
                 aiParams.RuleFor(ai => ai.Acc).NotNull().ChildRules(acc =>
                 {

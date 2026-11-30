@@ -47,6 +47,22 @@ Command line options:
 
 Admin commands for testing traffic: `/where` (your position and the nearest AI spline point), `/tp <x> <z> [km/h]`, `/tppt <point> [km/h]`, `/tpramp [n] [km/h]` (list of on-ramps or teleport ahead of one), `/tpzone <segment> [km/h]`.
 
+## Yielding to players (ACGarage)
+
+Added on top of the fork: an AI car in a passing lane with a player close behind speeds up a little and moves over to the slow lane once there is a safe gap, indicating first. Cars already in the slow lane and slow drivers don't react. On by default, options are in `AiParams.YieldToPlayers` of `extra_cfg.yml`:
+
+```yaml
+AiParams:
+  YieldToPlayers:
+    Enabled: true
+    TimeGapSeconds: 1.5      # a player closer than this (s at its speed) presses the car
+    MinSecondsBehind: 1      # for this long before the car reacts
+    SpeedBoostPercent: 0.08  # 8% faster while yielding
+    IncentiveMs2: 1          # extra lane change advantage towards the slow lane
+```
+
+It is part of the lane change logic, so it is off whenever `LaneChanges` is off. With `--ai-trace` the events are `yield_start` and `yield_end`.
+
 ## Limitations
 
 Tested on SRP only: a highway with left-hand traffic, no intersections. City maps and two-way traffic were not tested.

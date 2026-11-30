@@ -321,6 +321,8 @@ public partial class AiParams : ObservableObject
     public AccParams Acc { get; set; } = new();
     [YamlMember(Description = "AI lane changes (fork, MOBIL on top of the Acc following model). Requires FollowingModel: Acc. Enabled by default (fork), also by the --ai-lane-changes command line option, --ai-vanilla turns it off")]
     public LaneChangeParams LaneChanges { get; set; } = new();
+    [YamlMember(Description = "AI cars yield to players (ACGarage): a car in a passing lane with a player close behind speeds up a little and moves over to the slow lane once there is a safe gap, indicating first (LaneChanges.MinIndicatorSeconds). Requires LaneChanges")]
+    public YieldParams YieldToPlayers { get; set; } = new();
     [YamlMember(Description = "AI merges (fork): cars of lanes that run into each other (on-ramps, exits, overlapping lanes) see each other and merge in turns, plus spawning on on-ramps near players. Requires FollowingModel: Acc. Enabled by default (fork), also by the --ai-merges command line option, --ai-vanilla turns it off")]
     public MergeParams Merges { get; set; } = new();
     [YamlMember(Description = "AI incidents (fork): reaction to collisions by impact speed, going around stopped obstacles (needs LaneChanges). Requires FollowingModel: Acc. Enabled by default (fork), also by the --ai-incidents command line option, --ai-vanilla turns it off")]
@@ -645,6 +647,33 @@ public class LaneChangeParams
     public float CancelCooldownSeconds { get; set; } = 1.0f;
     [YamlMember(Description = "Both lanes must continue without junctions and lane count changes for the lane change length plus this (m)")]
     public float ClearanceMeters { get; set; } = 30.0f;
+}
+
+[UsedImplicitly(ImplicitUseKindFlags.Assign, ImplicitUseTargetFlags.WithMembers)]
+public class YieldParams
+{
+    [YamlMember(Description = "Enable yielding to players")]
+    public bool Enabled { get; set; } = true;
+    [YamlMember(Description = "A player behind in the same lane presses the car when its gap is shorter than this, in seconds at the player speed")]
+    public float TimeGapSeconds { get; set; } = 1.5f;
+    [YamlMember(Description = "The gap that counts as pressing is never shorter than this (m), so it also works in slow traffic")]
+    public float MinGapMeters { get; set; } = 8.0f;
+    [YamlMember(Description = "The gap that counts as pressing is never longer than this (m), also the distance the car looks back for a player")]
+    public float MaxGapMeters { get; set; } = 60.0f;
+    [YamlMember(Description = "The player must drive at least this share of the speed of the AI car. A player falling back is not pressing")]
+    public float MinPlayerSpeedRatio { get; set; } = 0.95f;
+    [YamlMember(Description = "The player must stay this close for this long before the car reacts (s)")]
+    public float MinSecondsBehind { get; set; } = 1.0f;
+    [YamlMember(Description = "The car keeps yielding for this long after the player is no longer pressing (s), so a lane change that has started is finished")]
+    public float HoldSeconds { get; set; } = 4.0f;
+    [YamlMember(Description = "While yielding the desired speed is higher by this share. 0.08 = 8% faster. 0 = no speeding up")]
+    public float SpeedBoostPercent { get; set; } = 0.08f;
+    [YamlMember(Description = "While yielding a lane change towards the slow lane gets this much extra advantage, away from it this much less (m/s^2). The safety checks of LaneChanges still apply")]
+    public float IncentiveMs2 { get; set; } = 1.0f;
+    [YamlMember(Description = "Slow drivers (Acc.SlowDriverShare) yield too. false = they keep their lane and queues form behind them")]
+    public bool IncludeSlowDrivers { get; set; } = false;
+    [YamlMember(Description = "Aggressive drivers (LaneChanges.AggressiveDriverShare) yield too")]
+    public bool IncludeAggressiveDrivers { get; set; } = true;
 }
 
 [UsedImplicitly(ImplicitUseKindFlags.Assign, ImplicitUseTargetFlags.WithMembers)]
