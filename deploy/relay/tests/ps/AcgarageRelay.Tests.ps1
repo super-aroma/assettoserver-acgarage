@@ -277,7 +277,8 @@ Describe 'Invoke-NativeCommand' {
         if ($null -eq $sh) { Set-ItResult -Skipped -Because 'no sh'; return }
         $r = Invoke-NativeCommand -FilePath $sh.Source -ArgumentList @('-c', 'echo out; echo err 1>&2; exit 3')
         $r.ExitCode | Should -Be 3
-        $r.Output -join ',' | Should -Be 'out,err'
+        # stdout and stderr are separate pipes: their order in the merged output is not fixed
+        ($r.Output | Sort-Object) -join ',' | Should -Be 'err,out'
     }
 }
 

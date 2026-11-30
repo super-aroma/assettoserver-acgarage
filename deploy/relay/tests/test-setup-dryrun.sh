@@ -284,6 +284,43 @@ setup "$R16" --endpoint 198.51.100.10
 expect_ne "[uninstall] a new setup makes new keys" "$(cat "$R16/etc/acgarage-relay/keys/server.key")" "$OLD_KEY"
 setup "$R13" --uninstall
 if grep -q keep-me "$R13/etc/wireguard/wg0.conf"; then pass "[uninstall] foreign wg0.conf left alone"; else fail "[uninstall] foreign wg0.conf deleted"; fi
+expect_not_contains "[uninstall] foreign wg0 tunnel is not stopped" "$OUT" "systemctl disable"
+expect_contains "[uninstall] says the foreign tunnel keeps running" "$OUT" "wg-quick@wg0 is left running"
+
+echo "# 17. --uninstall on a real install (ROOT empty), system commands stubbed"
+# A real run has ROOT="" (files at their real paths). The paths point into a temp dir here and
+# systemctl / ip / wg-quick / iptables are stubs, so nothing on this machine changes.
+R17=$TMP/r17
+setup "$R17" --endpoint 198.51.100.10
+STUB_LOG=$TMP/r17-stub.log
+: >"$STUB_LOG"
+set +e
+# shellcheck disable=SC2016  # the script for bash -c expands its own variables
+OUT=$(env -u SUDO_USER ACGRELAY_IPTABLES="$FAKE_IPT" FAKE_IPT_LOG="$STUB_LOG" bash -c '
+    set -euo pipefail
+    source "$1"
+    r=$2 log=$3
+    systemctl() { echo "systemctl $*" >>"$log"; }
+    ip() { echo "ip $*" >>"$log"; }
+    wg-quick() { echo "wg-quick $*" >>"$log"; }
+    DRY_RUN=0 ROOT="" WG_IF=wg0
+    CONF_DIR=$r/etc/acgarage-relay WG_CONF=$r/etc/wireguard/wg0.conf RULES_SCRIPT=$r/etc/acgarage-relay/relay-rules.sh
+    SYSCTL_CONF=$r/etc/sysctl.d/99-acgarage-relay.conf STATUS_CMD=$r/usr/local/sbin/acgarage-relay-status
+    PREV_CLIENT_DIR=$r/root/acgarage-relay PREV_WG_PORT=51820 PREV_GAME_PORTS=9600 PREV_HTTP_PORTS=8081
+    # relay-rules.sh reads its settings from here
+    export ACGRELAY_CONF=$CONF_DIR/relay.conf ACGRELAY_PUB_IF=eth0
+    uninstall_relay
+' _ "$SETUP" "$R17" "$STUB_LOG" 2>&1)
+RC=$?
+set -e
+expect_eq "[real uninstall] exit code 0" "$RC" 0
+expect_contains "[real uninstall] finishes with the manual steps" "$OUT" "Done. Still to do by hand"
+for f in etc/acgarage-relay etc/wireguard/wg0.conf etc/sysctl.d/99-acgarage-relay.conf \
+         usr/local/sbin/acgarage-relay-status root/acgarage-relay; do
+    if [[ -e $R17/$f ]]; then fail "[real uninstall] /$f removed"; else pass "[real uninstall] /$f removed"; fi
+done
+expect_contains "[real uninstall] stops the relay tunnel" "$(cat "$STUB_LOG")" "systemctl disable --now wg-quick@wg0"
+expect_contains "[real uninstall] removes the iptables jumps" "$(cat "$STUB_LOG")" "-D INPUT -j ACGRELAY-INPUT"
 
 echo "setup dry-run: $PASS passed, $FAIL failed"
 (( FAIL == 0 ))

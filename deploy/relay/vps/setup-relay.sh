@@ -437,11 +437,16 @@ RULES
 uninstall_relay() {
     local f
     info "Removing the acgarage relay."
-    if (( DRY_RUN )) || systemctl cat wg-quick@"$WG_IF" >/dev/null 2>&1; then
-        run systemctl disable --now wg-quick@"$WG_IF" || true
-    fi
-    if (( ! DRY_RUN )) && ip link show "$WG_IF" >/dev/null 2>&1 && [[ -f $WG_CONF ]] && grep -qF "$MARKER" "$WG_CONF"; then
-        wg-quick down "$WG_IF" || true
+    # Only stop the tunnel when it is ours: the VPS may run an unrelated wg0
+    if [[ -f $ROOT$WG_CONF ]] && grep -qF "$MARKER" "$ROOT$WG_CONF"; then
+        if (( DRY_RUN )) || systemctl cat wg-quick@"$WG_IF" >/dev/null 2>&1; then
+            run systemctl disable --now wg-quick@"$WG_IF" || true
+        fi
+        if (( ! DRY_RUN )) && ip link show "$WG_IF" >/dev/null 2>&1; then
+            wg-quick down "$WG_IF" || true
+        fi
+    elif [[ -f $ROOT$WG_CONF ]]; then
+        warn "$WG_CONF was not created by this script; wg-quick@$WG_IF is left running"
     fi
     if [[ -x $ROOT$RULES_SCRIPT ]]; then
         if (( DRY_RUN )); then
@@ -464,8 +469,9 @@ uninstall_relay() {
     if [[ -n $PREV_CLIENT_DIR && -d $ROOT$PREV_CLIENT_DIR ]]; then
         rmdir "$ROOT$PREV_CLIENT_DIR" 2>/dev/null || true
     fi
+    # ROOT is empty on a real run, so guard CONF_DIR (never empty: the path below is never /)
     if [[ -d $ROOT$CONF_DIR ]]; then
-        rm -rf "${ROOT:?}$CONF_DIR"
+        rm -rf -- "$ROOT${CONF_DIR:?}"
         info "deleted $CONF_DIR (including the keys)"
     fi
     cat <<EOF
@@ -751,4 +757,7 @@ EOF
     fi
 }
 
-main "$@"
+# Sourcing the script (tests) only defines the functions
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+    main "$@"
+fi
