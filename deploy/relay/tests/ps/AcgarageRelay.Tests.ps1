@@ -10,8 +10,9 @@ BeforeAll {
         $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ('acgrelay-pester-' + [guid]::NewGuid())
         foreach ($mode in @('full', 'snat')) {
             $root = Join-Path $tmp $mode
+            # --client-dir: under sudo (CI) the script would put the file into $SUDO_USER's home instead
             $null = & bash (Join-Path $script:RelayDir 'vps/setup-relay.sh') --dry-run --root $root --mode $mode `
-                --game-ports 9600,9601 --http-ports 8081,8082 --endpoint 198.51.100.10 2>&1
+                --game-ports 9600,9601 --http-ports 8081,8082 --endpoint 198.51.100.10 --client-dir /root/acgarage-relay 2>&1
             $script:Generated[$mode] = Get-Content -Raw (Join-Path $root 'root/acgarage-relay/home-peer.conf')
         }
         Remove-Item -Recurse -Force $tmp
