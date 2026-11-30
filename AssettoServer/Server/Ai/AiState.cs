@@ -139,6 +139,10 @@ public class AiState
     private float _lcLength;
     private float _lcTravelled;
     private bool _lcAborted;
+    // Yielding to players, see YieldParams
+    private AiPlayerPressure _playerPressure;
+    private long _yieldNextCheck;
+    private bool _yieldTraced;
     private float _lateralOffset;
     private float _lateralSlope;
     private float _lateralCurvature;
@@ -420,6 +424,9 @@ public class AiState
         _obstacleGap = 0;
         _blockedSince = 0;
         _yieldingTo = null;
+        _playerPressure.Reset();
+        _yieldNextCheck = 0;
+        _yieldTraced = false;
         IsBlockedByObstacle = false;
         _ignoreObstaclesUntil = 0;
         _obstacleHonkEnd = 0;
@@ -1253,10 +1260,13 @@ public class AiState
     {
         var accParams = _configuration.Extra.AiParams.Acc;
         float speed = CurrentSpeed;
-        float desiredSpeed = InitialMaxSpeed;
+        long now = _sessionManager.ServerTimeMilliseconds;
+        // Yielding to a player behind: a little faster until there is a gap to move over
+        float desiredSpeed = IsYieldingToPlayer(now)
+            ? InitialMaxSpeed * (1 + MathF.Max(0, _configuration.Extra.AiParams.YieldToPlayers.SpeedBoostPercent))
+            : InitialMaxSpeed;
 
         var lookahead = AccLookahead(desiredSpeed);
-        long now = _sessionManager.ServerTimeMilliseconds;
         bool crashed = IsCrashed;
         UpdateObstacleAhead(in lookahead, now);
 
@@ -1952,6 +1962,13 @@ public class AiState
         float threshold = _obstacleAhead != null || _accSlowDriver
             ? lcParams.ThresholdMs2
             : lcParams.ThresholdMs2 + (direction == SlowLaneDirection ? -lcParams.SlowLaneBiasMs2 : lcParams.SlowLaneBiasMs2);
+        // Yielding to a player behind: move over to the slow lane, don't move further away from it
+        if (_obstacleAhead == null && IsYieldingToPlayer(_sessionManager.ServerTimeMilliseconds))
+        {
+            float yieldIncentive = _configuration.Extra.AiParams.YieldToPlayers.IncentiveMs2;
+            incentive += direction == SlowLaneDirection ? yieldIncentive : -yieldIncentive;
+        }
+
         eval.Margin = incentive - threshold;
         eval.Safe = safe;
         eval.Why = why;
@@ -1966,6 +1983,9 @@ public class AiState
         // Going around an obstacle: also at low speed, without cooldown, and waiting for a gap with the indicator on
         bool goAround = _obstacleAhead != null;
 
+        UpdatePlayerPressure(now);
+        bool yielding = IsYieldingToPlayer(now);
+
         if (IsCrashed)
         {
             if (_lcPhase == LaneChangePhase.Indicating) CancelLaneChange(now, "crash");
@@ -1979,12 +1999,16 @@ public class AiState
                 if (now < _lcNextDecision) return;
                 _lcNextDecision = now + lcParams.DecisionIntervalMilliseconds;
                 if (JunctionIndicatorActive) return;
-                if (!goAround && (now < _lcCooldownUntil || CurrentSpeed < LaneChangeMinSpeed || !IsNearPlayer(lcParams.MaxPlayerDistanceMeters))) return;
+                // Yielding to a player behind doesn't wait for the pause after the last lane change
+                if (!goAround && ((now < _lcCooldownUntil && !yielding) || CurrentSpeed < LaneChangeMinSpeed || !IsNearPlayer(lcParams.MaxPlayerDistanceMeters))) return;
 
                 LaneChangeEvaluation best = default;
                 int bestDirection = 0;
                 for (int direction = -1; direction <= 1; direction += 2)
                 {
+                    // During the pause after a lane change a yielding car may only move towards the slow lane
+                    if (!goAround && now < _lcCooldownUntil && direction != SlowLaneDirection) continue;
+
                     if (TryEvaluateLaneChange(direction, out var eval) && (eval.Safe || goAround) && eval.Margin > 0
                         && (bestDirection == 0 || (eval.Safe && !best.Safe) || (eval.Safe == best.Safe && eval.Margin > best.Margin)))
                     {
@@ -2040,6 +2064,102 @@ public class AiState
                 CheckLaneChangeAbort();
                 break;
         }
+    }
+
+    private bool IsYieldingToPlayer(long now) => _playerPressure.IsActive(now);
+
+    /// <summary>
+    /// Yielding to players (YieldParams): checks at the lane change decision interval whether a player follows this car closely
+    /// in a passing lane. Not in the slow lane (nowhere to move over to) and not while going around an obstacle.
+    /// </summary>
+    private void UpdatePlayerPressure(long now)
+    {
+        var yieldParams = _configuration.Extra.AiParams.YieldToPlayers;
+        if (!yieldParams.Enabled)
+        {
+            _playerPressure.Reset();
+            return;
+        }
+
+        if (now < _yieldNextCheck) return;
+        _yieldNextCheck = now + _configuration.Extra.AiParams.LaneChanges.DecisionIntervalMilliseconds;
+
+        bool active = _playerPressure.IsActive(now);
+        if (_yieldTraced && !active)
+        {
+            _yieldTraced = false;
+            if (_trace.Enabled)
+                _trace.Event("yield_end", this, $"\"pt\":{CurrentSplinePointId},\"v\":{AiTrace.F(CurrentSpeed)}");
+        }
+
+        // A lane change in progress keeps its state: the pressure is measured again in the new lane
+        if (_lcPhase == LaneChangePhase.Moving) return;
+
+        // Only where the car can really move over: a lane on the slow side that it may use and that doesn't end in a merge
+        int slowPointId = GetNeighbor(CurrentSplinePointId, SlowLaneDirection);
+        bool canMoveOver = slowPointId >= 0 && IsAllowedLane(in _spline.Points[slowPointId])
+                           && !_merges.HasYieldAhead(_spline, slowPointId, _configuration.Extra.AiParams.Merges.NoLaneChangeIntoMergeMeters);
+        if (!canMoveOver)
+        {
+            // Arrived in the slow lane: back to the normal speed right away
+            _playerPressure.Reset();
+            return;
+        }
+
+        bool eligible = _obstacleAhead == null && !IsCrashed
+                        && (yieldParams.IncludeSlowDrivers || !_accSlowDriver)
+                        && (yieldParams.IncludeAggressiveDrivers || !_lcAggressive);
+
+        AiLanePlayer player = default;
+        float gap = 0;
+        bool playerBehind = eligible && TryFindPlayerBehind(yieldParams.MaxGapMeters, out player, out gap);
+        // Compared with the normal speed of this car: the speed boost while yielding must not end the yielding
+        float ownSpeed = MathF.Min(CurrentSpeed, InitialMaxSpeed);
+        bool started = _playerPressure.Update(now, playerBehind, gap, player.Speed, ownSpeed, yieldParams);
+        _yieldTraced = _playerPressure.IsActive(now);
+
+        if (started && _trace.Enabled)
+            _trace.Event("yield_start", this, $"\"pt\":{CurrentSplinePointId},\"v\":{AiTrace.F(CurrentSpeed)},\"pl\":{player.Car.SessionId},\"gap\":{AiTrace.F(gap)},\"pv\":{AiTrace.F(player.Speed)}");
+    }
+
+    /// <summary>
+    /// Nearest car behind in the own lane within <paramref name="maxDistance"/>, if it is a player. False if an AI car is
+    /// behind first, or the player behind overlaps this car lengthwise. Gap is bumper to bumper.
+    /// </summary>
+    private bool TryFindPlayerBehind(float maxDistance, out AiLanePlayer player, out float gap)
+    {
+        player = default;
+        gap = 0;
+        if (ShouldIgnorePlayerObstacles()) return false;
+
+        var points = _spline.Points;
+        var forward = Vector3.Normalize(_spline.Operations.GetForwardVector(CurrentSplinePointId));
+        int pointId = CurrentSplinePointId;
+        float travelled = 0;
+        while (pointId >= 0 && travelled < maxDistance)
+        {
+            var ai = _spline.SlowestAiStates[pointId];
+            if (ai != null && ai != this && ai.Initialized && Vector3.Dot(ai.Status.Position - Status.Position, forward) < 0)
+                return false;
+
+            if (_playerLanes.TryGet(pointId, out var candidate) && MathF.Abs(candidate.Car.Status.Position.Y - Status.Position.Y) < 1.5f)
+            {
+                float longitudinal = Vector3.Dot(candidate.Car.Status.Position - Status.Position, forward);
+                if (longitudinal < 0)
+                {
+                    gap = -longitudinal - LengthPost(EntryCar) - LengthPre(candidate.Car);
+                    if (gap < 0 || gap > maxDistance) return false;
+
+                    player = candidate;
+                    return true;
+                }
+            }
+
+            travelled += points[pointId].Length;
+            pointId = points[pointId].PreviousId;
+        }
+
+        return false;
     }
 
     private void CancelLaneChange(long now, string why)

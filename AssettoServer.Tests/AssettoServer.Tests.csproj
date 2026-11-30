@@ -25,4 +25,18 @@
       <ProjectReference Include="..\AssettoServer\AssettoServer.csproj" />
     </ItemGroup>
 
+    <!-- AssettoServer builds for win-x64 by default and only copies the Windows hash library, so tests on Linux (CI) need this one -->
+    <ItemGroup Condition="$([MSBuild]::IsOSPlatform('Linux')) And '$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)' == 'X64'">
+      <ContentWithTargetPath Include="..\AssettoServer\Redist\libcsp_xxhash3.so">
+        <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+        <TargetPath>libcsp_xxhash3.so</TargetPath>
+      </ContentWithTargetPath>
+    </ItemGroup>
+
+    <ItemGroup>
+      <!-- AiTraceReport is a self-contained executable in Release, so its sources are compiled in instead of a project reference -->
+      <Compile Include="..\AiTraceReport\TraceAnalyzer.cs" Link="AiTraceReport\TraceAnalyzer.cs" />
+      <Compile Include="..\AiTraceReport\Report.cs" Link="AiTraceReport\Report.cs" />
+    </ItemGroup>
+
 </Project>
