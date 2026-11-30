@@ -1,0 +1,9 @@
+# Canary for Invoke-PSChecks.ps1: PowerShell 7-only code that the 5.1 compatibility
+# rules MUST flag. (Kept as .txt so nothing ever runs it.)
+$a = $null
+$b = $a ?? 'default'
+$c = ($b -eq 'x') ? 'yes' : 'no'
+Get-ChildItem && Write-Output 'chained'
+1..3 | ForEach-Object -Parallel { $_ }
+Join-Path -Path 'a' -ChildPath 'b' -AdditionalChildPath 'c'
+Test-Connection -TargetName 'example.com' -TimeoutSeconds 2
