@@ -1,0 +1,30 @@
+name: Test
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v4
+    - name: Setup .NET
+      uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: 8.x
+    - name: Test
+      run: dotnet test AssettoServer.Tests
+    - name: Publish (Windows x64)
+      run: dotnet publish --runtime win-x64 -c Release
+    # Ready to run build of main for the test PC and the server PC, without installing the .NET SDK
+    - name: Upload (Windows x64)
+      if: github.event_name == 'push'
+      uses: actions/upload-artifact@v4
+      with:
+        name: assetto-server-win-x64
+        path: out-win-x64/
+        retention-days: 14
