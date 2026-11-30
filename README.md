@@ -63,6 +63,8 @@ AiParams:
 
 It is part of the lane change logic, so it is off whenever `LaneChanges` is off. With `--ai-trace` the events are `yield_start` and `yield_end`.
 
+To check it on a test server, record a trace with `--ai-trace <dir>` and summarise it with `utils/AiTraceReport.exe <dir>` (the newest trace in the folder, or a single file; it also works while the server is running). The report shows how often AI cars yielded and how quickly they moved over, lane changes back towards the passing lane soon after moving over (`--window`, 20 s), lane changes that make a player behind brake harder than 1.5 m/s², and AI cars still above their normal speed after yielding. Every listed case has its spline point (`pt`), which an admin can visit with `/tppt <pt>`.
+
 ## Limitations
 
 Tested on SRP only: a highway with left-hand traffic, no intersections. City maps and two-way traffic were not tested.

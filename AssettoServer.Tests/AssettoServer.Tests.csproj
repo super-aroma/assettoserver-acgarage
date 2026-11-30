@@ -25,4 +25,10 @@
       <ProjectReference Include="..\AssettoServer\AssettoServer.csproj" />
     </ItemGroup>
 
+    <ItemGroup>
+      <!-- AiTraceReport is a self-contained executable in Release, so its sources are compiled in instead of a project reference -->
+      <Compile Include="..\AiTraceReport\TraceAnalyzer.cs" Link="AiTraceReport\TraceAnalyzer.cs" />
+      <Compile Include="..\AiTraceReport\Report.cs" Link="AiTraceReport\Report.cs" />
+    </ItemGroup>
+
 </Project>
