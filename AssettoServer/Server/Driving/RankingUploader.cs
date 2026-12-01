@@ -12,6 +12,11 @@ namespace AssettoServer.Server.Driving;
 /// <summary>ACGarage (Driving.Ranking): reports changed driver points and best laps to the ranking server every UploadMinutes</summary>
 public sealed class RankingUploader : BackgroundService
 {
+    // About 150 bytes an item: well below the 512 KB limit of the ranking server
+    private const int ItemsPerReport = 500;
+    // The first report to a new ranking server holds every record: at most this many reports in a row
+    private const int ReportsPerRound = 40;
+
     private readonly DrivingService _driving;
     private readonly RankingParams _params;
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(20) };
@@ -50,10 +55,20 @@ public sealed class RankingUploader : BackgroundService
         if (Enabled) await UploadAsync(cancellationToken);
     }
 
+    /// <summary>Sends the queued changes in reports of ItemsPerReport, until none is left or one fails</summary>
     private async Task UploadAsync(CancellationToken token)
     {
-        var changes = _driving.TakeRankingChanges(_params.Salt);
-        if (changes is not { } taken) return;
+        for (int i = 0; i < ReportsPerRound; i++)
+        {
+            if (!await UploadOneAsync(token)) return;
+        }
+    }
+
+    /// <summary>True when a report went through and more may be queued</summary>
+    private async Task<bool> UploadOneAsync(CancellationToken token)
+    {
+        var changes = _driving.TakeRankingChanges(_params.Salt, ItemsPerReport);
+        if (changes is not { } taken) return false;
 
         try
         {
@@ -69,16 +84,18 @@ public sealed class RankingUploader : BackgroundService
             {
                 Log.Warning("Driving: the ranking server answered {Status}", (int)response.StatusCode);
                 _driving.RestoreRankingChanges(taken.Drivers, taken.Laps);
-                return;
+                return false;
             }
 
             _driving.AcknowledgeRankingChanges(taken.Drivers, taken.Laps);
             Log.Debug("Driving: reported {Drivers} drivers and {Laps} laps", taken.Report.Drivers.Count, taken.Report.Laps.Count);
+            return taken.Drivers.Length + taken.Laps.Length >= ItemsPerReport;
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
             Log.Warning("Driving: could not reach the ranking server: {Message}", ex.Message);
             _driving.RestoreRankingChanges(taken.Drivers, taken.Laps);
+            return false;
         }
     }
 

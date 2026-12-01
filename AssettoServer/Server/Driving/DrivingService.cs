@@ -486,8 +486,11 @@ public sealed class DrivingService : BackgroundService
         Send(car, message);
     }
 
-    /// <summary>Drivers and best laps changed since the last call, for the ranking server; null if nothing changed</summary>
-    public (RankingReport Report, string[] Drivers, (string, string)[] Laps)? TakeRankingChanges(string salt)
+    /// <summary>
+    /// Drivers and best laps changed since the last call, at most <paramref name="maxItems"/> of them (the ranking server
+    /// takes reports up to 512 KB; the rest stays queued for the next report). Null if nothing changed
+    /// </summary>
+    public (RankingReport Report, string[] Drivers, (string, string)[] Laps)? TakeRankingChanges(string salt, int maxItems = int.MaxValue)
     {
         lock (_lock)
         {
@@ -500,8 +503,10 @@ public sealed class DrivingService : BackgroundService
 
             if (_changedDrivers.Count == 0 && _changedLaps.Count == 0) return null;
 
+            var drivers = _changedDrivers.Take(maxItems).ToArray();
+            var laps = _changedLaps.Take(Math.Max(0, maxItems - drivers.Length)).ToArray();
             var report = new RankingReport();
-            foreach (string key in _changedDrivers)
+            foreach (string key in drivers)
             {
                 if (!_data.Drivers.TryGetValue(key, out var r) || !ulong.TryParse(key, out ulong guid)) continue;
                 string license = LicenseName(r, now);
@@ -513,9 +518,9 @@ public sealed class DrivingService : BackgroundService
                 });
             }
 
-            foreach (var (lapKey, id) in _changedLaps)
+            foreach (var (lapKey, id) in laps)
             {
-                if (!_data.Laps.TryGetValue(lapKey, out var laps) || !laps.TryGetValue(id, out var lap) || !ulong.TryParse(id, out ulong guid)) continue;
+                if (!_data.Laps.TryGetValue(lapKey, out var best) || !best.TryGetValue(id, out var lap) || !ulong.TryParse(id, out ulong guid)) continue;
                 var parts = lapKey.Split('|');
                 report.Laps.Add(new RankingLap
                 {
@@ -524,12 +529,11 @@ public sealed class DrivingService : BackgroundService
                 });
             }
 
-            var taken = (report, _changedDrivers.ToArray(), _changedLaps.ToArray());
-            _inFlightDrivers.UnionWith(_changedDrivers);
-            _inFlightLaps.UnionWith(_changedLaps);
-            _changedDrivers.Clear();
-            _changedLaps.Clear();
-            return taken;
+            _inFlightDrivers.UnionWith(drivers);
+            _inFlightLaps.UnionWith(laps);
+            _changedDrivers.ExceptWith(drivers);
+            _changedLaps.ExceptWith(laps);
+            return (report, drivers, laps);
         }
     }
 
