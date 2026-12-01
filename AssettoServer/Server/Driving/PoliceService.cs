@@ -220,7 +220,8 @@ public sealed class PoliceService : BackgroundService
             pursuit.PolicePlayer?.Client?.Name ?? "AI");
     }
 
-    private void Start(EntryCar target, ulong guid, string name, float kph, long now, AiState? ai, EntryCar? player)
+    /// <summary>Starts a stop unless the player or the police car is already in one (both claimed under the lock)</summary>
+    private bool TryStart(EntryCar target, ulong guid, string name, float kph, long now, AiState? ai, EntryCar? player)
     {
         var pursuit = new Pursuit
         {
@@ -236,14 +237,16 @@ public sealed class PoliceService : BackgroundService
         };
         lock (_lock)
         {
-            _byTarget[target] = pursuit;
-            _byPolice[pursuit.PoliceKey] = pursuit;
+            if (_byTarget.ContainsKey(target) || _byPolice.ContainsKey(pursuit.PoliceKey)) return false;
+            _byTarget.Add(target, pursuit);
+            _byPolice.Add(pursuit.PoliceKey, pursuit);
         }
 
         lock (_requestLock) _flags.Remove(target);
         Log.Information("Police: {Police} stops {Player} at {Speed:F0} km/h", player?.Client?.Name ?? $"AI {ai?.EntryCar.SessionId}", name, kph);
         _driving.Send(target, _driving.Messages.StopRequest(kph));
         if (player != null) _driving.Send(player, _driving.Messages.PoliceRequested(name));
+        return true;
     }
 
     private bool IsBusy(object police)
@@ -300,13 +303,14 @@ public sealed class PoliceService : BackgroundService
             float kph = watch.MaxKph;
             watch = default;
             string name = client.Name ?? $"#{car.SessionId}";
-            if (nearest != null)
+            // Police players near decide themselves: the AI police only stops players no police player can see
+            if (!playerPoliceNear)
             {
-                Start(car, client.Guid, name, kph, now, nearest, null);
+                TryStart(car, client.Guid, name, kph, now, nearest, null);
                 continue;
             }
 
-            // Only police players near: flag the player, they decide
+            // Police players near: flag the player, they decide
             bool known;
             lock (_requestLock)
             {
@@ -391,9 +395,7 @@ public sealed class PoliceService : BackgroundService
                 }
             }
 
-            if (best == null) return false;
-            Start(best, bestFlag.Guid, best.Client?.Name ?? $"#{best.SessionId}", bestFlag.Kph, now, null, police);
-            return true;
+            return best != null && TryStart(best, bestFlag.Guid, best.Client?.Name ?? $"#{best.SessionId}", bestFlag.Kph, now, null, police);
         }
     }
 
