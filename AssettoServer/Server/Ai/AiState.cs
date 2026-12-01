@@ -156,6 +156,8 @@ public class AiState
     private long _victimUntil;
     private HarassKind _harassKind;
     private bool _lcCutIn;
+    // Set by the movement update when a cut-in ends; the brake check runs in the next obstacle detection, where lane scans are safe
+    private volatile bool _brakeCheckPending;
     private long _brakeCheckUntil;
     private long _squeezeUntil;
     private float _squeezeSign;
@@ -478,6 +480,7 @@ public class AiState
         _victim = null;
         _harassKind = HarassKind.None;
         _lcCutIn = false;
+        _brakeCheckPending = false;
         _brakeCheckUntil = 0;
         _squeezeUntil = 0;
         _drift = 0;
@@ -1433,6 +1436,11 @@ public class AiState
         }
 
         // Jerk: a light brake check in front of the car it cut in on
+        if (_brakeCheckPending)
+        {
+            _brakeCheckPending = false;
+            TryBrakeCheck(now);
+        }
         if (!crashed && now < _brakeCheckUntil)
         {
             acceleration = MathF.Min(acceleration, -Tailgating.BrakeCheckMs2);
@@ -2412,7 +2420,10 @@ public class AiState
         }
     }
 
-    /// <summary>Jerk, after cutting in on its victim: a light brake check, if the victim has a time gap to react</summary>
+    /// <summary>
+    /// Jerk, after cutting in on its victim: a light brake check, if the victim has a time gap to react. Only from obstacle
+    /// detection: ScanLane reads AiPlayerLanes, which obstacle detection rebuilds.
+    /// </summary>
     private void TryBrakeCheck(long now)
     {
         if (_victim == null) return;
@@ -2706,7 +2717,7 @@ public class AiState
             bool cutIn = _lcCutIn && !_lcAborted;
             _lcCutIn = false;
             ResetLaneChange();
-            if (cutIn) TryBrakeCheck(now);
+            if (cutIn) _brakeCheckPending = true;
             _lcCooldownUntil = now + (long)(RandomRange(lcParams.MinCooldownSeconds, lcParams.MaxCooldownSeconds) * 1000);
             _lcNextDecision = now;
             return;
