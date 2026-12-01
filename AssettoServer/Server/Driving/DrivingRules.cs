@@ -51,6 +51,16 @@ public enum ContactFault
     Shared
 }
 
+/// <summary>How the car was braking just before a contact</summary>
+public enum Braking
+{
+    None,
+    /// <summary>Braking harder than Driving.HardBrakingMs2 (an emergency or a brake check: can't be told)</summary>
+    Hard,
+    /// <summary>A brake check on purpose (a Jerk AI driver harassing the car behind)</summary>
+    BrakeCheck
+}
+
 public enum BuyResult
 {
     Bought,
@@ -136,7 +146,8 @@ public static class DrivingRules
     /// was closing (a rear-end; a brake check still puts it on the car behind). Side by side: the car moving sideways
     /// towards the other hit it. Differences below <paramref name="marginMs"/> are shared.
     /// </summary>
-    public static ContactFault Fault(Vector3 position, Vector3 velocity, Vector3 otherPosition, Vector3 otherVelocity, Vector2? roadForward = null, float marginMs = 0.5f)
+    public static ContactFault Fault(Vector3 position, Vector3 velocity, Vector3 otherPosition, Vector3 otherVelocity, Vector2? roadForward = null, float marginMs = 0.5f,
+        Braking braking = Braking.None, Braking otherBraking = Braking.None)
     {
         var v = new Vector2(velocity.X, velocity.Z);
         var w = new Vector2(otherVelocity.X, otherVelocity.Z);
@@ -156,10 +167,15 @@ public static class DrivingRules
 
         if (MathF.Abs(along) >= MathF.Abs(across))
         {
-            // One behind the other: the gap closing puts it on the car behind
+            // One behind the other: the gap closing puts it on the car behind, unless the car ahead braked hard (shared)
+            // or on purpose (on the car ahead)
             float closing = (Vector2.Dot(v, forward) - Vector2.Dot(w, forward)) * MathF.Sign(along);
             if (closing <= marginMs) return ContactFault.Shared;
-            return along > 0 ? ContactFault.Striker : ContactFault.Struck;
+            bool behind = along > 0;
+            var aheadBraking = behind ? otherBraking : braking;
+            if (aheadBraking == Braking.BrakeCheck) return behind ? ContactFault.Struck : ContactFault.Striker;
+            if (aheadBraking == Braking.Hard) return ContactFault.Shared;
+            return behind ? ContactFault.Striker : ContactFault.Struck;
         }
 
         // Side by side: who moves sideways towards the other
@@ -259,13 +275,17 @@ public static class DrivingRules
         return (p.PlayerTicketPoints, p.PlayerTicketMoney);
     }
 
-    /// <summary>A player police touched a car: points taken and suspended; already suspended means kicked (true)</summary>
-    public static bool PoliceContact(DriverRecord police, long now, DrivingParams p)
+    /// <summary>
+    /// A player police hit a car: points taken and no police powers for SuspendMinutes, twice as long when it was
+    /// suspended already. Returns the minutes of the suspension
+    /// </summary>
+    public static float PoliceContact(DriverRecord police, long now, DrivingParams p)
     {
         bool wasSuspended = now < police.PoliceSuspendedUntil;
         Penalize(police, p.Police.PoliceContactPoints, 0, now, true, p);
-        police.PoliceSuspendedUntil = now + (long)(p.Police.SuspendMinutes * 60_000);
-        return wasSuspended;
+        float minutes = p.Police.SuspendMinutes * (wasSuspended ? 2 : 1);
+        police.PoliceSuspendedUntil = now + (long)(minutes * 60_000);
+        return minutes;
     }
 
     /// <summary>Lap time as m:ss.fff</summary>

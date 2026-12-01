@@ -78,6 +78,21 @@ public class DrivingTests
     }
 
     [Test]
+    public void Fault_RearEndAfterHardBraking()
+    {
+        var behind = (At(0, 0), At(0, 27));
+        var ahead = (At(0, 5), At(0, 15));
+        // the car ahead braked hard (emergency or brake check, can't be told): shared
+        Assert.That(DrivingRules.Fault(behind.Item1, behind.Item2, ahead.Item1, ahead.Item2, otherBraking: Braking.Hard), Is.EqualTo(ContactFault.Shared));
+        Assert.That(DrivingRules.Fault(ahead.Item1, ahead.Item2, behind.Item1, behind.Item2, braking: Braking.Hard), Is.EqualTo(ContactFault.Shared));
+        // a brake check on purpose (Jerk AI): on the car ahead
+        Assert.That(DrivingRules.Fault(behind.Item1, behind.Item2, ahead.Item1, ahead.Item2, otherBraking: Braking.BrakeCheck), Is.EqualTo(ContactFault.Struck));
+        Assert.That(DrivingRules.Fault(ahead.Item1, ahead.Item2, behind.Item1, behind.Item2, braking: Braking.BrakeCheck), Is.EqualTo(ContactFault.Striker));
+        // the car behind braking hard doesn't help it
+        Assert.That(DrivingRules.Fault(behind.Item1, behind.Item2, ahead.Item1, ahead.Item2, braking: Braking.Hard), Is.EqualTo(ContactFault.Striker));
+    }
+
+    [Test]
     public void ContactPoints_ByFault()
     {
         Assert.That(DrivingRules.ContactPoints(ContactFault.Striker, 20), Is.EqualTo(20));
@@ -314,15 +329,16 @@ public class DrivingTests
     }
 
     [Test]
-    public void PoliceContact_SuspendsThenKicks()
+    public void PoliceContact_SuspendsLongerWhenAlreadySuspended()
     {
         var police = new DriverRecord { Points = 500, Km = 100 };
-        Assert.That(DrivingRules.PoliceContact(police, Now, P), Is.False, "first contact: suspended");
+        Assert.That(DrivingRules.PoliceContact(police, Now, P), Is.EqualTo(15), "first contact: 15 min");
         Assert.That(police.PoliceSuspendedUntil, Is.EqualTo(Now + 15 * 60_000));
         Assert.That(police.Points, Is.EqualTo(450));
         Assert.That(DrivingRules.License(police, Now, P), Is.EqualTo(LicenseColor.Blue), "no longer gold");
-        Assert.That(DrivingRules.PoliceContact(police, Now + 60_000, P), Is.True, "again while suspended: kicked");
-        Assert.That(DrivingRules.PoliceContact(police, Now + 40 * 60_000, P), Is.False, "after the suspension");
+        Assert.That(DrivingRules.PoliceContact(police, Now + 60_000, P), Is.EqualTo(30), "again while suspended: twice as long, no kick");
+        Assert.That(police.PoliceSuspendedUntil, Is.EqualTo(Now + 60_000 + 30 * 60_000));
+        Assert.That(DrivingRules.PoliceContact(police, Now + 40 * 60_000, P), Is.EqualTo(15), "after the suspension");
     }
 
     [Test]

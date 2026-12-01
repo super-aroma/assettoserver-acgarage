@@ -109,9 +109,8 @@ public sealed class DrivingMessages
         : $"[Police] Hitting a police car -{points} pt ({total} pt)";
 
     public string PoliceSuspended(int points, float minutes) => _ja
-        ? $"【警察】接触したため −{points} pt、{Kph(minutes)} 分間パトカーの権限を止めます。もう一度接触するとキックされます"
-        : $"[Police] Contact: -{points} pt, no police powers for {Kph(minutes)} min. Another contact gets you kicked";
-    public string PoliceKicked() => _ja ? "パトカーで接触を繰り返したため" : "Repeated contacts in a police car";
+        ? $"【警察】接触したため −{points} pt、{Kph(minutes)} 分間パトカーの権限を止めます（止まっているあいだにまた当てると倍の時間）"
+        : $"[Police] Contact: -{points} pt, no police powers for {Kph(minutes)} min (twice as long for another one meanwhile)";
 
     public string Escaped(int points, long fine, int total) => _ja
         ? $"【警察】停止の指示に従わなかったため、−{points} pt、反則金 {N(fine)} 円です。（{total} pt）"

@@ -41,7 +41,8 @@ public sealed class DrivingService : BackgroundService
     private readonly object _lock = new();
     private DrivingData _data = new();
     private bool _dirty;
-    private readonly Dictionary<EntryCar, (Vector3 Position, float Speed, long Time)> _samples = new();
+    // Deceleration: m/s^2 between the last two samples (rear-ends after a hard braking are shared)
+    private readonly Dictionary<EntryCar, (Vector3 Position, float Speed, long Time, float Deceleration)> _samples = new();
     private readonly Dictionary<ulong, long> _lastContactMessage = new();
     private readonly Dictionary<(ulong Guid, byte Other), long> _lastContact = new();
     private readonly Dictionary<ulong, LicenseColor> _licenses = new();
@@ -234,6 +235,7 @@ public sealed class DrivingService : BackgroundService
         var car = client.EntryCar;
         Vector3 otherPosition, otherVelocity;
         bool otherIsPolice;
+        Braking otherBraking;
         ACTcpClient? otherClient = null;
         if (target.AiControlled)
         {
@@ -242,6 +244,7 @@ public sealed class DrivingService : BackgroundService
             otherPosition = ai.Status.Position;
             otherVelocity = ai.Status.Velocity;
             otherIsPolice = ai.DriverType == AiDriverType.Police;
+            otherBraking = ai.IsBrakeChecking ? Braking.BrakeCheck : -ai.Acceleration >= _params.HardBrakingMs2 ? Braking.Hard : Braking.None;
         }
         else
         {
@@ -250,11 +253,22 @@ public sealed class DrivingService : BackgroundService
             otherPosition = target.Status.Position;
             otherVelocity = target.Status.Velocity;
             otherIsPolice = target.IsPoliceSlot;
+            otherBraking = PlayerBraking(target);
         }
 
-        var fault = DrivingRules.Fault(car.Status.Position, car.Status.Velocity, otherPosition, otherVelocity, RoadForward(car.Status.Position));
+        var fault = DrivingRules.Fault(car.Status.Position, car.Status.Velocity, otherPosition, otherVelocity, RoadForward(car.Status.Position),
+            braking: PlayerBraking(car), otherBraking: otherBraking);
         Charge(client, target.SessionId, fault, args.Speed, otherClient != null, otherIsPolice);
         if (otherClient != null) Charge(otherClient, car.SessionId, DrivingRules.Opposite(fault), args.Speed, true, car.IsPoliceSlot);
+    }
+
+    /// <summary>A player braking harder than HardBrakingMs2 in the last samples (a brake check can't be told from an emergency)</summary>
+    private Braking PlayerBraking(EntryCar car)
+    {
+        lock (_lock)
+        {
+            return _samples.TryGetValue(car, out var sample) && sample.Deceleration >= _params.HardBrakingMs2 ? Braking.Hard : Braking.None;
+        }
     }
 
     /// <summary>Direction of the AI spline nearest to the position, null without AI or off the road</summary>
@@ -365,7 +379,10 @@ public sealed class DrivingService : BackgroundService
                     }
                 }
 
-                _samples[car] = (position, speed, now);
+                float deceleration = 0;
+                if (_samples.TryGetValue(car, out var previous) && now - previous.Time is > 200 and < 1500)
+                    deceleration = (previous.Speed - speed) / ((now - previous.Time) / 1000.0f);
+                _samples[car] = (position, speed, now, deceleration);
             }
 
             if (message != null) Send(car, message);
@@ -383,26 +400,19 @@ public sealed class DrivingService : BackgroundService
         return message == null ? change : $"{message} / {change}";
     }
 
-    /// <summary>Player police touched a car: points taken and suspended, kicked when already suspended</summary>
+    /// <summary>Player police hit a car: points taken and no police powers for a while (longer when already suspended)</summary>
     private void PoliceContact(ACTcpClient client)
     {
-        bool kick;
+        float minutes;
         lock (_lock)
         {
             var r = Record(client);
             r.Contacts++;
-            kick = DrivingRules.PoliceContact(r, UnixNow, _params);
+            minutes = DrivingRules.PoliceContact(r, UnixNow, _params);
         }
 
-        if (kick)
-        {
-            Log.Information("Driving: kicked police player {Name} for repeated contacts", client.Name);
-            _ = _entryCarManager.KickAsync(client, Messages.PoliceKicked());
-        }
-        else
-        {
-            Send(client.EntryCar, Messages.PoliceSuspended(_params.Police.PoliceContactPoints, _params.Police.SuspendMinutes));
-        }
+        Log.Information("Driving: police player {Name} suspended for {Minutes} min after a contact", client.Name, minutes);
+        Send(client.EntryCar, Messages.PoliceSuspended(_params.Police.PoliceContactPoints, minutes));
     }
 
     public bool IsPoliceSuspended(ulong guid)
