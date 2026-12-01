@@ -1169,7 +1169,9 @@ public class AiState
             return acc;
         }
 
-        float deceleration = Tailgating.CloseInDecelerationMs2;
+        // Never planned harder than the car can brake, overshoot included (DetectObstaclesAcc clamps to AiDeceleration:
+        // a car with weak brakes that started too late could not get its gap back)
+        float deceleration = MathF.Min(Tailgating.CloseInDecelerationMs2, EntryCar.AiDeceleration / CloseInMaxOvershoot);
         float needed = closing * closing / (2 * room);
         if (needed >= deceleration) _closeInBrakingFor = leader;
         if (!ReferenceEquals(leader, _closeInBrakingFor))

@@ -221,6 +221,30 @@ public class AiTrafficScenarioTests
     }
 
     [Test]
+    public void Jerk_WeakBrakes_ClosesInWithoutRunningIntoTheLeader()
+    {
+        // Brakes much weaker than CloseInDecelerationMs2 and a big speed difference: it must start braking early enough for its own brakes (it rear-ended the leader before)
+        using var sim = new AiSimulation(1, extra =>
+        {
+            extra.AiParams.DefaultDeceleration = 1.5f;
+            var types = extra.AiParams.DriverTypes;
+            (types.Normal.SpeedOffsetKph, types.Normal.Yields) = (-60, false);
+        });
+        var slow = sim.AddAi(0, 900, AiDriverType.Normal);
+        var jerk = sim.AddAi(0, 300, AiDriverType.Jerk);
+
+        float minGap = float.MaxValue;
+        for (int i = 0; i < 60; i++)
+        {
+            sim.Run(0.5f);
+            minGap = MathF.Min(minGap, slow.Status.Position.X - jerk.Status.Position.X);
+        }
+
+        Assert.That(sim.Contacts, Is.Empty, Events(sim, jerk));
+        Assert.That(minGap, Is.GreaterThan(5), "it keeps a gap to the slow car");
+    }
+
+    [Test]
     public void Jerk_TwoLanes_PassesOnlyWithRoomInTheSlowLane()
     {
         // slow lane traffic every 90 m: no room to get past the player, the jerk keeps tailgating instead of getting stuck
