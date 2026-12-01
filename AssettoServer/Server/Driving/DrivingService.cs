@@ -28,8 +28,10 @@ public sealed class DrivingService : BackgroundService
     private const int TickMilliseconds = 500;
     private const int SaveMilliseconds = 30_000;
     private const int ContactMessageMilliseconds = 5_000;
-    // One contact is reported by both players' clients: charged once per pair within this time
+    // A client reports a lasting contact several times: charged once per pair within this time
     private const int ContactDedupeMilliseconds = 3_000;
+    // Two players' cars further apart than this by the server's positions didn't touch
+    private const float MaxContactDistanceMeters = 12;
 
     private readonly ACServerConfiguration _configuration;
     private readonly EntryCarManager _entryCarManager;
@@ -226,7 +228,8 @@ public sealed class DrivingService : BackgroundService
     /// <summary>
     /// A contact with a car (walls are touched too often on a highway and don't count). Only the car that caused it
     /// is charged (DrivingRules.Fault): the striker in full, both halves when it can't be told, nobody for being hit.
-    /// A player hit by this car is charged from this report too, its own report of the same contact is then skipped.
+    /// A report only ever charges the player who sent it: a made-up report can't cost anyone else anything. Between
+    /// two players, both clients report the contact and each one is charged from its own report.
     /// </summary>
     private void OnCollision(ACTcpClient client, CollisionEventArgs args)
     {
@@ -249,6 +252,8 @@ public sealed class DrivingService : BackgroundService
         else
         {
             if (target.Client is not { HasSentFirstUpdate: true } targetClient) return;
+            // The cars must be close by the server's positions too (a lagging or made-up report is ignored)
+            if (Vector3.DistanceSquared(car.Status.Position, target.Status.Position) > MaxContactDistanceMeters * MaxContactDistanceMeters) return;
             otherClient = targetClient;
             otherPosition = target.Status.Position;
             otherVelocity = target.Status.Velocity;
@@ -259,7 +264,6 @@ public sealed class DrivingService : BackgroundService
         var fault = DrivingRules.Fault(car.Status.Position, car.Status.Velocity, otherPosition, otherVelocity, RoadForward(car.Status.Position),
             braking: PlayerBraking(car), otherBraking: otherBraking);
         Charge(client, target.SessionId, fault, args.Speed, otherClient != null, otherIsPolice);
-        if (otherClient != null) Charge(otherClient, car.SessionId, DrivingRules.Opposite(fault), args.Speed, true, car.IsPoliceSlot);
     }
 
     /// <summary>A player braking harder than HardBrakingMs2 in the last samples (a brake check can't be told from an emergency)</summary>
