@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using JetBrains.Annotations;
 using YamlDotNet.Serialization;
 
@@ -33,7 +34,23 @@ public class DrivingParams
     public float GoldCleanDays { get; set; } = 7;
     [YamlMember(Description = "Points never go below this")]
     public int MinPoints { get; set; } = -9999;
+    [YamlMember(Description = "Car classes of the entry list (ACG_TIER), lowest first. A player drives the classes bought and the ones below; price 0 = free. Bought in game with /buy <class>")]
+    public List<TierParams> Tiers { get; set; } =
+    [
+        new() { Id = "C", Price = 0 },
+        new() { Id = "B", Price = 50_000 },
+        new() { Id = "A", Price = 200_000 },
+        new() { Id = "S", Price = 1_000_000 }
+    ];
     public PoliceParams Police { get; set; } = new();
+}
+
+[UsedImplicitly(ImplicitUseKindFlags.Assign, ImplicitUseTargetFlags.WithMembers)]
+public class TierParams
+{
+    public string Id { get; set; } = "";
+    [YamlMember(Description = "Price in yen")]
+    public long Price { get; set; }
 }
 
 /// <summary>Police: AI cars of the driver type 'police' stop players driving dangerously</summary>
@@ -81,4 +98,16 @@ public class PoliceParams
     public float LaneIncentiveMs2 { get; set; } = 2;
     [YamlMember(Description = "Stopped behind the player: moves this far towards the shoulder (m)")]
     public float ShoulderMeters { get; set; } = 1.0f;
+
+    [YamlMember(Description = "Player police (ACG_ROLE=police slots, gold licence or admin): a player the radar flagged can be asked to stop for FlagSeconds, by flashing the headlights, honking or /stop within PlayerRequestMeters")]
+    public float FlagSeconds { get; set; } = 30;
+    public float PlayerRequestMeters { get; set; } = 120;
+    [YamlMember(Description = "Reward of a player police for a ticket, at most PlayerTicketsPerDay a day and once per SameDriverRewardMinutes for the same driver")]
+    public int PlayerTicketPoints { get; set; } = 10;
+    public int PlayerTicketMoney { get; set; } = 5000;
+    public int PlayerTicketsPerDay { get; set; } = 20;
+    public float SameDriverRewardMinutes { get; set; } = 60;
+    [YamlMember(Description = "A player police touching a car: points taken and no police powers for SuspendMinutes; touching again while suspended: kicked")]
+    public int PoliceContactPoints { get; set; } = 50;
+    public float SuspendMinutes { get; set; } = 15;
 }

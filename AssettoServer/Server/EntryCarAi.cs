@@ -24,6 +24,10 @@ public partial class EntryCar
     public AiMode AiMode { get; set; }
     /// <summary>Driver types an AI car of this slot may get (entry list AI_DRIVER_TYPES); empty = Normal</summary>
     public IReadOnlyList<AiDriverType> DriverTypes { get; set; } = [];
+    /// <summary>ACGarage: car class of the slot (ACG_TIER), null = none</summary>
+    public string? Tier { get; set; }
+    /// <summary>ACGarage: player police slot (ACG_ROLE=police)</summary>
+    public bool IsPoliceSlot { get; set; }
     public int TargetAiStateCount { get; private set; } = 1;
     public byte[] LastSeenAiSpawn { get; }
     public byte[] AiPakSequenceIds { get; }

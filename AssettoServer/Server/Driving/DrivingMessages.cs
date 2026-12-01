@@ -60,6 +60,55 @@ public sealed class DrivingMessages
         ? $"【警察】速度超過 {Kph(kph)} km/h：−{points} pt、反則金 {N(fine)} 円。安全運転でお願いします。（{total} pt）"
         : $"[Police] Speeding {Kph(kph)} km/h: -{points} pt, fine {N(fine)} yen. Drive safely. ({total} pt)";
 
+    public string TierLocked(string tier, long price, long money) => _ja
+        ? $"{tier} クラスは未購入です（{N(price)} 円、所持金 {N(money)} 円）。下のクラスの車で入り、チャットで /buy {tier} と打つと買えます"
+        : $"Class {tier} not bought yet ({N(price)} yen, you have {N(money)} yen). Join with a lower class and type /buy {tier} in the chat";
+
+    public string PoliceLocked(LicenseColor color, int points) => _ja
+        ? $"パトカーはゴールド免許の人だけが運転できます（あなた: {License(color)}免許、{points} pt）"
+        : $"Police cars are for gold licences only (yours: {License(color)}, {points} pt)";
+
+    public string Bought(string tier, long price, long money) => _ja
+        ? $"{tier} クラスを購入しました（−{N(price)} 円、残り {N(money)} 円）"
+        : $"Class {tier} bought (-{N(price)} yen, {N(money)} yen left)";
+
+    public string AlreadyOwned(string tier) => _ja ? $"{tier} クラスはもう乗れます" : $"You can already drive class {tier}";
+
+    public string NotEnoughMoney(string tier, long price, long money) => _ja
+        ? $"所持金が足りません（{tier} クラス {N(price)} 円、所持金 {N(money)} 円）"
+        : $"Not enough money (class {tier} {N(price)} yen, you have {N(money)} yen)";
+
+    public string TierList(string list) => _ja ? $"クラス: {list}" : $"Classes: {list}";
+    public string TierItem(string tier, long price, bool open) => _ja
+        ? $"{tier} {(price <= 0 ? "無料" : N(price) + " 円")}{(open ? " ✓" : "")}"
+        : $"{tier} {(price <= 0 ? "free" : N(price) + " yen")}{(open ? " ✓" : "")}";
+    public string UnknownTier(string list) => _ja ? $"そのクラスはありません（{list}）" : $"No such class ({list})";
+
+    public string Stats(DriverRecord r, LicenseColor color) => _ja
+        ? $"{r.Points} pt・{License(color)}免許・所持金 {N(r.Money)} 円・{r.Km.ToString("0", CultureInfo.InvariantCulture)} km・取り締まり {r.Tickets} 回・逃走 {r.Escapes} 回"
+        : $"{r.Points} pt, {License(color)} licence, {N(r.Money)} yen, {r.Km.ToString("0", CultureInfo.InvariantCulture)} km, {r.Tickets} tickets, {r.Escapes} escapes";
+
+    public string Flagged(string name, float kph) => _ja
+        ? $"【無線】{name} が {Kph(kph)} km/h。パッシングかクラクション、/stop で停止を求められます"
+        : $"[Radio] {name} at {Kph(kph)} km/h. Flash, honk or /stop to ask for a stop";
+
+    public string PoliceWelcome() => _ja
+        ? "パトカーです。近くの速度超過の車を無線で知らせます。パッシングかクラクション、/stop で停止を求めてください。接触すると権限が止まります"
+        : "Police car: the radio tells you about speeding cars nearby. Flash, honk or /stop to ask them to stop. Touching a car suspends your powers";
+
+    public string PoliceRequested(string name) => _ja ? $"{name} に停止を求めました" : $"You asked {name} to stop";
+    public string PoliceTargetStopped(string name) => _ja ? $"{name} が停車しました。後ろに停めてください" : $"{name} stopped. Stop behind it";
+    public string PoliceTicketDone(string name, int points, long money) => _ja
+        ? $"{name} を取り締まりました（+{points} pt、+{N(money)} 円）"
+        : $"Ticket for {name} (+{points} pt, +{N(money)} yen)";
+    public string PoliceEscaped(string name) => _ja ? $"{name} が逃走しました" : $"{name} escaped";
+    public string PoliceNoTarget() => _ja ? "近くに停止を求められる車がありません" : "No car to stop nearby";
+    public string NotPolice() => _ja ? "/stop はパトカーの枠でだけ使えます" : "/stop works in police cars only";
+    public string PoliceSuspended(int points, float minutes) => _ja
+        ? $"【警察】接触したため −{points} pt、{Kph(minutes)} 分間パトカーの権限を止めます。もう一度接触するとキックされます"
+        : $"[Police] Contact: -{points} pt, no police powers for {Kph(minutes)} min. Another contact gets you kicked";
+    public string PoliceKicked() => _ja ? "パトカーで接触を繰り返したため" : "Repeated contacts in a police car";
+
     public string Escaped(int points, long fine, int total) => _ja
         ? $"【警察】停止の指示に従わなかったため、−{points} pt、反則金 {N(fine)} 円です。（{total} pt）"
         : $"[Police] You did not stop: -{points} pt, fine {N(fine)} yen. ({total} pt)";
