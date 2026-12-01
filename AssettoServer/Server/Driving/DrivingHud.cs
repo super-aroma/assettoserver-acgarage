@@ -69,6 +69,9 @@ public sealed class DrivingHud
     /// <summary>A client's script said hello: it draws the HUD from now on</summary>
     public event Action<ACTcpClient>? Ready;
 
+    /// <summary>A client's HUD failed after its hello: chat messages again</summary>
+    public event Action<ACTcpClient>? Failed;
+
     /// <summary>Values the script reads with ac.configValues (plain words only: the section is INI)</summary>
     public static Dictionary<string, object> ScriptConfiguration(DrivingParams driving, bool slowSideRight) => new()
     {
@@ -83,11 +86,22 @@ public sealed class DrivingHud
         if (hello.State == 0)
         {
             if (_clients.TryRemove(client, out _))
+            {
                 Log.Information("Driving: HUD of {Name} failed, chat messages again", client.Name);
+                Failed?.Invoke(client);
+            }
             return;
         }
 
+        // A hello handled after the client left would keep it here for good
+        if (!client.IsConnected || client.IsDisconnectRequested) return;
         bool added = _clients.TryAdd(client, new HudStatusThrottle());
+        // IsConnected turns false before ClientDisconnected: either that handler or this check removes the entry
+        if (!client.IsConnected)
+        {
+            _clients.TryRemove(client, out _);
+            return;
+        }
         if (added) Log.Debug("Driving: HUD of {Name} ready (script version {Version})", client.Name, hello.Version);
         Ready?.Invoke(client);
     }
