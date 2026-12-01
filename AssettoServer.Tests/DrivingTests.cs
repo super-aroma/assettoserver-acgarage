@@ -195,6 +195,9 @@ public class DrivingTests
             var data = new DrivingData();
             data.Drivers["76561198000000001"] = new DriverRecord { Name = "Taro", Points = 42, Money = 1234, Km = 12.5, Tiers = { "B" } };
             data.Laps[DrivingStore.LapKey("shutoko", "main", "ks_toyota_gt86")] = new() { ["76561198000000001"] = new LapRecord { Name = "Taro", Ms = 83_456 } };
+            data.PendingDrivers.Add("76561198000000001");
+            data.PendingLaps.Add("shutoko|main|ks_toyota_gt86\t76561198000000001");
+            data.RankingServerId = "shutoko-1";
             DrivingStore.Save(path, data);
             Assert.That(File.Exists(path + ".tmp"), Is.False);
 
@@ -202,6 +205,9 @@ public class DrivingTests
             var r = read.Drivers["76561198000000001"];
             Assert.That((r.Name, r.Points, r.Money, r.Km, r.Tiers.Single()), Is.EqualTo(("Taro", 42, 1234L, 12.5, "B")));
             Assert.That(read.Laps["shutoko|main|ks_toyota_gt86"]["76561198000000001"].Ms, Is.EqualTo(83_456));
+            Assert.That(read.PendingDrivers, Is.EqualTo(new[] { "76561198000000001" }), "unreported changes survive a restart");
+            Assert.That(read.PendingLaps, Is.EqualTo(new[] { "shutoko|main|ks_toyota_gt86\t76561198000000001" }));
+            Assert.That(read.RankingServerId, Is.EqualTo("shutoko-1"));
 
             File.WriteAllText(path, "{ broken");
             Assert.That(DrivingStore.Load(path).Drivers, Is.Empty);

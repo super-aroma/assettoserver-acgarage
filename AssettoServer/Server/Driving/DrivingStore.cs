@@ -12,6 +12,11 @@ public sealed class DrivingData
     public int Version { get; set; } = 1;
     public Dictionary<string, DriverRecord> Drivers { get; set; } = new();
     public Dictionary<string, Dictionary<string, LapRecord>> Laps { get; set; } = new();
+    /// <summary>Not reported to the ranking server yet: driver keys, and "lap key\tdriver key"</summary>
+    public List<string> PendingDrivers { get; set; } = new();
+    public List<string> PendingLaps { get; set; } = new();
+    /// <summary>The ranking server ServerId everything was queued for once; another one queues everything again</summary>
+    public string RankingServerId { get; set; } = "";
 }
 
 /// <summary>Reads and writes driving.json. Writing goes through a temporary file, so a crash never leaves half a file</summary>
@@ -28,6 +33,9 @@ public static class DrivingStore
             var data = JsonSerializer.Deserialize<DrivingData>(File.ReadAllText(path), Options) ?? new DrivingData();
             data.Drivers ??= new();
             data.Laps ??= new();
+            data.PendingDrivers ??= new();
+            data.PendingLaps ??= new();
+            data.RankingServerId ??= "";
             return data;
         }
         catch (Exception ex) when (ex is JsonException or IOException)

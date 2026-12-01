@@ -63,6 +63,7 @@ public sealed class DrivingService : BackgroundService
         if (!Enabled) return Task.CompletedTask;
 
         _data = DrivingStore.Load(_path);
+        LoadPendingRankingChanges();
         Log.Information("Driving: {Drivers} drivers in {Path}", _data.Drivers.Count, Path.GetFullPath(_path));
         _entryCarManager.ClientConnected += OnClientConnected;
         _entryCarManager.ClientDisconnected += OnClientDisconnected;
@@ -105,11 +106,38 @@ public sealed class DrivingService : BackgroundService
         }
     }
 
+    /// <summary>
+    /// Changes not reported before the last stop are reported now. A new ranking server (ServerId) gets everything once,
+    /// also the records from before ranking was set up
+    /// </summary>
+    private void LoadPendingRankingChanges()
+    {
+        _changedDrivers.UnionWith(_data.PendingDrivers);
+        foreach (string pending in _data.PendingLaps)
+        {
+            int tab = pending.IndexOf('\t');
+            if (tab > 0) _changedLaps.Add((pending[..tab], pending[(tab + 1)..]));
+        }
+
+        var ranking = _params.Ranking;
+        if (string.IsNullOrWhiteSpace(ranking.Url) || _data.RankingServerId == ranking.ServerId) return;
+
+        _changedDrivers.UnionWith(_data.Drivers.Keys);
+        foreach (var (lapKey, laps) in _data.Laps)
+        {
+            foreach (string id in laps.Keys) _changedLaps.Add((lapKey, id));
+        }
+        _data.RankingServerId = ranking.ServerId;
+        _dirty = true;
+    }
+
     private void Save()
     {
         lock (_lock)
         {
             if (!_dirty) return;
+            _data.PendingDrivers = _changedDrivers.ToList();
+            _data.PendingLaps = _changedLaps.Select(l => $"{l.LapKey}\t{l.Id}").ToList();
             try
             {
                 DrivingStore.Save(_path, _data);
@@ -489,6 +517,7 @@ public sealed class DrivingService : BackgroundService
             var taken = (report, _changedDrivers.ToArray(), _changedLaps.ToArray());
             _changedDrivers.Clear();
             _changedLaps.Clear();
+            _dirty = true;
             return taken;
         }
     }
@@ -500,6 +529,7 @@ public sealed class DrivingService : BackgroundService
         {
             _changedDrivers.UnionWith(drivers);
             _changedLaps.UnionWith(laps);
+            _dirty = true;
         }
     }
 
