@@ -135,13 +135,14 @@ local T = {
     holdTitle = 'そのまま停車してください',
     waitTitle = 'パトカーを待っています',
     stopSub = function(speed, cap, where, d, car)
-      return string.format('速度超過 %d km/h（上限 %d km/h）・%s %d m に%s', speed, cap, where, d, car)
+      return string.format('測定 %d km/h（上限 %d km/h）・%s %d m に%s', speed, cap, where, d, car)
     end,
     behind = '後方', ahead = '前方', unmarked = '覆面パトカー',
     steps = function(side, hold) return { '一番' .. side .. 'の車線か路肩へ', string.format('停車（%s 秒）', hold), '反則金' } end,
     seconds = '秒', arrow = function(side) return side .. 'へ' end,
     ticketPreview = '交通反則告知（停車したあとに出ます）', ticketFinal = '交通反則告知', escapedHead = '停止の指示に従いませんでした',
-    violation = '違反', speeding = function(s) return string.format('速度超過 %d km/h', s) end, escape = '逃走',
+    violation = '違反', speeding = '速度超過', escape = '逃走',
+    measured = '測定', measuredValue = function(s, cap) return string.format('%d km/h（上限 %d km/h）', s, cap) end,
     fine = '反則金', unchanged = function(name) return name .. '（変わりません）' end,
     radio = '無線', onDuty = function(s) return string.format('勤務中 %d 秒', s) end, onDutyStop = '勤務中', standby = '待機中',
     noTargets = '速度超過の車はいません',
@@ -149,6 +150,7 @@ local T = {
     keys = { 'パッシング', 'ホーン', '/stop' },
     hint = function(m) return string.format('前方 %d m 以内の車に停止を求める', m) end,
     ownStop = '停止中', ownRequested = '停車を待っています', ownStopped = '停車しました。後ろに停めてください',
+    stopCancelled = '停止の指示は取り消されました', stopCancelledSub = 'パトカーが向かえませんでした。反則はありません',
   },
   en = {
     license = { [0] = 'GREEN', [1] = 'BLUE', [2] = 'GOLD' },
@@ -173,13 +175,14 @@ local T = {
     holdTitle = 'Stay stopped',
     waitTitle = 'Wait for the police car',
     stopSub = function(speed, cap, where, d, car)
-      return string.format('Speeding %d km/h (limit %d km/h) · %s %d m %s', speed, cap, car, d, where)
+      return string.format('Measured %d km/h (limit %d km/h) · %s %d m %s', speed, cap, car, d, where)
     end,
     behind = 'behind', ahead = 'ahead', unmarked = 'Unmarked police car',
     steps = function(side, hold) return { side:upper() .. 'MOST LANE OR SHOULDER', string.format('STOP (%s S)', hold), 'FINE' } end,
     seconds = 'SEC', arrow = function(side) return side:upper() end,
     ticketPreview = 'TRAFFIC TICKET (AFTER YOU STOP)', ticketFinal = 'TRAFFIC TICKET', escapedHead = 'YOU DID NOT STOP',
-    violation = 'Violation', speeding = function(s) return string.format('Speeding %d km/h', s) end, escape = 'Escape',
+    violation = 'Violation', speeding = 'Speeding', escape = 'Escape',
+    measured = 'Measured', measuredValue = function(s, cap) return string.format('%d km/h (limit %d km/h)', s, cap) end,
     fine = 'FINE', unchanged = function(name) return name .. ' (unchanged)' end,
     radio = 'RADIO', onDuty = function(s) return string.format('ON DUTY %ds', s) end, onDutyStop = 'ON DUTY', standby = 'STANDBY',
     noTargets = 'No speeding cars',
@@ -187,6 +190,7 @@ local T = {
     keys = { 'FLASH', 'HORN', '/stop' },
     hint = function(m) return string.format('Asks the car ahead within %d m to stop', m) end,
     ownStop = 'STOP', ownRequested = 'Waiting for the stop', ownStopped = 'Stopped. Stop behind it',
+    stopCancelled = 'Stop cancelled', stopCancelledSub = 'The police car could not reach you. No ticket',
   }
 }
 
@@ -595,6 +599,8 @@ local function toastContent(d)
     return t.tagNotice, S.yellow, S.dark, t.ticketDone(nameOf(d.other)), t.noReward
   elseif k == 12 then
     return t.tagNotice, S.yellow, S.dark, t.policeEscaped(nameOf(d.other)), ''
+  elseif k == 13 then
+    return t.tagPolice, S.yellow, S.dark, t.stopCancelled, t.stopCancelledSub
   end
   return nil
 end
@@ -741,7 +747,9 @@ local function drawTicket(W, H, a)
   local t = tr()
   local k = ticket
   local rows = {}
-  table.insert(rows, { t.violation, k.escaped and t.escape or t.speeding(k.speed) })
+  table.insert(rows, { t.violation, k.escaped and t.escape or t.speeding })
+  -- The measured speed and the limit the ticket is for
+  if not k.escaped then table.insert(rows, { t.measured, t.measuredValue(k.speed, k.cap) }) end
   table.insert(rows, { t.points, fmtSigned(-k.points) .. ' pt' })
   local before, after = k.before, k.final and k.license or k.after
   local licenseText = before ~= after and ((t.license[before] or '') .. ' → ' .. (t.license[after] or '')) or t.unchanged(t.license[after] or '')

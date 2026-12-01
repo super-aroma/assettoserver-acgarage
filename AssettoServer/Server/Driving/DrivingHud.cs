@@ -27,7 +27,9 @@ public enum DrivingNotice
     PoliceTargetStopped,
     PoliceTicketDone,
     PoliceEscaped,
-    Flagged
+    Flagged,
+    /// <summary>The police car can't come (or is gone): the stop is cancelled, no ticket</summary>
+    StopCancelled
 }
 
 [Flags]
@@ -107,13 +109,13 @@ public sealed class DrivingHud
     }
 
     /// <summary>
-    /// Chat for clients without the HUD; the HUD gets the toast (if any). The stop request also goes to the chat of
-    /// HUD clients: one line, and the player must not miss it even if the HUD can't be seen
+    /// Chat for clients without the HUD; the HUD gets the toast (if any). The stop request and its cancellation also go
+    /// to the chat of HUD clients: one line, and the player must not miss them even if the HUD can't be seen
     /// </summary>
     public static HudRoute Route(DrivingNotice notice, bool hudActive)
     {
         if (!hudActive) return HudRoute.Chat;
-        return notice == DrivingNotice.StopRequest ? HudRoute.Chat | HudRoute.Hud : HudRoute.Hud;
+        return notice is DrivingNotice.StopRequest or DrivingNotice.StopCancelled ? HudRoute.Chat | HudRoute.Hud : HudRoute.Hud;
     }
 
     public void Notify(EntryCar car, DrivingNotice notice, string? chat, HudToastPacket? toast = null)
@@ -227,6 +229,7 @@ public static class HudPackets
         LicenseBefore = (byte)(licenseBefore ?? license ?? LicenseColor.Green)
     };
 
+    /// <param name="violationKph">The measured speed (AI police) or the radar's (police players)</param>
     /// <param name="ticket">The ticket to expect: points, fine and the licence before and after</param>
     public static HudStopPacket Stop(PursuitTimeline timeline, long now, PoliceParams p, float violationKph, float distanceMeters, bool slowSideRight, bool policeAhead,
         bool inPlace, bool standing, bool policePlayer, (int Points, long Fine, LicenseColor Now, LicenseColor After) ticket)
@@ -238,8 +241,7 @@ public static class HudPackets
             _ => HudStopPhase.None
         };
 
-        long total = phase == HudStopPhase.Stopped ? (long)(p.TicketMaxWaitSeconds * 1000) : (long)(p.ComplyTimeoutSeconds * 1000);
-        long elapsed = phase == HudStopPhase.Stopped ? now - timeline.ConfirmedAt : now - timeline.StartedAt;
+        var (left, total) = timeline.TimeLeft(now, p);
         var flags = HudStopFlags.None;
         if (slowSideRight) flags |= HudStopFlags.SlowSideRight;
         if (policeAhead) flags |= HudStopFlags.PoliceAhead;
@@ -250,7 +252,7 @@ public static class HudPackets
         {
             Phase = phase,
             Flags = flags,
-            TimeLeft = HudEncode.Tenths(Math.Max(0, total - elapsed)),
+            TimeLeft = HudEncode.Tenths(left),
             TimeTotal = HudEncode.Tenths(total),
             Hold = phase == HudStopPhase.Stopped ? HudEncode.U8(p.StopConfirmSeconds * 10) : HudEncode.U8(timeline.HoldMilliseconds(now) / 100.0),
             HoldTotal = HudEncode.U8(p.StopConfirmSeconds * 10),

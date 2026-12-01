@@ -140,6 +140,13 @@ public partial class EntryCar
         }
     }
 
+    /// <summary>
+    /// Of two states of one slot too close to each other, whether this one goes: a police car measuring or stopping a
+    /// player stays when the other is ordinary traffic (that one goes); between two on duty, or two ordinary ones, the
+    /// first checked goes (a client sees only one state of a slot, so one of them must)
+    /// </summary>
+    public static bool RemovesCloseState(bool thisOnDuty, bool otherOnDuty) => !thisOnDuty || otherOnDuty;
+
     public void RemoveUnsafeStates()
     {
         _aiStatesLock.EnterReadLock();
@@ -149,6 +156,7 @@ public partial class EntryCar
             {
                 var aiState = _aiStates[i];
                 if (!aiState.Initialized) continue;
+                bool onDuty = aiState.IsOnDuty;
 
                 for (var j = 0; j < _aiStates.Count; j++)
                 {
@@ -156,10 +164,12 @@ public partial class EntryCar
                     if (aiState != targetAiState
                         && targetAiState.Initialized
                         && Vector3.DistanceSquared(aiState.Status.Position, targetAiState.Status.Position) < _configuration.Extra.AiParams.MinStateDistanceSquared
-                        && (_configuration.Extra.AiParams.TwoWayTraffic || Vector3.Dot(aiState.Status.Velocity, targetAiState.Status.Velocity) > 0))
+                        && (_configuration.Extra.AiParams.TwoWayTraffic || Vector3.Dot(aiState.Status.Velocity, targetAiState.Status.Velocity) > 0)
+                        && RemovesCloseState(onDuty, targetAiState.IsOnDuty))
                     {
                         aiState.Despawn("close_state");
                         Logger.Verbose("Removed close state from AI {SessionId}", SessionId);
+                        break;
                     }
                 }
             }
