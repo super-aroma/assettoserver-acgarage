@@ -488,18 +488,25 @@ public sealed class DrivingService : BackgroundService
     {
         lock (_lock)
         {
+            long now = UnixNow;
+            // A licence also turns gold with time alone (GoldCleanDays), without any change to the record
+            foreach (var (key, r) in _data.Drivers)
+            {
+                if (r.ReportedLicense.Length > 0 && r.ReportedLicense != LicenseName(r, now)) _changedDrivers.Add(key);
+            }
+
             if (_changedDrivers.Count == 0 && _changedLaps.Count == 0) return null;
 
-            long now = UnixNow;
             var report = new RankingReport();
             foreach (string key in _changedDrivers)
             {
                 if (!_data.Drivers.TryGetValue(key, out var r) || !ulong.TryParse(key, out ulong guid)) continue;
+                string license = LicenseName(r, now);
+                r.ReportedLicense = license;
                 report.Drivers.Add(new RankingDriver
                 {
                     Id = RankingProtocol.DriverId(salt, guid), Name = r.Name, Points = r.Points, Km = Math.Round(r.Km, 2),
-                    License = DrivingRules.License(r, now, _params).ToString().ToLowerInvariant(), Tickets = r.Tickets, Escapes = r.Escapes,
-                    LastSeenAt = r.LastSeenAt
+                    License = license, Tickets = r.Tickets, Escapes = r.Escapes, LastSeenAt = r.LastSeenAt
                 });
             }
 
@@ -521,6 +528,8 @@ public sealed class DrivingService : BackgroundService
             return taken;
         }
     }
+
+    private string LicenseName(DriverRecord r, long now) => DrivingRules.License(r, now, _params).ToString().ToLowerInvariant();
 
     /// <summary>The report did not reach the ranking server: send these again next time</summary>
     public void RestoreRankingChanges(string[] drivers, (string, string)[] laps)

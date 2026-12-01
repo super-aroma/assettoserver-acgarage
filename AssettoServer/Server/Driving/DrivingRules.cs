@@ -35,6 +35,8 @@ public sealed class DriverRecord
     public int PoliceDayTickets { get; set; }
     /// <summary>Player police: no police powers until then (Unix ms)</summary>
     public long PoliceSuspendedUntil { get; set; }
+    /// <summary>Licence colour in the last report to the ranking server ("" = never reported); it also changes with time alone</summary>
+    public string ReportedLicense { get; set; } = "";
 }
 
 public enum BuyResult
