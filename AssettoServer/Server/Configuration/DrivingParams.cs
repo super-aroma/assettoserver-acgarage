@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using JetBrains.Annotations;
 using YamlDotNet.Serialization;
@@ -8,10 +9,17 @@ namespace AssettoServer.Server.Configuration;
 [UsedImplicitly(ImplicitUseKindFlags.Assign, ImplicitUseTargetFlags.WithMembers)]
 public class DrivingParams
 {
-    [YamlMember(Description = "Official servers only (Driving.Ranking complete, UseSteamAuth on): driver points, money, licence colours, best laps, car classes and the police (DataFolder/driving.json)")]
+    [YamlMember(Description = "Official servers only (Driving.Ranking complete with the ACGarage ranking server's Url, known to it, UseSteamAuth on): driver points, money, licence colours, best laps, car classes and the police (DataFolder/driving.json)")]
     public bool Enabled { get; set; } = false;
-    /// <summary>Driving runs: only on an official server. AI driver types other than police work everywhere. Null safe: the validator asks before Ranking is checked</summary>
-    [YamlIgnore] public bool IsActive => Enabled && Ranking?.IsOfficial == true;
+    /// <summary>
+    /// Driving on with a complete Driving.Ranking of the ACGarage ranking server: the configuration claims an official
+    /// server, which anyone can type in. Null safe: the validator asks before Ranking is checked
+    /// </summary>
+    [YamlIgnore] public bool ClaimsOfficial => Enabled && Ranking?.IsOfficial == true;
+    /// <summary>The ranking server knows this server (its ServerId and Key): set at the start, before the services (OfficialCheck)</summary>
+    [YamlIgnore] public bool Registered { get; set; }
+    /// <summary>Driving runs: only on an official server the ranking server knows. AI driver types other than police work everywhere</summary>
+    [YamlIgnore] public bool IsActive => ClaimsOfficial && Registered;
     [YamlMember(Description = "Folder of driving.json, relative to the working directory")]
     public string DataFolder { get; set; } = "acg-data";
     [YamlMember(Description = "Language of the chat messages and the HUD: ja or en")]
@@ -60,7 +68,10 @@ public class DrivingParams
 [UsedImplicitly(ImplicitUseKindFlags.Assign, ImplicitUseTargetFlags.WithMembers)]
 public class RankingParams
 {
-    [YamlMember(Description = "ACGarage ranking server, empty = off. Only official servers get a ServerId, a Key and the Salt; the Url alone is enough for the server browser (Driving.Online.Public)")]
+    /// <summary>The ACGarage ranking server (the AC Garage app's RANKING_SERVER): the only one an official server talks to</summary>
+    public const string OfficialRankingUrl = "https://ac-garage-ranking.studioaroma-game.workers.dev";
+
+    [YamlMember(Description = "Ranking server, empty = off. Official servers: " + OfficialRankingUrl + " with the ServerId, Key and Salt it gave them. Any Url alone lists the server in that server browser (Driving.Online.Public)")]
     public string Url { get; set; } = "";
     public string ServerId { get; set; } = "";
     [YamlMember(Description = "Secret of this server at the ranking server: reports are signed with HMAC-SHA256")]
@@ -70,10 +81,13 @@ public class RankingParams
     public float UploadMinutes { get; set; } = 5;
 
     /// <summary>
-    /// An official server: reports to the ranking server, and money and car classes are the central wallet's (ACGarage
-    /// Online), the local ones only a cache
+    /// An official server: reports to the ACGarage ranking server, and money and car classes are the central wallet's
+    /// (ACGarage Online), the local ones only a cache. With another Url it is a community server
     /// </summary>
-    [YamlIgnore] public bool IsOfficial => !string.IsNullOrWhiteSpace(Url) && !string.IsNullOrEmpty(ServerId) && !string.IsNullOrEmpty(Key) && !string.IsNullOrEmpty(Salt);
+    [YamlIgnore] public bool IsOfficial => IsOfficialUrl(Url) && !string.IsNullOrEmpty(ServerId) && !string.IsNullOrEmpty(Key) && !string.IsNullOrEmpty(Salt);
+
+    /// <summary>The ACGarage ranking server's Url, with or without a trailing slash</summary>
+    public static bool IsOfficialUrl(string? url) => string.Equals(url?.Trim().TrimEnd('/'), OfficialRankingUrl, StringComparison.OrdinalIgnoreCase);
 }
 
 /// <summary>ACGarage Online: the server browser of the AC Garage app</summary>

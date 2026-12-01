@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Net;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -22,8 +23,19 @@ public class OnlineTests
 
     private static RankingParams OfficialRanking() => new()
     {
-        Url = "https://acg.example.com", ServerId = "shutoko-1", Key = "server-key-0123456789abcdef", Salt = "official-salt-0123456789"
+        Url = RankingParams.OfficialRankingUrl, ServerId = "shutoko-1", Key = "server-key-0123456789abcdef", Salt = "official-salt-0123456789"
     };
+
+    /// <summary>The same values with a ranking server of one's own: a community server</summary>
+    private static RankingParams OwnRanking()
+    {
+        var r = OfficialRanking();
+        r.Url = "https://acg.example.com";
+        return r;
+    }
+
+    /// <summary>Driving on an official server the ranking server confirmed at the start (OfficialCheck)</summary>
+    private static DrivingParams OfficialDriving() => new() { Enabled = true, Ranking = OfficialRanking(), Registered = true };
 
     /// <summary>A configuration with only these extra settings: the constructor would read server_cfg.ini and entry_list.ini</summary>
     private static ACServerConfiguration Configuration(ACExtraConfiguration extra)
@@ -332,6 +344,13 @@ public class OnlineTests
         var official = OfficialRanking();
         Assert.That(official.IsOfficial, Is.True);
         Assert.That(new RankingParams { ServerId = "s", Key = official.Key, Salt = official.Salt }.IsOfficial, Is.False, "no Url");
+        Assert.That(OwnRanking().IsOfficial, Is.False, "another ranking server: official mode only talks to the ACGarage one");
+        Assert.That(new RankingParams { Url = "http://ac-garage-ranking.studioaroma-game.workers.dev", ServerId = "s", Key = official.Key, Salt = official.Salt }.IsOfficial, Is.False, "http");
+        Assert.That(new RankingParams { Url = RankingParams.OfficialRankingUrl + "/", ServerId = "s", Key = official.Key, Salt = official.Salt }.IsOfficial, Is.True, "a trailing slash");
+        Assert.That(RankingParams.IsOfficialUrl(" " + RankingParams.OfficialRankingUrl.ToUpperInvariant() + "/ "), Is.True);
+        Assert.That(RankingParams.IsOfficialUrl(RankingParams.OfficialRankingUrl + "/v1"), Is.False);
+        Assert.That(RankingParams.IsOfficialUrl(null), Is.False);
+        Assert.That(RankingParams.OfficialRankingUrl, Is.EqualTo("https://ac-garage-ranking.studioaroma-game.workers.dev"), "the app's RANKING_SERVER");
 
         var p = new DrivingParams { Ranking = official };
         var status = HudPackets.Status(new DriverRecord(), LicenseColor.Green, p, policeSlot: false, 0);
@@ -354,10 +373,25 @@ public class OnlineTests
         Assert.That(new DrivingParams().IsActive, Is.False, "off by default");
         Assert.That(new DrivingParams { Enabled = true }.IsActive, Is.False, "a community server: AI driver types only");
         Assert.That(new DrivingParams { Enabled = true, Ranking = { Url = "https://acg.example.com" } }.IsActive, Is.False, "listed in the server browser, not official");
-        Assert.That(new DrivingParams { Enabled = true, Ranking = { Url = "https://acg.example.com", ServerId = "shutoko-1", Key = "server-key-0123456789abcdef" } }.IsActive,
+        Assert.That(new DrivingParams { Enabled = true, Ranking = { Url = RankingParams.OfficialRankingUrl, ServerId = "shutoko-1", Key = "server-key-0123456789abcdef" } }.IsActive,
             Is.False, "no Salt");
+        Assert.That(new DrivingParams { Enabled = true, Ranking = OwnRanking(), Registered = true }.IsActive, Is.False, "a ranking server of one's own: a community server");
+        Assert.That(new DrivingParams { Enabled = true, Ranking = OwnRanking() }.ClaimsOfficial, Is.False);
         Assert.That(new DrivingParams { Enabled = false, Ranking = OfficialRanking() }.IsActive, Is.False, "an official server with driving off");
-        Assert.That(new DrivingParams { Enabled = true, Ranking = OfficialRanking() }.IsActive, Is.True);
+        Assert.That(new DrivingParams { Enabled = true, Ranking = OfficialRanking() }.IsActive, Is.False, "anyone can type the values: the ranking server has not confirmed them");
+        Assert.That(OfficialDriving().IsActive, Is.True);
+
+        // Enabled x a complete Ranking x the ranking server's word: only all three
+        foreach (bool enabled in new[] { false, true })
+        foreach (bool official in new[] { false, true })
+        foreach (bool registered in new[] { false, true })
+        {
+            var p = new DrivingParams { Enabled = enabled, Ranking = official ? OfficialRanking() : new RankingParams { Url = "https://acg.example.com" }, Registered = registered };
+            Assert.That(p.ClaimsOfficial, Is.EqualTo(enabled && official), $"claims: enabled {enabled}, official {official}, registered {registered}");
+            Assert.That(p.IsActive, Is.EqualTo(enabled && official && registered), $"active: enabled {enabled}, official {official}, registered {registered}");
+        }
+
+        Assert.That(new DrivingParams { Enabled = true, Ranking = null!, Registered = true }.IsActive, Is.False, "an empty Ranking section");
     }
 
     private static bool SteamAuthRefused(bool enabled, RankingParams ranking, bool useSteamAuth)
@@ -373,6 +407,7 @@ public class OnlineTests
         Assert.That(SteamAuthRefused(true, OfficialRanking(), useSteamAuth: false), Is.True, "anyone could claim another player's Steam ID and wallet");
         Assert.That(SteamAuthRefused(true, OfficialRanking(), useSteamAuth: true), Is.False);
         Assert.That(SteamAuthRefused(true, new RankingParams { Url = "https://acg.example.com" }, useSteamAuth: false), Is.False, "not official");
+        Assert.That(SteamAuthRefused(true, OwnRanking(), useSteamAuth: false), Is.False, "a ranking server of one's own: a community server");
         Assert.That(SteamAuthRefused(true, new RankingParams(), useSteamAuth: false), Is.False);
         Assert.That(SteamAuthRefused(false, OfficialRanking(), useSteamAuth: false), Is.False, "driving off: not an official server");
     }
@@ -398,7 +433,12 @@ public class OnlineTests
             "{\"kind\":\"timeattack\",\"tiers\":[],\"cars\":[{\"model\":\"ks_toyota_gt86\",\"tier\":null,\"police\":false,\"slots\":3}," +
             "{\"model\":\"crown_police\",\"tier\":null,\"police\":false,\"slots\":1}],\"online\":null}"));
 
-        var official = CarSlots.Info(new DrivingParams { Enabled = true, Ranking = OfficialRanking() }, slots);
+        var unconfirmed = CarSlots.Info(new DrivingParams { Enabled = true, Ranking = OfficialRanking() }, slots);
+        Assert.That(unconfirmed.Tiers, Is.Empty, "a complete Ranking the ranking server did not confirm: no classes on sale");
+        Assert.That(unconfirmed.Cars, Is.EqualTo(new[] { new CarRow("ks_toyota_gt86", null, false, 3), new CarRow("crown_police", null, false, 1) }), "and no police");
+        Assert.That(unconfirmed.Online, Is.Null);
+
+        var official = CarSlots.Info(OfficialDriving(), slots);
         Assert.That(official.Tiers.Select(t => t.Id), Is.EqualTo(new[] { "C", "B", "A", "S" }));
         Assert.That(official.Cars, Is.EqualTo(new[]
         {
@@ -483,7 +523,7 @@ public class OnlineTests
     [Test]
     public void Report_MoneyEntriesStayPendingWhenTheRankingServerDidNotTakeThem()
     {
-        var extra = new ACExtraConfiguration { UseSteamAuth = true, Driving = new DrivingParams { Enabled = true, Hud = false, Ranking = OfficialRanking() } };
+        var extra = new ACExtraConfiguration { UseSteamAuth = true, Driving = new DrivingParams { Enabled = true, Hud = false, Ranking = OfficialRanking(), Registered = true } };
         var configuration = Configuration(extra);
         var driving = new DrivingService(configuration, null!, null!, [], new DrivingHud(configuration, null!, null!, null!));
         const ulong guid = 76561198000000001;
@@ -553,7 +593,9 @@ public class OnlineTests
         Assert.That(Driving(new DrivingParams { Ranking = OfficialRanking() }).NotOfficialReply(), Is.Null);
         Assert.That(Driving(new DrivingParams { Enabled = true, Ranking = { Url = "https://acg.example.com" } }).NotOfficialReply(),
             Is.EqualTo("ドライバーポイント・クラス・警察は公式サーバーだけの機能です"));
-        Assert.That(Driving(new DrivingParams { Enabled = true, Ranking = OfficialRanking() }).NotOfficialReply(), Is.Null, "driving runs: the commands answer");
+        Assert.That(Driving(new DrivingParams { Enabled = true, Ranking = OfficialRanking() }).NotOfficialReply(),
+            Is.EqualTo("ドライバーポイント・クラス・警察は公式サーバーだけの機能です"), "not confirmed by the ranking server");
+        Assert.That(Driving(OfficialDriving()).NotOfficialReply(), Is.Null, "driving runs: the commands answer");
     }
 
     private const ulong TaroGuid = 76561198000000001;
@@ -576,7 +618,7 @@ public class OnlineTests
     [Test]
     public async Task Join_AClassBoughtInTheAppWithinTheMinuteCounts_TheWalletIsAskedAgainBeforeRefusing()
     {
-        var p = new DrivingParams { Enabled = true, Ranking = OfficialRanking() };
+        var p = OfficialDriving();
         var driving = Driving(p);
         int calls = 0;
         // The central wallet's answer now, counting the calls
@@ -625,7 +667,7 @@ public class OnlineTests
     [Test]
     public void Join_MoneyLeavesOutTheEntriesTheWalletMayHaveApplied()
     {
-        var driving = Driving(new DrivingParams { Enabled = true, Ranking = OfficialRanking() });
+        var driving = Driving(OfficialDriving());
         string salt = driving.Params.Ranking.Salt;
         string S(long money) => driving.Messages.TierLocked("S", 1_000_000, money, inApp: true);
         long before = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - 10_000;
@@ -702,6 +744,15 @@ public class OnlineTests
     }
 
     [Test]
+    public void Validator_TheServerIdKeyAndSaltAreCheckedForTheACGarageRankingServer()
+    {
+        bool Incomplete(RankingParams r) => Errors(new ACExtraConfiguration { Driving = new DrivingParams { Ranking = r } }).Any(e => e.EndsWith("Ranking.Key") || e.EndsWith("Ranking.Salt"));
+        Assert.That(Incomplete(new RankingParams { Url = RankingParams.OfficialRankingUrl, ServerId = "shutoko-1" }), Is.True, "an official server needs all three");
+        Assert.That(Incomplete(OfficialRanking()), Is.False);
+        Assert.That(Incomplete(new RankingParams { Url = "https://acg.example.com", ServerId = "shutoko-1" }), Is.False, "not used with another Url");
+    }
+
+    [Test]
     public void Validator_TheRankingUrlIsAnHttpAddress()
     {
         bool Refused(string url) => Errors(new ACExtraConfiguration { Driving = new DrivingParams { Ranking = { Url = url } } }).Any(e => e.EndsWith("Ranking.Url"));
@@ -723,5 +774,206 @@ public class OnlineTests
         Assert.That(problems.IsNew(new UriFormatException("no base address")), Is.True);
         for (int i = 0; i < 100; i++) problems.IsNew(new InvalidOperationException($"at {i}"));
         Assert.That(problems.IsNew(new InvalidOperationException("at 1000")), Is.False, "not without bound");
+    }
+
+    [Test]
+    public void ServerCheck_SignsGetV1ServerLikeTheEntitlements()
+    {
+        var uri = RankingProtocol.ServerUri(RankingParams.OfficialRankingUrl + "/");
+        Assert.That(uri.ToString(), Is.EqualTo("https://ac-garage-ranking.studioaroma-game.workers.dev/v1/server"));
+        Assert.That(RankingProtocol.SignedGet(uri), Is.EqualTo("GET /v1/server"));
+        // Python hmac, as the ranking server checks it
+        Assert.That(RankingProtocol.Sign("server-key-0123456789abcdef", "shutoko-1", 1_800_000_000_000, RankingProtocol.SignedGet(uri)),
+            Is.EqualTo("cb4de7fe81ccf2c4dcdb1e249a88f7512e057e07f7bf4585115e78c2d6df7e00"));
+        Assert.That(RankingProtocol.SignedGet(RankingProtocol.ServerUri("https://example.com/acg")), Is.EqualTo("GET /acg/v1/server"), "everything after the origin");
+
+        Assert.That(RankingProtocol.ServerIdOf("{\"id\":\"shutoko-1\",\"name\":\"ACG Shutoko\"}"), Is.EqualTo("shutoko-1"));
+        Assert.That(RankingProtocol.ServerIdOf("{\"id\":1}"), Is.Null);
+        Assert.That(RankingProtocol.ServerIdOf("[\"shutoko-1\"]"), Is.Null);
+        Assert.That(RankingProtocol.ServerIdOf("<html>"), Is.Null);
+        Assert.That(RankingProtocol.ErrorOf("{\"error\":\"unknown-server\"}"), Is.EqualTo("unknown-server"));
+        Assert.That(RankingProtocol.ErrorOf(""), Is.EqualTo(""));
+    }
+
+    [Test]
+    public void OfficialCheck_OnlyTheRankingServersAnswerDecides()
+    {
+        (int? Status, string Body, OfficialAnswer Answer)[] answers =
+        [
+            (200, "{\"id\":\"shutoko-1\",\"name\":\"ACG Shutoko\"}", OfficialAnswer.Registered),
+            (200, "{\"id\":\"shutoko-2\",\"name\":\"ACG Shutoko 2\"}", OfficialAnswer.Unknown),
+            (200, "<html>", OfficialAnswer.Unknown),
+            (401, "{\"error\":\"stale\"}", OfficialAnswer.Refused),
+            (401, "{\"error\":\"bad-signature\"}", OfficialAnswer.Refused),
+            (403, "{\"error\":\"unknown-server\"}", OfficialAnswer.Refused),
+            (404, "{\"error\":\"not-found\"}", OfficialAnswer.Unknown),
+            (429, "{\"error\":\"busy\"}", OfficialAnswer.Unknown),
+            (500, "{\"error\":\"server\"}", OfficialAnswer.Unknown),
+            (503, "", OfficialAnswer.Unknown),
+            (null, "", OfficialAnswer.Unknown)
+        ];
+        foreach (var a in answers)
+            Assert.That(OfficialCheck.Classify(a.Status, a.Body, "shutoko-1"), Is.EqualTo(a.Answer), a.Status == null ? "timeout" : $"{a.Status} {a.Body}");
+        Assert.That(OfficialCheck.Classify(200, "{\"id\":\"\"}", ""), Is.EqualTo(OfficialAnswer.Unknown));
+
+        Assert.That(Enumerable.Range(1, 7).Select(n => OfficialCheck.Backoff(n).TotalSeconds), Is.EqualTo(new double[] { 2, 4, 8, 16, 30, 30, 30 }));
+        Assert.That(OfficialCheck.MaxWait, Is.EqualTo(TimeSpan.FromMinutes(2)));
+    }
+
+    /// <summary>The ranking server for OfficialCheck: <paramref name="answer"/> gives each answer</summary>
+    private sealed class FakeRankingServer(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> answer) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => answer(request, cancellationToken);
+    }
+
+    private static Task<HttpResponseMessage> Answer(int status, string body) =>
+        Task.FromResult(new HttpResponseMessage((HttpStatusCode)status) { Content = new StringContent(body) });
+
+    /// <summary>OfficialCheck against a ranking server of the test's own: its answers in turn (the last one again), the requests it got</summary>
+    private sealed class CheckRun : IDisposable
+    {
+        private readonly HttpClient _http;
+        private int _next;
+
+        public CheckRun(params Func<CancellationToken, Task<HttpResponseMessage>>[] answers)
+        {
+            _http = new HttpClient(new FakeRankingServer((request, token) =>
+            {
+                string Header(string name) => request.Headers.TryGetValues(name, out var values) ? values.Single() : "";
+                lock (Requests) Requests.Add((request.Method, request.RequestUri!.ToString(), Header(RankingProtocol.ServerHeader), Header(RankingProtocol.TimeHeader), Header(RankingProtocol.SignatureHeader)));
+                return answers[Math.Min(Interlocked.Increment(ref _next) - 1, answers.Length - 1)](token);
+            })) { Timeout = TimeSpan.FromMilliseconds(300) };
+        }
+
+        public List<(HttpMethod Method, string Url, string Server, string Time, string Signature)> Requests { get; } = new();
+
+        public Task<OfficialOutcome?> RunAsync(DrivingParams p, TimeSpan maxWait, TimeSpan backoff, CancellationToken token = default) =>
+            OfficialCheck.RunAsync(p, _http, maxWait, _ => backoff, token);
+
+        public void Dispose() => _http.Dispose();
+    }
+
+    private static Func<CancellationToken, Task<HttpResponseMessage>> Replies(int status, string body) => _ => Answer(status, body);
+    private static readonly Func<CancellationToken, Task<HttpResponseMessage>> Registered = Replies(200, "{\"id\":\"shutoko-1\",\"name\":\"ACG Shutoko\"}");
+    private static readonly Func<CancellationToken, Task<HttpResponseMessage>> NoAnswer = async token =>
+    {
+        await Task.Delay(Timeout.Infinite, token);
+        throw new InvalidOperationException("never");
+    };
+
+    [Test]
+    public async Task OfficialCheck_AtTheStart_TheRankingServersLiveAnswer()
+    {
+        var wait = TimeSpan.FromSeconds(20);
+        var quick = TimeSpan.FromMilliseconds(5);
+
+        // 200 with its ServerId: on, at the first try
+        var p = new DrivingParams { Enabled = true, Ranking = OfficialRanking() };
+        using (var run = new CheckRun(Registered))
+        {
+            Assert.That(await run.RunAsync(p, wait, quick), Is.EqualTo(OfficialOutcome.Confirmed));
+            Assert.That((p.Registered, p.IsActive), Is.EqualTo((true, true)));
+            var sent = run.Requests.Single();
+            Assert.That((sent.Method, sent.Url, sent.Server), Is.EqualTo((HttpMethod.Get, "https://ac-garage-ranking.studioaroma-game.workers.dev/v1/server", "shutoko-1")));
+            Assert.That(sent.Signature, Is.EqualTo(Hmac("server-key-0123456789abcdef", $"shutoko-1\n{sent.Time}\nGET /v1/server")));
+        }
+
+        // Not registered, the wrong Key or clock: off at once, not asked again
+        foreach (var (status, error) in new[] { (403, "unknown-server"), (401, "bad-signature"), (401, "stale") })
+        {
+            using var run = new CheckRun(Replies(status, $"{{\"error\":\"{error}\"}}"), Registered);
+            Assert.That(await run.RunAsync(p, wait, quick), Is.EqualTo(OfficialOutcome.NotRegistered), error);
+            Assert.That((p.Registered, p.IsActive, run.Requests.Count), Is.EqualTo((false, false, 1)), error);
+        }
+
+        // No answer, the network, an older ranking server without the route, busy, its errors: asked again, then on
+        using (var run = new CheckRun(NoAnswer, _ => throw new HttpRequestException("Connection refused"), Replies(404, "{\"error\":\"not-found\"}"),
+                   Replies(429, "{\"error\":\"busy\"}"), Replies(500, "{\"error\":\"server\"}"), Replies(200, "{\"id\":\"shutoko-2\"}"), Registered))
+        {
+            Assert.That(await run.RunAsync(p, wait, quick), Is.EqualTo(OfficialOutcome.Confirmed), "200 after the retries");
+            Assert.That((p.Registered, run.Requests.Count), Is.EqualTo((true, 7)));
+            Assert.That(run.Requests.Select(r => r.Url).Distinct(), Is.EqualTo(new[] { "https://ac-garage-ranking.studioaroma-game.workers.dev/v1/server" }));
+        }
+
+        // ... and a refusal after a retry is final
+        using (var run = new CheckRun(Replies(503, ""), Replies(403, "{\"error\":\"unknown-server\"}"), Registered))
+        {
+            Assert.That(await run.RunAsync(p, wait, quick), Is.EqualTo(OfficialOutcome.NotRegistered));
+            Assert.That(run.Requests.Count, Is.EqualTo(2));
+        }
+
+        // Never an answer: off once the wait is over, not much later
+        using (var run = new CheckRun(Replies(503, "")))
+        {
+            p.Registered = true;
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            Assert.That(await run.RunAsync(p, TimeSpan.FromMilliseconds(400), TimeSpan.FromMilliseconds(50)), Is.EqualTo(OfficialOutcome.Unreachable));
+            Assert.That(watch.Elapsed, Is.LessThan(TimeSpan.FromSeconds(3)));
+            Assert.That((p.Registered, p.IsActive), Is.EqualTo((false, false)));
+            Assert.That(run.Requests.Count, Is.GreaterThan(2), "asked again meanwhile");
+        }
+
+        using (var run = new CheckRun(NoAnswer))
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            Assert.That(await run.RunAsync(p, TimeSpan.FromMilliseconds(500), TimeSpan.FromSeconds(30)), Is.EqualTo(OfficialOutcome.Unreachable), "the wait ends a long backoff");
+            Assert.That(watch.Elapsed, Is.LessThan(TimeSpan.FromSeconds(3)));
+        }
+    }
+
+    [Test]
+    public async Task OfficialCheck_CtrlCWhileItWaits_StopsAtOnce()
+    {
+        var p = new DrivingParams { Enabled = true, Ranking = OfficialRanking() };
+        foreach (var answer in new[] { Replies(503, ""), NoAnswer })
+        {
+            using var run = new CheckRun(answer);
+            using var ctrlC = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            Assert.That(async () => await run.RunAsync(p, TimeSpan.FromMinutes(2), TimeSpan.FromSeconds(30), ctrlC.Token), Throws.InstanceOf<OperationCanceledException>());
+            Assert.That(watch.Elapsed, Is.LessThan(TimeSpan.FromSeconds(3)), "not the 2 minutes");
+            Assert.That(p.Registered, Is.False);
+        }
+    }
+
+    [Test]
+    public async Task OfficialCheck_AnotherRankingServer_ACommunityServer_NotAsked()
+    {
+        string dir = Path.Join(Path.GetTempPath(), "acg-official-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            using var run = new CheckRun(Registered);
+            var own = new DrivingParams { Enabled = true, Ranking = OwnRanking(), DataFolder = dir, Registered = true };
+            Assert.That(await run.RunAsync(own, TimeSpan.FromSeconds(20), TimeSpan.FromMilliseconds(5)), Is.Null);
+            Assert.That((own.Registered, own.IsActive, run.Requests.Count), Is.EqualTo((false, false, 0)), "anyone can answer 200 at their own Url");
+
+            var off = new DrivingParams { Enabled = false, Ranking = OfficialRanking(), DataFolder = dir, Registered = true };
+            Assert.That(await run.RunAsync(off, TimeSpan.FromSeconds(20), TimeSpan.FromMilliseconds(5)), Is.Null);
+            Assert.That((off.Registered, run.Requests.Count), Is.EqualTo((false, 0)));
+
+            // The confirmation an earlier build kept: gone, it counts for nothing
+            Directory.CreateDirectory(dir);
+            string old = Path.Join(dir, "official.json");
+            File.WriteAllText(old, "{\"serverId\":\"shutoko-1\",\"confirmedAt\":1800000000000}");
+            using var unreachable = new CheckRun(Replies(503, ""));
+            var p = new DrivingParams { Enabled = true, Ranking = OfficialRanking(), DataFolder = dir };
+            Assert.That(await unreachable.RunAsync(p, TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(20)), Is.EqualTo(OfficialOutcome.Unreachable));
+            Assert.That((p.Registered, File.Exists(old)), Is.EqualTo((false, false)));
+        }
+        finally
+        {
+            if (Directory.Exists(dir)) Directory.Delete(dir, true);
+        }
+    }
+
+    [Test]
+    public void OfficialRefusals_LoggedOnce_WhatRunsStaysOn()
+    {
+        var p = OfficialDriving();
+        var refusals = new OfficialRefusals(p);
+        Assert.That(refusals.Refused(403, "unknown-server"), Is.True);
+        Assert.That(refusals.Refused(401, "bad-signature"), Is.False, "once");
+        Assert.That(p.IsActive, Is.True, "until the next start");
+        Assert.That(new OfficialRefusals(new DrivingParams { Enabled = true, Ranking = OfficialRanking() }).Refused(403, "unknown-server"), Is.False, "not running as official");
     }
 }

@@ -31,17 +31,19 @@ public sealed class OnlineLobby : BackgroundService
     private readonly ACServerConfiguration _configuration;
     private readonly EntryCarManager _entryCarManager;
     private readonly DrivingParams _params;
+    private readonly OfficialRefusals _refusals;
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(10) };
     // Statuses already logged: a refused heartbeat is logged once, not every minute
     private readonly HashSet<int> _warned = new();
     private readonly DistinctProblems _problems = new();
     private bool _listed;
 
-    public OnlineLobby(ACServerConfiguration configuration, EntryCarManager entryCarManager)
+    public OnlineLobby(ACServerConfiguration configuration, EntryCarManager entryCarManager, OfficialRefusals refusals)
     {
         _configuration = configuration;
         _entryCarManager = entryCarManager;
         _params = configuration.Extra.Driving;
+        _refusals = refusals;
     }
 
     // Any ACGarage-edition server may be listed; only an official one (driving on, DrivingParams.IsActive) signs
@@ -100,27 +102,14 @@ public sealed class OnlineLobby : BackgroundService
             }
 
             // Too soon after the last one (a restart): the next round
-            if (status == 429 || !_warned.Add(status)) return;
-            Log.Warning("Driving: the server browser refused the heartbeat: {Status} {Error}", status, ErrorOf(await response.Content.ReadAsStringAsync(token)));
+            if (status == 429) return;
+            string error = RankingProtocol.ErrorOf(await response.Content.ReadAsStringAsync(token));
+            if (official && status is 401 or 403) _refusals.Refused(status, error);
+            if (_warned.Add(status)) Log.Warning("Driving: the server browser refused the heartbeat: {Status} {Error}", status, error);
         }
         catch (Exception ex) when (ex is HttpRequestException || (ex is TaskCanceledException && !token.IsCancellationRequested))
         {
             Log.Debug("Driving: could not reach the server browser: {Message}", ex.Message);
-        }
-    }
-
-    /// <summary>The "error" of the ranking server's answer ({"error": "official"}), "" if none</summary>
-    private static string ErrorOf(string json)
-    {
-        try
-        {
-            using var doc = JsonDocument.Parse(json);
-            return doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.String
-                ? error.GetString()! : "";
-        }
-        catch (JsonException)
-        {
-            return "";
         }
     }
 

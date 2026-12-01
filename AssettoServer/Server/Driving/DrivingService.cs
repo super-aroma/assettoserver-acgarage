@@ -22,8 +22,9 @@ public readonly record struct LapTable(string Track, string Layout, string Car, 
 /// <summary>
 /// ACGarage (Driving): driver points, money and licence colours of the players from the distance they drive without
 /// contacts, contacts, police tickets and escapes; best valid laps per track and car. Kept in DataFolder/driving.json.
-/// Runs on official servers only (DrivingParams.IsActive): money and car classes are the central wallet's (ACGarage
-/// Online), the local ones a cache set at join (OnlineWallet), and every change of money is also a money entry of the reports.
+/// Runs only on official servers the ranking server knows (DrivingParams.IsActive, OfficialCheck): money and car classes
+/// are the central wallet's (ACGarage Online), the local ones a cache set at join (OnlineWallet), and every change of
+/// money is also a money entry of the reports.
 /// </summary>
 public sealed class DrivingService : BackgroundService
 {
@@ -99,8 +100,10 @@ public sealed class DrivingService : BackgroundService
     {
         if (!Enabled)
         {
-            if (_params.Enabled)
-                Log.Warning("Driving: points, money, car classes and the police are for official ACGarage servers only (Driving.Ranking with Url, ServerId, Key and Salt); they stay off here");
+            // A complete Driving.Ranking the ranking server did not confirm: OfficialCheck said why at the start
+            if (_params.Enabled && !_params.ClaimsOfficial)
+                Log.Warning("Driving: points, money, car classes and the police are for official ACGarage servers only (Driving.Ranking with the Url {Url}, a ServerId, Key and Salt); they stay off here",
+                    RankingParams.OfficialRankingUrl);
             return Task.CompletedTask;
         }
 

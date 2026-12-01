@@ -79,7 +79,7 @@ public sealed class Entitlement
 /// <summary>
 /// ACGarage ranking server protocol (v1). POST {Url}/v1/report with the JSON body and the headers X-ACG-Server
 /// (ServerId), X-ACG-Time (Unix ms) and X-ACG-Signature: hex HMAC-SHA256(Key, "{ServerId}\n{time}\n{body}").
-/// A signed GET (GET {Url}/v1/entitlements?ids=) signs "GET {path and query}" in the place of the body.
+/// A signed GET (GET {Url}/v1/entitlements?ids=, GET {Url}/v1/server) signs "GET {path and query}" in the place of the body.
 /// POST {Url}/v1/lobby/heartbeat is signed the same way by official servers, sent unsigned by the others.
 /// Steam IDs never leave the server: drivers are identified by hex HMAC-SHA256(Salt, Steam ID), 32 characters.
 /// </summary>
@@ -117,6 +117,31 @@ public static class RankingProtocol
     public static string SignedGet(Uri uri) => $"GET {uri.PathAndQuery}";
 
     public static Uri EntitlementsUri(string url, IEnumerable<string> ids) => new(url.TrimEnd('/') + "/v1/entitlements?ids=" + string.Join(',', ids));
+
+    /// <summary>GET /v1/server, signed: whether the ranking server knows this server (OfficialCheck)</summary>
+    public static Uri ServerUri(string url) => new(url.TrimEnd('/') + "/v1/server");
+
+    /// <summary>The 200 answer of GET /v1/server, {"id", "name"}: the id the ranking server knows the signing server by, null when it is none</summary>
+    public static string? ServerIdOf(string json) =>
+        ReadObject(json, o => o.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String ? id.GetString() : null);
+
+    /// <summary>The "error" of a refusal of the ranking server ({"error": "unknown-server"}), "" if none</summary>
+    public static string ErrorOf(string json) =>
+        ReadObject(json, o => o.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.String ? error.GetString() : null) ?? "";
+
+    /// <summary>What <paramref name="read"/> takes of a JSON object, default when <paramref name="json"/> is none</summary>
+    private static T? ReadObject<T>(string json, Func<JsonElement, T?> read)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            return doc.RootElement.ValueKind == JsonValueKind.Object ? read(doc.RootElement) : default;
+        }
+        catch (JsonException)
+        {
+            return default;
+        }
+    }
 
     /// <summary>
     /// The 200 answer of POST /v1/report, {"ok", "drivers", "laps", "skipped", "money"}, has "money" (a count) only when
