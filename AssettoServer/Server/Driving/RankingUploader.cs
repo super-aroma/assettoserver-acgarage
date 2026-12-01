@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Net.Http;
 using System.Text;
 using System.Threading;
@@ -9,10 +10,13 @@ using Serilog;
 
 namespace AssettoServer.Server.Driving;
 
-/// <summary>ACGarage (Driving.Ranking): reports changed driver points and best laps to the ranking server every UploadMinutes</summary>
+/// <summary>
+/// ACGarage (Driving.Ranking): official servers report changed driver points, best laps and money entries (central
+/// wallet) to the ranking server every UploadMinutes
+/// </summary>
 public sealed class RankingUploader : BackgroundService
 {
-    // About 150 bytes an item: well below the 512 KB limit of the ranking server
+    // About 150 bytes an item, this many drivers and laps and as many money entries: well below the 512 KB limit of the ranking server
     private const int ItemsPerReport = 500;
     // The first report to a new ranking server holds every record: at most this many reports in a row
     private const int ReportsPerRound = 40;
@@ -20,6 +24,8 @@ public sealed class RankingUploader : BackgroundService
     private readonly DrivingService _driving;
     private readonly RankingParams _params;
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(20) };
+    private readonly DistinctProblems _problems = new();
+    private bool _moneyWarned;
 
     public RankingUploader(DrivingService driving, ACServerConfiguration configuration)
     {
@@ -27,7 +33,7 @@ public sealed class RankingUploader : BackgroundService
         _params = configuration.Extra.Driving.Ranking;
     }
 
-    private bool Enabled => _driving.Enabled && !string.IsNullOrWhiteSpace(_params.Url);
+    private bool Enabled => _driving.Enabled;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -55,13 +61,29 @@ public sealed class RankingUploader : BackgroundService
         if (Enabled) await UploadAsync(cancellationToken);
     }
 
-    /// <summary>Sends the queued changes in reports of ItemsPerReport, until none is left or one fails</summary>
+    /// <summary>
+    /// Sends the queued changes in reports of ItemsPerReport, until none is left or one fails. Never throws: a problem
+    /// ends the round (once per problem in the log), never the uploads or the server
+    /// </summary>
     private async Task UploadAsync(CancellationToken token)
     {
-        for (int i = 0; i < ReportsPerRound; i++)
+        try
         {
-            if (!await UploadOneAsync(token)) return;
+            for (int i = 0; i < ReportsPerRound; i++)
+            {
+                if (!await UploadOneAsync(token)) return;
+            }
         }
+        catch (Exception ex)
+        {
+            Problem(ex);
+        }
+    }
+
+    private void Problem(Exception ex)
+    {
+        if (_problems.IsNew(ex)) Log.Warning(ex, "Driving: error in the report to the ranking server");
+        else Log.Debug("Driving: error in the report to the ranking server: {Message}", ex.Message);
     }
 
     /// <summary>True when a report went through and more may be queued</summary>
@@ -70,31 +92,42 @@ public sealed class RankingUploader : BackgroundService
         var changes = _driving.TakeRankingChanges(_params.Salt, ItemsPerReport);
         if (changes is not { } taken) return false;
 
+        // Acknowledged or restored: done with them
+        bool settled = false;
         try
         {
             string body = RankingProtocol.Serialize(taken.Report);
-            long time = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             using var request = new HttpRequestMessage(HttpMethod.Post, _params.Url.TrimEnd('/') + "/v1/report");
             request.Content = new StringContent(body, Encoding.UTF8, "application/json");
-            request.Headers.Add(RankingProtocol.ServerHeader, _params.ServerId);
-            request.Headers.Add(RankingProtocol.TimeHeader, time.ToString());
-            request.Headers.Add(RankingProtocol.SignatureHeader, RankingProtocol.Sign(_params.Key, _params.ServerId, time, body));
+            RankingProtocol.SignRequest(request, _params.ServerId, _params.Key, body);
             using var response = await _http.SendAsync(request, token);
             if (!response.IsSuccessStatusCode)
             {
                 Log.Warning("Driving: the ranking server answered {Status}", (int)response.StatusCode);
-                _driving.RestoreRankingChanges(taken.Drivers, taken.Laps);
+                _driving.RestoreRankingChanges(taken.Drivers, taken.Laps, taken.Money);
+                settled = true;
                 return false;
             }
 
-            _driving.AcknowledgeRankingChanges(taken.Drivers, taken.Laps);
-            Log.Debug("Driving: reported {Drivers} drivers and {Laps} laps", taken.Report.Drivers.Count, taken.Report.Laps.Count);
-            return taken.Drivers.Length + taken.Laps.Length >= ItemsPerReport;
+            // A ranking server that doesn't take money entries yet: drivers and laps are done, the money entries stay pending as they were
+            bool moneyTaken = taken.Money.Length == 0 || RankingProtocol.ReportTookMoney(await response.Content.ReadAsStringAsync(token));
+            _driving.AcknowledgeRankingChanges(taken.Drivers, taken.Laps, taken.Money, moneyTaken);
+            settled = true;
+            if (!moneyTaken && !_moneyWarned)
+            {
+                _moneyWarned = true;
+                Log.Warning("Driving: the ranking server does not take money entries yet, they stay pending until it does");
+            }
+
+            Log.Debug("Driving: reported {Drivers} drivers, {Laps} laps and {Money} money entries", taken.Report.Drivers.Count, taken.Report.Laps.Count, moneyTaken ? taken.Money.Length : 0);
+            return taken.Drivers.Length + taken.Laps.Length >= ItemsPerReport || (moneyTaken && taken.Money.Length >= ItemsPerReport);
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        catch (Exception ex)
         {
-            Log.Warning("Driving: could not reach the ranking server: {Message}", ex.Message);
-            _driving.RestoreRankingChanges(taken.Drivers, taken.Laps);
+            // Sent again next time, the same (whatever went wrong: an Url HttpClient can't send to throws InvalidOperationException)
+            if (!settled) _driving.RestoreRankingChanges(taken.Drivers, taken.Laps, taken.Money);
+            if (ex is HttpRequestException or TaskCanceledException) Log.Warning("Driving: could not reach the ranking server: {Message}", ex.Message);
+            else Problem(ex);
             return false;
         }
     }
@@ -103,5 +136,22 @@ public sealed class RankingUploader : BackgroundService
     {
         _http.Dispose();
         base.Dispose();
+    }
+}
+
+/// <summary>
+/// The problems of a loop that runs every round (ranking reports, server browser heartbeats) already logged: a
+/// misconfigured server would log the same one every round otherwise. Thread safe
+/// </summary>
+public sealed class DistinctProblems
+{
+    // Problems with a new message every time (a time in it) don't grow it without bound
+    private const int MaxProblems = 32;
+    private readonly HashSet<string> _logged = new();
+
+    /// <summary>True the first time this problem (its type and message) comes up</summary>
+    public bool IsNew(Exception ex)
+    {
+        lock (_logged) return _logged.Count < MaxProblems && _logged.Add($"{ex.GetType().FullName}: {ex.Message}");
     }
 }

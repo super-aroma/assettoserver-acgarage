@@ -22,7 +22,9 @@ public enum HudStatusFlags : byte
 {
     None = 0,
     PoliceSlot = 1,
-    English = 2
+    English = 2,
+    /// <summary>An official server: money is the central wallet's, classes are bought in the AC Garage app (not /buy)</summary>
+    Official = 4
 }
 
 /// <summary>Status bar: sent on join and on change, at most twice a second</summary>

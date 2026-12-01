@@ -13,7 +13,7 @@ public enum AiDriverType
     Fast,
     Sunday,
     Jerk,
-    /// <summary>Unmarked police car (Driving.Police), never picked by share: tag its slots with police alone</summary>
+    /// <summary>Unmarked police car (Driving.Police, official servers only), never picked by share: tag its slots with police alone</summary>
     Police
 }
 
@@ -76,6 +76,10 @@ public static class AiDriverTypes
 
         return allowed[^1];
     }
+
+    /// <summary>Police only where it stops players (official servers, Driving.Police): elsewhere a police slot is Normal traffic</summary>
+    public static AiDriverType Effective(AiDriverType type, bool policeEnabled) =>
+        type == AiDriverType.Police && !policeEnabled ? AiDriverType.Normal : type;
 
     /// <summary>
     /// Desired speed while a car behind presses (m/s): rises by <paramref name="kphPerSecond"/> from

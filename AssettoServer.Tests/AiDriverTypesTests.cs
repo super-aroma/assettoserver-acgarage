@@ -33,6 +33,16 @@ public class AiDriverTypesTests
     }
 
     [Test]
+    public void Police_OnlyWhereItStopsPlayers_ElsewhereNormalTraffic()
+    {
+        Assert.That(AiDriverTypes.Effective(AiDriverTypes.Pick([AiDriverType.Police], Params, 0.5f), policeEnabled: true), Is.EqualTo(AiDriverType.Police));
+        Assert.That(AiDriverTypes.Effective(AiDriverTypes.Pick([AiDriverType.Police], Params, 0.5f), policeEnabled: false), Is.EqualTo(AiDriverType.Normal),
+            "not an official server: a police slot is ordinary traffic");
+        foreach (var type in new[] { AiDriverType.Normal, AiDriverType.Reserved, AiDriverType.Fast, AiDriverType.Sunday, AiDriverType.Jerk })
+            Assert.That(AiDriverTypes.Effective(type, policeEnabled: false), Is.EqualTo(type), "the other types work everywhere");
+    }
+
+    [Test]
     public void Pick_FollowsSharesAmongTheAllowedTypes()
     {
         AiDriverType[] all = [AiDriverType.Reserved, AiDriverType.Normal, AiDriverType.Fast, AiDriverType.Sunday, AiDriverType.Jerk];

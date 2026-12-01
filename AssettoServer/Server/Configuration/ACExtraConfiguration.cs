@@ -718,7 +718,7 @@ public class DriverTypeParams
         Share = 0.03f, SpeedOffsetKph = 20, LaneBiasMs2 = -0.6f, TimeGapFactor = 0.35f, AggressiveShare = 1, AllowSlowDriver = false,
         Yields = false, YieldBoostKph = 0, OvertakeAfterSeconds = 1, PressesAi = true
     };
-    [YamlMember(Description = "Unmarked police car: drives as traffic, stops players driving dangerously (Driving.Police). Only on slots tagged police alone")]
+    [YamlMember(Description = "Unmarked police car: drives as traffic, stops players driving dangerously (Driving.Police, official servers only; elsewhere a Normal car). Only on slots tagged police alone")]
     public DriverTypeSettings Police { get; set; } = new()
     {
         Share = 0, AllowSlowDriver = false, Yields = false, YieldBoostKph = 0, OvertakeAfterSeconds = 3

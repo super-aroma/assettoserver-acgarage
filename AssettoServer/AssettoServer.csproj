@@ -87,6 +87,8 @@
             <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
             <TargetPath>acg-features.json</TargetPath>
         </ContentWithTargetPath>
+        <!-- and for the server browser heartbeat (OnlineLobby) -->
+        <EmbeddedResource Include="acg-features.json" LogicalName="AssettoServer.acg-features.json" />
     </ItemGroup>
     <ItemGroup Condition="'$(RuntimeIdentifier)' == 'linux-x64'">
         <ContentWithTargetPath Include="Redist/libsteam_api.so">

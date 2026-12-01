@@ -1,9 +1,17 @@
-﻿using FluentValidation;
+﻿using System;
+using FluentValidation;
 
 namespace AssettoServer.Server.Configuration;
 
 public class ACServerConfigurationValidator : AbstractValidator<ACServerConfiguration>
 {
+    private static bool OfficialRanking(RankingParams r) =>
+        !string.IsNullOrEmpty(r.Url) && (!string.IsNullOrEmpty(r.ServerId) || !string.IsNullOrEmpty(r.Key) || !string.IsNullOrEmpty(r.Salt));
+
+    /// <summary>An address HttpClient can send to: without a scheme ("acg.example.com") every request would throw</summary>
+    private static bool HttpUrl(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
+
     public ACServerConfigurationValidator()
     {
         RuleFor(cfg => cfg.Extra).ChildRules(extra =>
@@ -17,6 +25,9 @@ public class ACServerConfigurationValidator : AbstractValidator<ACServerConfigur
             extra.RuleFor(x => x.BlacklistUserGroup).NotEmpty();
             extra.RuleFor(x => x.WhitelistUserGroup).NotEmpty();
             extra.RuleFor(x => x.AdminUserGroup).NotEmpty();
+            // An official server trusts the Steam ID of a player for the central wallet: without Steam's check anyone could take another's
+            extra.RuleFor(x => x.UseSteamAuth).Equal(true).When(x => x.Driving is { IsActive: true })
+                .WithMessage("An official ACGarage server (Driving.Enabled with Driving.Ranking) needs UseSteamAuth: true");
             extra.RuleFor(x => x.Driving).NotNull().ChildRules(driving =>
             {
                 driving.RuleFor(d => d.DataFolder).NotEmpty();
@@ -25,10 +36,18 @@ public class ACServerConfigurationValidator : AbstractValidator<ACServerConfigur
                 driving.RuleFor(d => d.Tiers).NotNull();
                 driving.RuleFor(d => d.Ranking).NotNull().ChildRules(ranking =>
                 {
-                    ranking.RuleFor(r => r.ServerId).NotEmpty().When(r => !string.IsNullOrEmpty(r.Url));
-                    ranking.RuleFor(r => r.Key).MinimumLength(16).When(r => !string.IsNullOrEmpty(r.Url));
-                    ranking.RuleFor(r => r.Salt).MinimumLength(16).When(r => !string.IsNullOrEmpty(r.Url));
+                    ranking.RuleFor(r => r.Url).Must(HttpUrl).When(r => !string.IsNullOrWhiteSpace(r.Url))
+                        .WithMessage("Driving.Ranking.Url must be an http or https address, e.g. https://acg.example.com");
+                    // The Url alone lists the server in the server browser; a ServerId, Key or Salt makes an official server, which needs all three
+                    ranking.RuleFor(r => r.ServerId).NotEmpty().When(OfficialRanking);
+                    ranking.RuleFor(r => r.Key).MinimumLength(16).When(OfficialRanking);
+                    ranking.RuleFor(r => r.Salt).MinimumLength(16).When(OfficialRanking);
                     ranking.RuleFor(r => r.UploadMinutes).GreaterThanOrEqualTo(1);
+                });
+                driving.RuleFor(d => d.Online).NotNull().ChildRules(online =>
+                {
+                    online.RuleFor(o => o.Kind).Must(k => k is "driving" or "timeattack" or "other").WithMessage("Driving.Online.Kind must be driving, timeattack or other");
+                    online.RuleFor(o => o.Name).NotNull();
                 });
             });
 
