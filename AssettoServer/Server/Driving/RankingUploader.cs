@@ -72,6 +72,7 @@ public sealed class RankingUploader : BackgroundService
                 return;
             }
 
+            _driving.AcknowledgeRankingChanges(taken.Drivers, taken.Laps);
             Log.Debug("Driving: reported {Drivers} drivers and {Laps} laps", taken.Report.Drivers.Count, taken.Report.Laps.Count);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)

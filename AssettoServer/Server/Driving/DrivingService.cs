@@ -41,6 +41,9 @@ public sealed class DrivingService : BackgroundService
     // Changed since the last report to the ranking server
     private readonly HashSet<string> _changedDrivers = new();
     private readonly HashSet<(string LapKey, string Id)> _changedLaps = new();
+    // Sent, not acknowledged yet: still saved as pending, so a crash during the upload doesn't lose them
+    private readonly HashSet<string> _inFlightDrivers = new();
+    private readonly HashSet<(string LapKey, string Id)> _inFlightLaps = new();
 
     public DrivingService(ACServerConfiguration configuration, EntryCarManager entryCarManager, SessionManager sessionManager)
     {
@@ -136,8 +139,8 @@ public sealed class DrivingService : BackgroundService
         lock (_lock)
         {
             if (!_dirty) return;
-            _data.PendingDrivers = _changedDrivers.ToList();
-            _data.PendingLaps = _changedLaps.Select(l => $"{l.LapKey}\t{l.Id}").ToList();
+            _data.PendingDrivers = _changedDrivers.Union(_inFlightDrivers).ToList();
+            _data.PendingLaps = _changedLaps.Union(_inFlightLaps).Select(l => $"{l.LapKey}\t{l.Id}").ToList();
             try
             {
                 DrivingStore.Save(_path, _data);
@@ -522,9 +525,10 @@ public sealed class DrivingService : BackgroundService
             }
 
             var taken = (report, _changedDrivers.ToArray(), _changedLaps.ToArray());
+            _inFlightDrivers.UnionWith(_changedDrivers);
+            _inFlightLaps.UnionWith(_changedLaps);
             _changedDrivers.Clear();
             _changedLaps.Clear();
-            _dirty = true;
             return taken;
         }
     }
@@ -538,6 +542,19 @@ public sealed class DrivingService : BackgroundService
         {
             _changedDrivers.UnionWith(drivers);
             _changedLaps.UnionWith(laps);
+            _inFlightDrivers.ExceptWith(drivers);
+            _inFlightLaps.ExceptWith(laps);
+            _dirty = true;
+        }
+    }
+
+    /// <summary>The ranking server took the report: these are no longer pending (changes made since stay queued)</summary>
+    public void AcknowledgeRankingChanges(string[] drivers, (string, string)[] laps)
+    {
+        lock (_lock)
+        {
+            _inFlightDrivers.ExceptWith(drivers);
+            _inFlightLaps.ExceptWith(laps);
             _dirty = true;
         }
     }
