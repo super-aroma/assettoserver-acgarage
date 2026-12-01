@@ -43,6 +43,21 @@ public class DrivingParams
         new() { Id = "S", Price = 1_000_000 }
     ];
     public PoliceParams Police { get; set; } = new();
+    public RankingParams Ranking { get; set; } = new();
+}
+
+/// <summary>ACGarage ranking server: official servers report their driver points and best laps</summary>
+[UsedImplicitly(ImplicitUseKindFlags.Assign, ImplicitUseTargetFlags.WithMembers)]
+public class RankingParams
+{
+    [YamlMember(Description = "ACGarage ranking server, empty = off. Only official servers get a ServerId and a Key")]
+    public string Url { get; set; } = "";
+    public string ServerId { get; set; } = "";
+    [YamlMember(Description = "Secret of this server at the ranking server: reports are signed with HMAC-SHA256")]
+    public string Key { get; set; } = "";
+    [YamlMember(Description = "Secret shared by the official servers: Steam IDs leave the server only as HMAC-SHA256(Salt, Steam ID)")]
+    public string Salt { get; set; } = "";
+    public float UploadMinutes { get; set; } = 5;
 }
 
 [UsedImplicitly(ImplicitUseKindFlags.Assign, ImplicitUseTargetFlags.WithMembers)]

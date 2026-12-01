@@ -272,6 +272,24 @@ public class DrivingTests
     }
 
     [Test]
+    public void RankingProtocol_HashesSteamIdsAndSignsReports()
+    {
+        // Same vectors as the ranking server's tests (Python hmac)
+        Assert.That(RankingProtocol.DriverId("official-salt-0123456789", 76561198000000001), Is.EqualTo("e8ffe19b452148d111e8da4e7b666e6b"));
+        string body = RankingProtocol.Serialize(new RankingReport());
+        Assert.That(body, Is.EqualTo("{\"drivers\":[],\"laps\":[]}"));
+        Assert.That(RankingProtocol.Sign("server-key-0123456789abcdef", "shutoko-1", 1_800_000_000_000, body),
+            Is.EqualTo("3600a76beda2c36e0a0701abdf3237a7e99bd3a83a2d96a26b6f26aa93c50cef"));
+
+        string withData = RankingProtocol.Serialize(new RankingReport
+        {
+            Drivers = { new RankingDriver { Id = "ab", Name = "Taro", Points = 5, Km = 1.5, License = "blue" } },
+            Laps = { new RankingLap { Id = "ab", Name = "Taro", Track = "t", Layout = "l", Car = "c", Ms = 1000, At = 2 } }
+        });
+        Assert.That(withData, Does.Contain("\"lastSeenAt\":0").And.Contain("\"ms\":1000").And.Contain("\"license\":\"blue\""));
+    }
+
+    [Test]
     public void DriverType_Police_IsOnlyPickedWhenItIsTheOnlyTag()
     {
         Assert.That(AiDriverTypes.Parse("police"), Is.EqualTo(new[] { AiDriverType.Police }));

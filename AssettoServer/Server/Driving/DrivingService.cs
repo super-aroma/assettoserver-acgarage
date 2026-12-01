@@ -38,6 +38,9 @@ public sealed class DrivingService : BackgroundService
     private readonly Dictionary<EntryCar, (Vector3 Position, float Speed, long Time)> _samples = new();
     private readonly Dictionary<ulong, long> _lastContactMessage = new();
     private readonly Dictionary<ulong, LicenseColor> _licenses = new();
+    // Changed since the last report to the ranking server
+    private readonly HashSet<string> _changedDrivers = new();
+    private readonly HashSet<(string LapKey, string Id)> _changedLaps = new();
 
     public DrivingService(ACServerConfiguration configuration, EntryCarManager entryCarManager, SessionManager sessionManager)
     {
@@ -157,6 +160,7 @@ public sealed class DrivingService : BackgroundService
         if (!string.IsNullOrEmpty(client.Name) && r.Name != client.Name) r.Name = client.Name;
         r.LastSeenAt = UnixNow;
         _dirty = true;
+        _changedDrivers.Add(key);
         return r;
     }
 
@@ -228,6 +232,7 @@ public sealed class DrivingService : BackgroundService
             if (!laps.TryGetValue(id, out var best) || lap.LapTime < best.Ms)
             {
                 laps[id] = new LapRecord { Name = r.Name, Ms = lap.LapTime, At = UnixNow };
+                _changedLaps.Add((key, id));
                 int rank = 1 + laps.Values.Count(l => l.Ms < lap.LapTime);
                 message = Messages.LapBest(lap.LapTime, client.EntryCar.Model, rank);
             }
@@ -429,6 +434,7 @@ public sealed class DrivingService : BackgroundService
             r.Tickets++;
             DrivingRules.Penalize(r, points, fine, UnixNow, true, _params);
             _dirty = true;
+            _changedDrivers.Add(Key(guid));
         }
     }
 
@@ -447,6 +453,54 @@ public sealed class DrivingService : BackgroundService
         }
 
         Send(car, message);
+    }
+
+    /// <summary>Drivers and best laps changed since the last call, for the ranking server; null if nothing changed</summary>
+    public (RankingReport Report, string[] Drivers, (string, string)[] Laps)? TakeRankingChanges(string salt)
+    {
+        lock (_lock)
+        {
+            if (_changedDrivers.Count == 0 && _changedLaps.Count == 0) return null;
+
+            long now = UnixNow;
+            var report = new RankingReport();
+            foreach (string key in _changedDrivers)
+            {
+                if (!_data.Drivers.TryGetValue(key, out var r) || !ulong.TryParse(key, out ulong guid)) continue;
+                report.Drivers.Add(new RankingDriver
+                {
+                    Id = RankingProtocol.DriverId(salt, guid), Name = r.Name, Points = r.Points, Km = Math.Round(r.Km, 2),
+                    License = DrivingRules.License(r, now, _params).ToString().ToLowerInvariant(), Tickets = r.Tickets, Escapes = r.Escapes,
+                    LastSeenAt = r.LastSeenAt
+                });
+            }
+
+            foreach (var (lapKey, id) in _changedLaps)
+            {
+                if (!_data.Laps.TryGetValue(lapKey, out var laps) || !laps.TryGetValue(id, out var lap) || !ulong.TryParse(id, out ulong guid)) continue;
+                var parts = lapKey.Split('|');
+                report.Laps.Add(new RankingLap
+                {
+                    Id = RankingProtocol.DriverId(salt, guid), Name = lap.Name, Track = parts[0], Layout = parts.Length > 1 ? parts[1] : "",
+                    Car = parts.Length > 2 ? parts[2] : "", Ms = lap.Ms, At = lap.At
+                });
+            }
+
+            var taken = (report, _changedDrivers.ToArray(), _changedLaps.ToArray());
+            _changedDrivers.Clear();
+            _changedLaps.Clear();
+            return taken;
+        }
+    }
+
+    /// <summary>The report did not reach the ranking server: send these again next time</summary>
+    public void RestoreRankingChanges(string[] drivers, (string, string)[] laps)
+    {
+        lock (_lock)
+        {
+            _changedDrivers.UnionWith(drivers);
+            _changedLaps.UnionWith(laps);
+        }
     }
 
     public IReadOnlyList<DriverRow> TopDrivers(int limit)
