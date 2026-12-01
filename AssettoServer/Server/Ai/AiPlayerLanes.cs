@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using AssettoServer.Server.Ai.Splines;
 using AssettoServer.Server.Configuration;
 
@@ -29,6 +30,8 @@ public class AiPlayerLanes
 
     private readonly Dictionary<int, AiLanePlayer> _byPoint = new();
     private readonly Dictionary<EntryCar, (float Speed, float Acceleration, long Time)> _history = new();
+    // Horn and headlight flashes of each player (Sunday drivers move over after one)
+    private readonly Dictionary<EntryCar, AiSignalDetector> _signals = new();
 
     public AiPlayerLanes(ACServerConfiguration configuration, EntryCarManager entryCarManager, AiSpline spline)
     {
@@ -38,6 +41,9 @@ public class AiPlayerLanes
     }
 
     public bool TryGet(int pointId, out AiLanePlayer player) => _byPoint.TryGetValue(pointId, out player);
+
+    /// <summary>The player honked or flashed its headlights at or after <paramref name="since"/> (server time)</summary>
+    public bool SignalledSince(EntryCar car, long since) => _signals.TryGetValue(car, out var signals) && signals.SignalledSince(since);
 
     public void Update(long serverTimeMilliseconds)
     {
@@ -51,8 +57,12 @@ public class AiPlayerLanes
             if (car.AiControlled || car.Client?.HasSentFirstUpdate != true)
             {
                 _history.Remove(car);
+                _signals.Remove(car);
                 continue;
             }
+
+            ref var signals = ref CollectionsMarshal.GetValueRefOrAddDefault(_signals, car, out _);
+            signals.Sample(serverTimeMilliseconds, car.Status.StatusFlag);
 
             var position = car.Status.Position;
             var (nearestId, distanceSquared) = _spline.WorldToSpline(position);

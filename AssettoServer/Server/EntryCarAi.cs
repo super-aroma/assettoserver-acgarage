@@ -22,6 +22,8 @@ public partial class EntryCar
 {
     public bool AiControlled { get; set; }
     public AiMode AiMode { get; set; }
+    /// <summary>Driver types an AI car of this slot may get (entry list AI_DRIVER_TYPES); empty = Normal</summary>
+    public IReadOnlyList<AiDriverType> DriverTypes { get; set; } = [];
     public int TargetAiStateCount { get; private set; } = 1;
     public byte[] LastSeenAiSpawn { get; }
     public byte[] AiPakSequenceIds { get; }
