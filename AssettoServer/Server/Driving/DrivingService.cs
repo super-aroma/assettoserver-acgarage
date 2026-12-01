@@ -58,6 +58,8 @@ public sealed class DrivingService : BackgroundService
     private readonly HashSet<(string LapKey, string Id)> _inFlightLaps = new();
     // Welcome in the chat at this server time unless the HUD said hello before
     private readonly Dictionary<ACTcpClient, long> _welcomeDue = new();
+    // Got the welcome in the chat (a HUD that fails after its hello gets it then)
+    private readonly HashSet<ACTcpClient> _welcomed = new();
 
     private readonly record struct LicenseChange(LicenseColor Before, LicenseColor Now, bool Changed);
 
@@ -90,6 +92,7 @@ public sealed class DrivingService : BackgroundService
         _entryCarManager.ClientConnected += OnClientConnected;
         _entryCarManager.ClientDisconnected += OnClientDisconnected;
         Hud.Ready += OnHudReady;
+        Hud.Failed += OnHudFailed;
         return base.StartAsync(cancellationToken);
     }
 
@@ -189,6 +192,7 @@ public sealed class DrivingService : BackgroundService
         {
             _samples.Remove(client.EntryCar);
             _welcomeDue.Remove(client);
+            _welcomed.Remove(client);
             foreach (var key in _lastContact.Keys)
             {
                 if (key.Guid == client.Guid) _lastContact.Remove(key);
@@ -243,6 +247,8 @@ public sealed class DrivingService : BackgroundService
         string message;
         lock (_lock)
         {
+            if (!client.IsConnected || !_welcomed.Add(client)) return;
+            _welcomeDue.Remove(client);
             var r = Record(client);
             message = Messages.Welcome(r, DrivingRules.License(r, UnixNow, _params));
             if (client.EntryCar.IsPoliceSlot) message += " / " + Messages.PoliceWelcome();
@@ -255,6 +261,12 @@ public sealed class DrivingService : BackgroundService
     {
         lock (_lock) _welcomeDue.Remove(client);
         SendStatus(client, true);
+    }
+
+    /// <summary>The HUD said hello and then failed: the welcome it took over goes to the chat after all</summary>
+    private void OnHudFailed(ACTcpClient client)
+    {
+        if (client.HasSentFirstUpdate) SendWelcome(client);
     }
 
     /// <summary>The HUD's status bar of the player, if it changed (at most twice a second)</summary>
