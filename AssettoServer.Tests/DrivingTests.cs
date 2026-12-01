@@ -177,8 +177,9 @@ public class DrivingTests
         Assert.That(w.Update(3500, 200, true, Police), Is.True);
     }
 
-    private static PursuitInput Input(float kph, bool inPlace = true, float distance = 30, bool policeStopped = false, bool present = true, bool alive = true) =>
-        new(present, alive, kph, inPlace, distance, policeStopped);
+    private static PursuitInput Input(float kph, bool inPlace = true, float distance = 30, bool policeStopped = false, bool present = true, bool alive = true,
+        float? policeBehind = null) =>
+        new(present, alive, kph, inPlace, distance, policeStopped, policeBehind ?? distance);
 
     [Test]
     public void Pursuit_StopsOnTheSide_ThenTicket()
@@ -199,7 +200,7 @@ public class DrivingTests
     }
 
     [Test]
-    public void Pursuit_TicketAfterTheLongestWait_WithoutThePoliceCar()
+    public void Pursuit_PolicePlayer_TicketAfterTheLongestWait_WithoutThePoliceCar()
     {
         var t = new PursuitTimeline(0);
         t.Update(1000, Input(0), Police);
@@ -247,6 +248,166 @@ public class DrivingTests
     }
 
     [Test]
+    public void Pursuit_AiPolice_TicketOnlyOnceThePoliceCarStandsBehind()
+    {
+        var t = new PursuitTimeline(0, aiPolice: true);
+        t.Update(1000, Input(0, distance: 300), Police);
+        Assert.That(t.Update(4000, Input(0, distance: 300), Police), Is.EqualTo(PursuitEvent.StopConfirmed));
+        // Police players would get the ticket 20 s after the stop; the AI police is still on its way
+        Assert.That(t.Update(24_000, Input(0, distance: 120), Police), Is.EqualTo(PursuitEvent.None), "no ticket without the police car");
+        Assert.That(t.Update(26_000, Input(0, distance: 18, policeStopped: true), Police), Is.EqualTo(PursuitEvent.None));
+        Assert.That(t.Update(31_000, Input(0, distance: 18, policeStopped: true), Police), Is.EqualTo(PursuitEvent.Ticket), "5 s after it stood behind");
+    }
+
+    [Test]
+    public void Pursuit_AiPolice_CancelledWhenThePoliceCarDoesNotArrive()
+    {
+        var t = new PursuitTimeline(0, aiPolice: true);
+        t.Update(1000, Input(0, distance: 500), Police);
+        Assert.That(t.Update(4000, Input(0, distance: 500), Police), Is.EqualTo(PursuitEvent.StopConfirmed));
+        Assert.That(t.Update(33_000, Input(0, distance: 300), Police), Is.EqualTo(PursuitEvent.None));
+        Assert.That(t.Update(34_000, Input(0, distance: 300), Police), Is.EqualTo(PursuitEvent.Cancelled), "30 s after the stop");
+        Assert.That(t.Phase, Is.EqualTo(PursuitPhase.Done));
+
+        // Standing behind when the time is up: the ticket still comes
+        var late = new PursuitTimeline(0, aiPolice: true);
+        late.Update(1000, Input(0), Police);
+        late.Update(4000, Input(0), Police);
+        Assert.That(late.Update(32_000, Input(0, distance: 15, policeStopped: true), Police), Is.EqualTo(PursuitEvent.None));
+        Assert.That(late.Update(37_000, Input(0, distance: 15, policeStopped: true), Police), Is.EqualTo(PursuitEvent.Ticket));
+    }
+
+    /// <summary>
+    /// The bug of "the police never comes": the AI police had passed the player who obeyed and braked (it was asked to stop
+    /// while still behind the police car), drove on and stopped far ahead, and the ticket came anyway after the longest
+    /// wait. Now a police car that passed the slow player beyond reach cancels the stop: no ticket, no escape
+    /// </summary>
+    [Test]
+    public void Pursuit_AiPolice_CancelledWhenItPassedTheStoppingPlayer()
+    {
+        var t = new PursuitTimeline(0, aiPolice: true);
+        Assert.That(t.Update(1000, Input(120, inPlace: false, policeBehind: -60), Police), Is.EqualTo(PursuitEvent.None), "still fast: the player can pass it");
+        Assert.That(t.Update(2000, Input(15, inPlace: false, policeBehind: -80), Police), Is.EqualTo(PursuitEvent.None));
+        Assert.That(t.Update(3000, Input(3, policeBehind: -110), Police), Is.EqualTo(PursuitEvent.None));
+        Assert.That(t.Update(4000, Input(0, policeBehind: -140), Police), Is.EqualTo(PursuitEvent.Cancelled), "2 s ahead beyond reach of a slow player");
+
+        // A little past the player (within reach): it stops where it is, the stop goes on
+        var near = new PursuitTimeline(0, aiPolice: true);
+        near.Update(1000, Input(0, distance: 25, policeBehind: -25), Police);
+        Assert.That(near.Update(4000, Input(0, distance: 25, policeBehind: -25), Police), Is.EqualTo(PursuitEvent.StopConfirmed));
+        Assert.That(near.Update(5000, Input(0, distance: 25, policeStopped: true, policeBehind: -25), Police), Is.EqualTo(PursuitEvent.None));
+        Assert.That(near.Update(10_000, Input(0, distance: 25, policeStopped: true, policeBehind: -25), Police), Is.EqualTo(PursuitEvent.Ticket));
+
+        // Police players are never cancelled this way (they can turn)
+        var player = new PursuitTimeline(0);
+        Assert.That(player.Update(1000, Input(0, inPlace: false, policeBehind: -200), Police), Is.EqualTo(PursuitEvent.AskMoveOver));
+        Assert.That(player.Update(5000, Input(0, inPlace: false, policeBehind: -200), Police), Is.EqualTo(PursuitEvent.None));
+    }
+
+    private static MeasureInput Measure(float kph, float gap, bool present = true, bool alive = true) => new(present, alive, kph, gap);
+
+    [Test]
+    public void Measurement_StartsOnlyAboveTheCap()
+    {
+        // The radar starts it (SpeedWatch: above the cap within range for DetectSeconds), and it needs the speed all the time
+        var w = new SpeedWatch();
+        Assert.That(w.Update(0, 180, true, Police), Is.False);
+        Assert.That(w.Update(5000, 180, true, Police), Is.False, "at the cap is not above it");
+        var m = new SpeedMeasurement(0);
+        Assert.That(m.Update(100, Measure(175, -40), Police), Is.EqualTo(MeasureEvent.Abandoned));
+        Assert.That(m.End, Is.EqualTo(MeasureEnd.SlowedDown));
+        Assert.That(m.MeasuredKph, Is.EqualTo(0));
+    }
+
+    [Test]
+    public void Measurement_CompletesAfterFollowingAtASteadyDistance_WithTheLowestSpeed()
+    {
+        var m = new SpeedMeasurement(0);
+        // The player passes the police car at 260 km/h: right behind it for a moment, the distance growing fast
+        Assert.That(m.Update(0, Measure(260, -30), Police), Is.EqualTo(MeasureEvent.None));
+        Assert.That(m.Update(500, Measure(260, 5), Police), Is.EqualTo(MeasureEvent.None));
+        Assert.That(m.Update(1000, Measure(260, 25), Police), Is.EqualTo(MeasureEvent.None));
+        Assert.That(m.Update(1500, Measure(260, 45), Police), Is.EqualTo(MeasureEvent.None));
+        Assert.That(m.Following, Is.True);
+        Assert.That(m.FollowMilliseconds(1500), Is.EqualTo(0), "not steady: starts over");
+        Assert.That(m.Update(2000, Measure(250, 65), Police), Is.EqualTo(MeasureEvent.None));
+        Assert.That(m.Update(3000, Measure(240, 120), Police), Is.EqualTo(MeasureEvent.None), "out of the follow distance: catching up");
+        Assert.That(m.Following, Is.False);
+
+        // Caught up, the distance steady (55..65 m): the speed of that time only, its lowest
+        Assert.That(m.Update(20_000, Measure(230, 65), Police), Is.EqualTo(MeasureEvent.None));
+        Assert.That(m.Update(21_000, Measure(214, 62), Police), Is.EqualTo(MeasureEvent.None));
+        Assert.That(m.Update(22_000, Measure(208, 58), Police), Is.EqualTo(MeasureEvent.None));
+        Assert.That(m.Update(23_000, Measure(221, 55), Police), Is.EqualTo(MeasureEvent.None));
+        Assert.That(m.FollowMilliseconds(23_000), Is.EqualTo(3000));
+        Assert.That(m.MeasuredKph, Is.EqualTo(208));
+        Assert.That(m.Update(24_000, Measure(226, 57), Police), Is.EqualTo(MeasureEvent.Completed), "4 s");
+        Assert.That(m.End, Is.EqualTo(MeasureEnd.Completed));
+        Assert.That(m.MeasuredKph, Is.EqualTo(208), "the lowest speed of the follow, not the 260 km/h when it passed");
+        Assert.That(m.Update(25_000, Measure(150, 57), Police), Is.EqualTo(MeasureEvent.None), "done");
+    }
+
+    [Test]
+    public void Measurement_StartsOverWhenTheDistanceChanges()
+    {
+        var m = new SpeedMeasurement(0);
+        m.Update(0, Measure(200, 40), Police);
+        m.Update(2000, Measure(200, 48), Police);
+        Assert.That(m.FollowMilliseconds(2000), Is.EqualTo(2000));
+        // Falling back 16 m: not steady any more
+        m.Update(3000, Measure(195, 56), Police);
+        Assert.That(m.FollowMilliseconds(3000), Is.EqualTo(0));
+        Assert.That(m.Update(6900, Measure(200, 60), Police), Is.EqualTo(MeasureEvent.None));
+        Assert.That(m.Update(7000, Measure(200, 60), Police), Is.EqualTo(MeasureEvent.Completed));
+        Assert.That(m.MeasuredKph, Is.EqualTo(195), "the lowest since the follow started over");
+
+        // Too close is not following either (beside the player)
+        var close = new SpeedMeasurement(0);
+        close.Update(0, Measure(200, 5), Police);
+        Assert.That(close.Following, Is.False);
+    }
+
+    [Test]
+    public void Measurement_GivenUpQuietly()
+    {
+        // The player slows down below the cap while it is followed
+        var slowed = new SpeedMeasurement(0);
+        slowed.Update(0, Measure(200, 40), Police);
+        Assert.That(slowed.Update(2000, Measure(178, 40), Police), Is.EqualTo(MeasureEvent.Abandoned));
+        Assert.That(slowed.End, Is.EqualTo(MeasureEnd.SlowedDown));
+
+        // Too fast to catch: the police car doesn't gain on the player for MeasureCatchSeconds
+        var tooFast = new SpeedMeasurement(0);
+        for (int s = 0; s < 20; s++)
+            Assert.That(tooFast.Update(s * 1000, Measure(290, 100 + s * 10), Police), Is.EqualTo(MeasureEvent.None), $"{s} s");
+        Assert.That(tooFast.Update(20_000, Measure(290, 300), Police), Is.EqualTo(MeasureEvent.Abandoned));
+        Assert.That(tooFast.End, Is.EqualTo(MeasureEnd.TooFast));
+
+        // Farther ahead than EscapeMeters
+        var far = new SpeedMeasurement(0);
+        Assert.That(far.Update(1000, Measure(250, 601), Police), Is.EqualTo(MeasureEvent.Abandoned));
+        Assert.That(far.End, Is.EqualTo(MeasureEnd.TooFast));
+
+        // The player left, or the police car is gone
+        var lost = new SpeedMeasurement(0);
+        Assert.That(lost.Update(1000, Measure(250, 50, present: false), Police), Is.EqualTo(MeasureEvent.Abandoned));
+        Assert.That(lost.End, Is.EqualTo(MeasureEnd.Lost));
+        Assert.That(new SpeedMeasurement(0).Update(1000, Measure(250, 50, alive: false), Police), Is.EqualTo(MeasureEvent.Abandoned));
+    }
+
+    [Test]
+    public void Measurement_KeepsCatchingUpWhileItGains()
+    {
+        // The police car falls back while it accelerates, then gains slowly: never 20 s without getting 5 m closer
+        var m = new SpeedMeasurement(0);
+        float gap = 0;
+        for (int s = 0; s <= 15; s++) Assert.That(m.Update(s * 1000, Measure(250, gap = 20 + s * 16), Police), Is.EqualTo(MeasureEvent.None), $"falling back {s} s");
+        for (int s = 16; s <= 70; s++) Assert.That(m.Update(s * 1000, Measure(250, gap -= 3.5f), Police), Is.EqualTo(MeasureEvent.None), $"gaining {s} s");
+        Assert.That(gap, Is.LessThan(Police.MeasureMaxMeters));
+        Assert.That(m.Following, Is.True);
+    }
+
+    [Test]
     public void Store_RoundTrip_AndABrokenFileIsKeptAside()
     {
         string dir = Path.Join(Path.GetTempPath(), "acg-driving-" + Guid.NewGuid().ToString("N"));
@@ -286,9 +447,12 @@ public class DrivingTests
     [Test]
     public void Messages_FollowTheLanguageAndTheTrafficSide()
     {
-        Assert.That(new DrivingMessages("ja").StopRequest(203.4f), Is.EqualTo("【警察】速度超過（203 km/h）です。左に寄せて止まってください。"));
+        Assert.That(new DrivingMessages("ja").StopRequest(203.4f, 180), Is.EqualTo("【警察】速度超過です（測定 203 km/h、上限 180 km/h）。左に寄せて止まってください。"));
+        Assert.That(new DrivingMessages("en", slowSideLeft: false).StopRequest(212, 180),
+            Is.EqualTo("[Police] Speeding: measured 212 km/h (limit 180 km/h). Pull over to the right and stop."));
         Assert.That(new DrivingMessages("en", slowSideLeft: false).MoveOver(), Is.EqualTo("[Police] Stop in the rightmost lane or on the shoulder."));
-        Assert.That(new DrivingMessages("ja").Ticket(203, 30, 25000, 270), Does.Contain("反則金 25,000 円"));
+        Assert.That(new DrivingMessages("ja").Ticket(203, 180, 30, 25000, 270), Does.Contain("測定 203 km/h、上限 180 km/h").And.Contain("反則金 25,000 円"));
+        Assert.That(new DrivingMessages("ja").StopCancelled(), Does.Contain("取り消します").And.Contain("反則はありません"));
     }
 
     [Test]

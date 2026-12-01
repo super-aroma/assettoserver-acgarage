@@ -330,8 +330,10 @@ public class AiState
     public bool IsBrakeChecking => _sessionManager.ServerTimeMilliseconds < _brakeCheckUntil;
     /// <summary>Police standing behind the player it stopped: an obstacle to go around</summary>
     public bool IsPoliceStopped => _onDuty && _duty.Phase == PursuitPhase.Stopped && CurrentSpeed < StandingSpeed;
-    /// <summary>Presses AI cars ahead like a player: Fast and Jerk drivers, and police asking a player to stop</summary>
-    public bool PressesOthers => DriverSettings.PressesAi || (_onDuty && _duty.Phase == PursuitPhase.Requested);
+    /// <summary>Presses AI cars ahead like a player: Fast and Jerk drivers, and police measuring a player's speed or asking it to stop</summary>
+    public bool PressesOthers => DriverSettings.PressesAi || (_onDuty && _duty.Phase is PursuitPhase.Measuring or PursuitPhase.Requested);
+    /// <summary>Police showing itself (hazards): from the stop request on; an unmarked car measuring a speed looks like traffic</summary>
+    private bool PoliceLightsOn => _onDuty && _duty.Phase is PursuitPhase.Requested or PursuitPhase.Stopped;
     /// <summary>Speed this car wants to go when it presses others</summary>
     public float PressSpeed => _onDuty ? MaxSpeed : InitialMaxSpeed;
 
@@ -1253,7 +1255,8 @@ public class AiState
         if (GoAroundEnabled)
         {
             float playerSpeed = _configuration.Extra.AiParams.Incidents.ObstaclePlayerSpeedKph / 3.6f;
-            if (lookahead.Player is { } player && lookahead.PlayerGap <= lookahead.AiGap)
+            // Not the player the police stops: it stops behind it, not goes around it
+            if (lookahead.Player is { } player && lookahead.PlayerGap <= lookahead.AiGap && !(_onDuty && player.Car == _duty.Target))
             {
                 if (player.Speed < playerSpeed)
                 {
@@ -1353,6 +1356,7 @@ public class AiState
         TracePlayerDistance = lookahead.Player != null ? lookahead.PlayerGap : -1;
 
         float freeAcceleration = FreeAcceleration(speed, desiredSpeed);
+        if (_onDuty) freeAcceleration = PoliceFreeAcceleration(speed, desiredSpeed, freeAcceleration);
         float acceleration = freeAcceleration;
         float targetSpeed = desiredSpeed;
         var reason = AiTraceReason.Free;
@@ -1376,12 +1380,13 @@ public class AiState
             Follow(ObstacleGap(lookahead.AiGap, leader), leader.CurrentSpeed, leader.Acceleration, AiTraceReason.FollowAi);
         }
 
-        if (lookahead.Player is { } player)
+        // The police follows the player it measures or stops by itself, below
+        if (lookahead.Player is { } player && !(_onDuty && player.Car == _duty.Target))
         {
             Follow(ObstacleGap(lookahead.PlayerGap, player.Car), player.Speed, player.Acceleration, AiTraceReason.FollowPlayer);
         }
 
-        // Police: stays behind the player it asked to stop, then stops behind it
+        // Police: follows the player it measures or asked to stop, never passes it, then stops behind it
         bool policeStopping = false;
         if (_onDuty && !crashed)
         {
@@ -1389,15 +1394,42 @@ public class AiState
             var target = _duty.Target;
             var forward = Vector3.Normalize(_spline.Operations.GetForwardVector(CurrentSplinePointId));
             float ahead = Vector3.Dot(target.Status.Position - Status.Position, forward) - LengthPre(EntryCar) - LengthPost(target);
+            float playerSpeed = MathF.Max(0, Vector3.Dot(target.Status.Velocity, forward));
+            // Further ahead than this, it can't come back (AI cars don't turn): it drives on and the stop is cancelled
+            bool withinReach = ahead > -PursuitTimeline.ReachMeters(police);
+
+            // Like Follow, with the pursuit acceleration, a firm braking and a short time gap (closes in faster) and how the player brakes
+            void PoliceFollow(float gap, float leaderSpeed)
+            {
+                var accParams = _configuration.Extra.AiParams.Acc;
+                float followAcceleration = AccAccelerationCore(PoliceMaxAcceleration(), MathF.Max(_accComfortableDeceleration, PoliceBrakingMs2), _accStandstillGap, PoliceTimeHeadway, EntryCar.AiDeceleration,
+                    accParams.Coolness, speed, gap, leaderSpeed, MathF.Min(0, _duty.TargetAcceleration), freeAcceleration, accParams.ImprovedIdm);
+                if (followAcceleration >= acceleration) return;
+                acceleration = followAcceleration;
+                if (followAcceleration < freeAcceleration - AccFollowThreshold)
+                {
+                    reason = AiTraceReason.Police;
+                    targetSpeed = MathF.Min(targetSpeed, leaderSpeed);
+                }
+            }
+
             if (_duty.Phase == PursuitPhase.Stopped)
             {
                 // Already a little past the player: stops where it is
-                Follow(MathF.Max(0.1f, ahead - police.StopBehindMeters), 0, 0, AiTraceReason.Police);
-                policeStopping = true;
+                if (withinReach)
+                {
+                    Follow(MathF.Max(0.1f, ahead - police.StopBehindMeters), 0, 0, AiTraceReason.Police);
+                    policeStopping = true;
+                }
             }
             else if (ahead > 0)
             {
-                Follow(MathF.Max(0.1f, ahead - police.PursuitGapMeters), MathF.Max(0, Vector3.Dot(target.Status.Velocity, forward)), 0, AiTraceReason.Police);
+                PoliceFollow(PoliceFollowGap(ahead, speed, police.PursuitGapMeters), playerSpeed);
+            }
+            else if (_duty.Phase == PursuitPhase.Requested && withinReach)
+            {
+                // Beside or just past the player it asked to stop (it braked hard): holds back until it is behind again
+                PoliceFollow(0.1f, playerSpeed);
             }
         }
 
@@ -1486,7 +1518,7 @@ public class AiState
             acceleration = MathF.Min(acceleration, -Tailgating.BrakeCheckMs2);
         }
 
-        acceleration = Math.Clamp(acceleration, -EntryCar.AiDeceleration, _accMaxAcceleration);
+        acceleration = Math.Clamp(acceleration, -EntryCar.AiDeceleration, _onDuty ? PoliceMaxAcceleration() : _accMaxAcceleration);
 
         if (speed == 0)
         {
@@ -2118,11 +2150,13 @@ public class AiState
                 }
                 else
                 {
-                    // Towards the lane of the player
-                    var normal = LateralNormal(Vector3.Normalize(_spline.Operations.GetForwardVector(currentPointId)));
-                    float lateral = Vector3.Dot(_duty.Target.Status.Position - Status.Position, normal);
+                    // Towards the lane of the player ahead (not in front of a player that is about to pass it)
+                    var forward = Vector3.Normalize(_spline.Operations.GetForwardVector(currentPointId));
+                    var normal = LateralNormal(forward);
+                    var offset = _duty.Target.Status.Position - Status.Position;
+                    float lateral = Vector3.Dot(offset, normal);
                     float side = Vector3.Dot(_spline.Points[targetPointId].Position - _spline.Points[currentPointId].Position, normal);
-                    if (MathF.Abs(lateral) > _configuration.Extra.AiParams.LaneWidthMeters / 2 && MathF.Sign(lateral) == MathF.Sign(side))
+                    if (Vector3.Dot(offset, forward) > 0 && MathF.Abs(lateral) > _configuration.Extra.AiParams.LaneWidthMeters / 2 && MathF.Sign(lateral) == MathF.Sign(side))
                         incentive += police.LaneIncentiveMs2;
                 }
             }
@@ -2256,17 +2290,46 @@ public class AiState
     private bool IsYieldingToPlayer(long now) =>
         IsPressed(now) && DriverSettings.Yields && (!DriverSettings.YieldOnlyWhenSignalled || _pressSignalled);
 
+    /// <summary>Police catching up with a player (measuring, asked to stop): accelerates at least at PursuitAccelerationMs2</summary>
+    private float PoliceFreeAcceleration(float speed, float desiredSpeed, float freeAcceleration)
+    {
+        if (_duty.Phase is not (PursuitPhase.Measuring or PursuitPhase.Requested) || desiredSpeed <= 0 || freeAcceleration <= 0) return freeAcceleration;
+        float pursuit = PoliceMaxAcceleration() * (1 - MathF.Pow(speed / desiredSpeed, _configuration.Extra.AiParams.Acc.AccelerationExponent));
+        return MathF.Max(freeAcceleration, pursuit);
+    }
+
+    // Police following the player it measures or stops: brakes this hard without hesitation, and keeps at most this time
+    // gap, so it closes in and follows at a distance the player sees
+    private const float PoliceBrakingMs2 = 4.0f;
+    private float PoliceTimeHeadway => MathF.Min(_accTimeHeadway, 0.6f);
+
+    private float PoliceMaxAcceleration() => _onDuty && _duty.Phase is PursuitPhase.Measuring or PursuitPhase.Requested
+        ? MathF.Max(_accMaxAcceleration, _policeService.Params.PursuitAccelerationMs2)
+        : _accMaxAcceleration;
+
+    /// <summary>
+    /// Gap to follow the player at <paramref name="gapMeters"/> bumper to bumper in the Acc model (whose equilibrium gap is
+    /// the standstill gap plus the time gap): farther at high speeds, where the time gap asks for more
+    /// </summary>
+    private float PoliceFollowGap(float ahead, float speed, float gapMeters) =>
+        MathF.Max(0.1f, ahead - MathF.Max(0, gapMeters - _accStandstillGap - speed * PoliceTimeHeadway));
+
     /// <summary>
     /// Desired speed: the normal one, or while pressed rising by YieldToPlayers.BoostKphPerSecond up to the boost of the
     /// driver type, never above YieldToPlayers.MaxSpeedKph.
     /// </summary>
-    /// <summary>Police asking a player to stop: faster than the player to catch up, at most PursuitMaxKph</summary>
+    /// <summary>
+    /// Police measuring a player's speed or asking it to stop: faster than the player to catch up, at most PursuitMaxKph.
+    /// Its own speed while the player is not ahead of it (not passed it yet, or slowed down beside it) and once it stopped
+    /// </summary>
     private float PoliceDesiredSpeed()
     {
-        if (_duty.Phase != PursuitPhase.Requested) return InitialMaxSpeed;
+        if (_duty.Phase is not (PursuitPhase.Measuring or PursuitPhase.Requested)) return InitialMaxSpeed;
         var police = _policeService.Params;
+        var target = _duty.Target;
+        if (Vector3.Dot(target.Status.Position - Status.Position, _spline.Operations.GetForwardVector(CurrentSplinePointId)) <= 0) return InitialMaxSpeed;
         float max = MathF.Max(InitialMaxSpeed, police.PursuitMaxKph / 3.6f);
-        return Math.Clamp(_duty.Target.Status.Velocity.Length() + police.PursuitExtraKph / 3.6f, InitialMaxSpeed, max);
+        return Math.Clamp(target.Status.Velocity.Length() + police.PursuitExtraKph / 3.6f, InitialMaxSpeed, max);
     }
 
     private float DesiredSpeed(long now)
@@ -3069,7 +3132,7 @@ public class AiState
         }
         Status.StatusFlag = lights
                             | (jerkHorn ? CarStatusFlags.Horn : 0)
-                            | (_sessionManager.ServerTimeMilliseconds < _stoppedForCollisionUntil || _sessionManager.ServerTimeMilliseconds < _hazardsUntil || _lcCrashHoldSince > 0 || CurrentSpeed < 20 / 3.6f || _onDuty ? CarStatusFlags.HazardsOn : 0)
+                            | (_sessionManager.ServerTimeMilliseconds < _stoppedForCollisionUntil || _sessionManager.ServerTimeMilliseconds < _hazardsUntil || _lcCrashHoldSince > 0 || CurrentSpeed < 20 / 3.6f || PoliceLightsOn ? CarStatusFlags.HazardsOn : 0)
                             | (brakeLights ? CarStatusFlags.BrakeLightsOn : 0)
                             | (_stoppedForObstacle && _sessionManager.ServerTimeMilliseconds > _obstacleHonkStart && _sessionManager.ServerTimeMilliseconds < _obstacleHonkEnd ? CarStatusFlags.Horn : 0)
                             | GetWiperSpeed(_weatherManager.CurrentWeather.RainIntensity)

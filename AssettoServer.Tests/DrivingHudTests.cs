@@ -177,6 +177,36 @@ public class DrivingHudTests
         Assert.That(HudPackets.StopEnded().Phase, Is.EqualTo(HudStopPhase.None));
     }
 
+    private static PursuitInput StandingWithPolice(bool policeStopped, float policeBehind = 25) => new(true, true, 0, true, 25, policeStopped, policeBehind);
+
+    [Test]
+    public void Stop_AiPolice_CountsDownToTheArrivalThenToTheTicket()
+    {
+        var timeline = new PursuitTimeline(Now, aiPolice: true);
+        var ticket = (Points: 30, Fine: 25_000L, Now: LicenseColor.Gold, After: LicenseColor.Blue);
+        timeline.Update(Now + 1_000, StandingWithPolice(false), Police);
+        Assert.That(timeline.Update(Now + 4_000, StandingWithPolice(false), Police), Is.EqualTo(PursuitEvent.StopConfirmed));
+
+        // Waiting for the police car: until the stop is cancelled (ArriveTimeoutSeconds), not a ticket without it
+        var s = HudPackets.Stop(timeline, Now + 14_000, Police, 212, 80, false, false, true, true, false, ticket);
+        Assert.That(s.Phase, Is.EqualTo(HudStopPhase.Stopped));
+        Assert.That((s.TimeLeft, s.TimeTotal), Is.EqualTo(((ushort)200, (ushort)300)), "30 s for the police car, 10 s gone");
+        Assert.That((s.Speed, s.Cap), Is.EqualTo(((ushort)212, (ushort)180)), "the measured speed and the limit");
+
+        // The police car stands behind: the ticket in TicketSeconds
+        timeline.Update(Now + 15_000, StandingWithPolice(true), Police);
+        s = HudPackets.Stop(timeline, Now + 17_000, Police, 212, 15, false, false, true, true, false, ticket);
+        Assert.That((s.TimeLeft, s.TimeTotal), Is.EqualTo(((ushort)30, (ushort)50)));
+    }
+
+    [Test]
+    public void Toast_StopCancelled()
+    {
+        var t = HudPackets.Toast(HudToastKind.StopCancelled);
+        Assert.That((t.Kind, t.Points, t.Money), Is.EqualTo((HudToastKind.StopCancelled, 0, 0)), "no penalty");
+        Assert.That((byte)HudToastKind.StopCancelled, Is.EqualTo(13), "the script's toast kind");
+    }
+
     [Test]
     public void Timeline_HoldResetsWhenMoving()
     {
@@ -235,7 +265,7 @@ public class DrivingHudTests
         foreach (var notice in Enum.GetValues<DrivingNotice>())
         {
             Assert.That(DrivingHud.Route(notice, hudActive: false), Is.EqualTo(HudRoute.Chat), $"{notice} without the HUD");
-            var expected = notice == DrivingNotice.StopRequest ? HudRoute.Chat | HudRoute.Hud : HudRoute.Hud;
+            var expected = notice is DrivingNotice.StopRequest or DrivingNotice.StopCancelled ? HudRoute.Chat | HudRoute.Hud : HudRoute.Hud;
             Assert.That(DrivingHud.Route(notice, hudActive: true), Is.EqualTo(expected), $"{notice} with the HUD");
         }
     }

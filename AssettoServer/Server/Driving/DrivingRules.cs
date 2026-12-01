@@ -328,8 +328,129 @@ public struct SpeedWatch
     }
 }
 
+public enum MeasureEvent
+{
+    None,
+    /// <summary>Followed above the cap for MeasureSeconds: the stop request comes, with <see cref="SpeedMeasurement.MeasuredKph"/></summary>
+    Completed,
+    /// <summary>Given up without anything (<see cref="SpeedMeasurement.End"/> says why): no message, no penalty</summary>
+    Abandoned
+}
+
+public enum MeasureEnd
+{
+    None,
+    Completed,
+    /// <summary>Not above the cap any more</summary>
+    SlowedDown,
+    /// <summary>Not gaining on the player for MeasureCatchSeconds, or farther ahead than EscapeMeters</summary>
+    TooFast,
+    /// <summary>The player left or the police car is gone</summary>
+    Lost
+}
+
+/// <param name="GapMeters">Along the road from the police car to the player (centre to centre), + = the player is ahead</param>
+public readonly record struct MeasureInput(bool TargetPresent, bool PoliceAlive, float TargetSpeedKph, float GapMeters);
+
+/// <summary>
+/// Speed measurement of an unmarked AI police car by following (追尾式), without the world (unit tests). The police car
+/// closes in behind the player, then follows it at a steady distance: between MeasureMinMeters and MeasureMaxMeters,
+/// changing by at most MeasureSteadyMeters, with the player above SpeedCapKph, for MeasureSeconds in a row (otherwise
+/// the following starts over). The measured speed is the lowest speed of that time: the speed the player held for the
+/// whole measurement, never a short peak (in the player's favour).
+/// Given up when the player is no longer above the cap, when the police car hasn't gained on the player for
+/// MeasureCatchSeconds while catching up (too fast to catch), or when the player is farther ahead than EscapeMeters.
+/// </summary>
+public sealed class SpeedMeasurement
+{
+    // Catching up: getting this much closer counts as gaining on the player
+    private const float GainMeters = 5;
+
+    // -1 = not now
+    private long _followingSince = -1;
+    private float _minGap, _maxGap;
+    private float _minKph;
+    // Catching up: the gap to beat by GainMeters (the farthest since the last gain), and when it last gained
+    private float _gapToBeat = float.MinValue;
+    private long _gainedAt;
+
+    public SpeedMeasurement(long startedAt)
+    {
+        StartedAt = startedAt;
+        _gainedAt = startedAt;
+    }
+
+    public long StartedAt { get; }
+    public MeasureEnd End { get; private set; }
+    /// <summary>Following at a steady distance, the time counts</summary>
+    public bool Following => End == MeasureEnd.None && _followingSince >= 0;
+    /// <summary>The lowest speed while following (km/h): the measured speed once completed; 0 when not following</summary>
+    public float MeasuredKph => _followingSince >= 0 ? _minKph : 0;
+
+    /// <summary>How long it has followed so far (ms), 0 if not following</summary>
+    public long FollowMilliseconds(long now) => Following ? Math.Max(0, now - _followingSince) : 0;
+
+    public static bool InFollowDistance(float gapMeters, PoliceParams p) => gapMeters >= p.MeasureMinMeters && gapMeters <= p.MeasureMaxMeters;
+
+    public MeasureEvent Update(long now, in MeasureInput input, PoliceParams p)
+    {
+        if (End != MeasureEnd.None) return MeasureEvent.None;
+        if (!input.TargetPresent || !input.PoliceAlive) return Abandon(MeasureEnd.Lost);
+        if (input.TargetSpeedKph <= p.SpeedCapKph) return Abandon(MeasureEnd.SlowedDown);
+        if (input.GapMeters > p.EscapeMeters) return Abandon(MeasureEnd.TooFast);
+
+        float gap = input.GapMeters;
+        if (InFollowDistance(gap, p))
+        {
+            _gapToBeat = gap;
+            _gainedAt = now;
+            // Not steady (closing in or falling back): the following starts over from here
+            if (_followingSince < 0 || MathF.Max(_maxGap, gap) - MathF.Min(_minGap, gap) > p.MeasureSteadyMeters)
+            {
+                _followingSince = now;
+                _minGap = _maxGap = gap;
+                _minKph = input.TargetSpeedKph;
+            }
+
+            _minGap = MathF.Min(_minGap, gap);
+            _maxGap = MathF.Max(_maxGap, gap);
+            _minKph = MathF.Min(_minKph, input.TargetSpeedKph);
+            if (now - _followingSince >= (long)(p.MeasureSeconds * 1000))
+            {
+                End = MeasureEnd.Completed;
+                return MeasureEvent.Completed;
+            }
+
+            return MeasureEvent.None;
+        }
+
+        // Catching up (again)
+        _followingSince = -1;
+        if (gap <= _gapToBeat - GainMeters)
+        {
+            _gapToBeat = gap;
+            _gainedAt = now;
+        }
+        else
+        {
+            _gapToBeat = MathF.Max(_gapToBeat, gap);
+        }
+
+        return now - _gainedAt >= (long)(p.MeasureCatchSeconds * 1000) ? Abandon(MeasureEnd.TooFast) : MeasureEvent.None;
+    }
+
+    private MeasureEvent Abandon(MeasureEnd end)
+    {
+        End = end;
+        _followingSince = -1;
+        return MeasureEvent.Abandoned;
+    }
+}
+
 public enum PursuitPhase
 {
+    /// <summary>AI police measuring the speed by following, nothing shown to the player yet (no timeline)</summary>
+    Measuring,
     /// <summary>Asked to stop, not stopped yet</summary>
     Requested,
     /// <summary>Stopped at the side, waiting for the ticket</summary>
@@ -345,40 +466,95 @@ public enum PursuitEvent
     StopConfirmed,
     Ticket,
     Escaped,
-    /// <summary>The player left or the police car is gone: ends without anything</summary>
-    Lost
+    /// <summary>The player left (the ticket counts all the same) or the police car is gone (cancelled, the player is told)</summary>
+    Lost,
+    /// <summary>AI police that can't come to the stopped player (passed it, or not there within ArriveTimeoutSeconds): ends with a notice, without anything else</summary>
+    Cancelled
 }
 
 /// <param name="PoliceStopped">The police car stands close behind the player</param>
-public readonly record struct PursuitInput(bool TargetPresent, bool PoliceAlive, float TargetSpeedKph, bool TargetInPullOverPlace, float DistanceMeters, bool PoliceStopped);
+/// <param name="PoliceBehindMeters">Along the road from the police car to the player (centre to centre), + = the police car is behind</param>
+public readonly record struct PursuitInput(bool TargetPresent, bool PoliceAlive, float TargetSpeedKph, bool TargetInPullOverPlace, float DistanceMeters, bool PoliceStopped,
+    float PoliceBehindMeters = 0);
 
-/// <summary>A stop by the police from the request to the ticket or the escape, without the world (unit tests)</summary>
+/// <summary>
+/// A stop by the police from the request to the ticket or the escape, without the world (unit tests).
+/// AI police (<see cref="AiPolice"/>) give the ticket only once they stand behind the player; when they can't come
+/// (they passed the slowing player, or aren't there ArriveTimeoutSeconds after the stop) the stop is cancelled.
+/// Police players give it at the latest TicketMaxWaitSeconds after the stop, wherever they are.
+/// </summary>
 public sealed class PursuitTimeline
 {
+    // A police car this long ahead of a slow player can't come any more
+    private const long PassedMilliseconds = 2000;
+
     // -1 = not now
     private long _stoppedSince = -1;
     private long _farSince = -1;
     private long _askedMoveOverAt = -1;
     private long _confirmedAt;
     private long _policeStoppedSince = -1;
+    private long _passedSince = -1;
 
-    public PursuitTimeline(long startedAt)
+    public PursuitTimeline(long startedAt, bool aiPolice = false)
     {
         StartedAt = startedAt;
+        AiPolice = aiPolice;
     }
 
     public long StartedAt { get; }
+    public bool AiPolice { get; }
     public PursuitPhase Phase { get; private set; } = PursuitPhase.Requested;
     /// <summary>When the stop was confirmed (Stopped)</summary>
     public long ConfirmedAt => _confirmedAt;
 
+    /// <summary>The police car stands this close (m, any direction) to count as standing behind the player</summary>
+    public static float ReachMeters(PoliceParams p) => p.StopBehindMeters + 30;
+
     /// <summary>How long the player has been standing in place towards StopConfirmSeconds (Requested), 0 if not</summary>
     public long HoldMilliseconds(long now) => Phase == PursuitPhase.Requested && _stoppedSince >= 0 ? Math.Max(0, now - _stoppedSince) : 0;
+
+    /// <summary>
+    /// The countdown of the stop banner (ms): the time left to comply (Requested), then until the ticket at the latest
+    /// (Stopped; AI police: until it is cancelled, the ticket once it stands behind)
+    /// </summary>
+    public (long Left, long Total) TimeLeft(long now, PoliceParams p)
+    {
+        long total, elapsed;
+        if (Phase == PursuitPhase.Requested)
+        {
+            total = (long)(p.ComplyTimeoutSeconds * 1000);
+            elapsed = now - StartedAt;
+        }
+        else if (AiPolice && _policeStoppedSince >= 0)
+        {
+            total = (long)(p.TicketSeconds * 1000);
+            elapsed = now - _policeStoppedSince;
+        }
+        else
+        {
+            total = (long)((AiPolice ? p.ArriveTimeoutSeconds : p.TicketMaxWaitSeconds) * 1000);
+            elapsed = now - _confirmedAt;
+        }
+
+        return (Math.Clamp(total - elapsed, 0, total), total);
+    }
 
     public PursuitEvent Update(long now, in PursuitInput input, PoliceParams p)
     {
         if (Phase == PursuitPhase.Done) return PursuitEvent.None;
         if (!input.TargetPresent || !input.PoliceAlive) return End(PursuitEvent.Lost);
+
+        // AI police past the slowing or standing player: it can't turn back
+        if (AiPolice && input.TargetSpeedKph < p.DriveOffKph && input.PoliceBehindMeters < -ReachMeters(p))
+        {
+            if (_passedSince < 0) _passedSince = now;
+            if (now - _passedSince >= PassedMilliseconds) return End(PursuitEvent.Cancelled);
+        }
+        else
+        {
+            _passedSince = -1;
+        }
 
         if (Phase == PursuitPhase.Requested)
         {
@@ -422,7 +598,8 @@ public sealed class PursuitTimeline
             return now - StartedAt >= (long)(p.ComplyTimeoutSeconds * 1000) ? End(PursuitEvent.Escaped) : PursuitEvent.None;
         }
 
-        // Stopped: the ticket once the police car stands behind, or after the longest wait
+        // Stopped: the ticket once the police car stands behind; police players also after the longest wait, AI police
+        // that don't come cancel the stop
         if (input.TargetSpeedKph > p.DriveOffKph) return End(PursuitEvent.Escaped);
 
         if (input.PoliceStopped)
@@ -434,9 +611,10 @@ public sealed class PursuitTimeline
             _policeStoppedSince = -1;
         }
 
-        bool ticket = (_policeStoppedSince >= 0 && now - _policeStoppedSince >= (long)(p.TicketSeconds * 1000))
-                      || now - _confirmedAt >= (long)(p.TicketMaxWaitSeconds * 1000);
-        return ticket ? End(PursuitEvent.Ticket) : PursuitEvent.None;
+        if (_policeStoppedSince >= 0 && now - _policeStoppedSince >= (long)(p.TicketSeconds * 1000)) return End(PursuitEvent.Ticket);
+        if (AiPolice)
+            return _policeStoppedSince < 0 && now - _confirmedAt >= (long)(p.ArriveTimeoutSeconds * 1000) ? End(PursuitEvent.Cancelled) : PursuitEvent.None;
+        return now - _confirmedAt >= (long)(p.TicketMaxWaitSeconds * 1000) ? End(PursuitEvent.Ticket) : PursuitEvent.None;
     }
 
     private PursuitEvent End(PursuitEvent e)

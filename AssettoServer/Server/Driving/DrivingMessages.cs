@@ -44,9 +44,15 @@ public sealed class DrivingMessages
         ? $"自己ベスト {DrivingRules.FormatLap(ms)}（{car}、{rank} 位）"
         : $"Personal best {DrivingRules.FormatLap(ms)} ({car}, #{rank})";
 
-    public string StopRequest(float kph) => _ja
-        ? $"【警察】速度超過（{Kph(kph)} km/h）です。{Side}に寄せて止まってください。"
-        : $"[Police] Speeding ({Kph(kph)} km/h). Pull over to the {Side} and stop.";
+    /// <param name="kph">The measured speed</param>
+    /// <param name="capKph">The speed limit of the police (SpeedCapKph)</param>
+    public string StopRequest(float kph, float capKph) => _ja
+        ? $"【警察】速度超過です（測定 {Kph(kph)} km/h、上限 {Kph(capKph)} km/h）。{Side}に寄せて止まってください。"
+        : $"[Police] Speeding: measured {Kph(kph)} km/h (limit {Kph(capKph)} km/h). Pull over to the {Side} and stop.";
+
+    public string StopCancelled() => _ja
+        ? "【警察】パトカーが向かえないため、停止の指示を取り消します。反則はありません。"
+        : "[Police] The police car can't reach you: the stop is cancelled. No ticket.";
 
     public string MoveOver() => _ja
         ? $"【警察】一番{Side}の車線か路肩に寄せて止まってください。"
@@ -56,9 +62,9 @@ public sealed class DrivingMessages
         ? "【警察】そのまま停車していてください。"
         : "[Police] Stay where you are.";
 
-    public string Ticket(float kph, int points, long fine, int total) => _ja
-        ? $"【警察】速度超過 {Kph(kph)} km/h：−{points} pt、反則金 {N(fine)} 円。安全運転でお願いします。（{total} pt）"
-        : $"[Police] Speeding {Kph(kph)} km/h: -{points} pt, fine {N(fine)} yen. Drive safely. ({total} pt)";
+    public string Ticket(float kph, float capKph, int points, long fine, int total) => _ja
+        ? $"【警察】速度超過（測定 {Kph(kph)} km/h、上限 {Kph(capKph)} km/h）：−{points} pt、反則金 {N(fine)} 円。安全運転でお願いします。（{total} pt）"
+        : $"[Police] Speeding (measured {Kph(kph)} km/h, limit {Kph(capKph)} km/h): -{points} pt, fine {N(fine)} yen. Drive safely. ({total} pt)";
 
     /// <param name="inApp">An official server: classes are bought in the AC Garage app</param>
     public string TierLocked(string tier, long price, long money, bool inApp = false) => _ja
