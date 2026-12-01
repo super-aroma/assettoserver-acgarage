@@ -8,7 +8,7 @@ The AssettoServer of the ACGarage Shutoko servers. It is [DaDoro's Living AI Tra
 
 Modified by ACGarage since 2026-11-30. Every change is in the git history after `db9b8be`; in short:
 
-- **AI cars yield to players** ([details](#yielding-to-players-acgarage)): an AI car in the passing lane with a player close behind speeds up a little and moves over one lane, indicating first.
+- **AI cars yield to players** ([details](#yielding-to-players-acgarage)): an AI car in the passing lane with a player close behind speeds up gradually and moves over one lane, indicating first.
 - **AiTraceReport** (`utils/AiTraceReport.exe`): a summary of an `--ai-trace` recording for checking the yielding.
 - **Public server without port forwarding** ([details](#public-server-without-port-forwarding-acgarage)): a VPS + WireGuard relay kit in `deploy/relay/`, with setup scripts and tests.
 - **CI**: tests on every pull request, a Windows build of every push to `main`, and releases from `v*` tags that AC Garage can download (first: `v0.0.54-acg.1`, 2026-12-01).
@@ -72,7 +72,7 @@ Admin commands for testing traffic: `/where` (your position and the nearest AI s
 
 ## Yielding to players (ACGarage)
 
-Added on top of the fork: an AI car in the passing lane with a player close behind speeds up a little and moves over one lane once there is a safe gap, indicating first. As in Japan, only the passing lane yields: the lane with no lane on its fast side (an on-ramp lane merging into it doesn't count). Cars in the middle lane of three, in the slow lane and slow drivers don't react. On by default, options are in `AiParams.YieldToPlayers` of `extra_cfg.yml`:
+Added on top of the fork: an AI car in the passing lane with a player close behind speeds up gradually and moves over one lane once there is a safe gap, indicating first. As in Japan, only the passing lane yields: the lane with no lane on its fast side (an on-ramp lane merging into it doesn't count). Cars in the middle lane of three, in the slow lane and slow drivers don't react. On by default, options are in `AiParams.YieldToPlayers` of `extra_cfg.yml`:
 
 ```yaml
 AiParams:
@@ -81,7 +81,9 @@ AiParams:
     PassingLaneOnly: true    # false: cars in any lane with a slower lane beside them yield
     TimeGapSeconds: 1.5      # a player closer than this (s at its speed) presses the car
     MinSecondsBehind: 1      # for this long before the car reacts
-    SpeedBoostPercent: 0.08  # 8% faster while yielding
+    BoostKph: 40             # speeds up by at most this much while pressed
+    BoostKphPerSecond: 2     # step by step
+    MaxSpeedKph: 140         # and not above this
     IncentiveMs2: 1          # extra lane change advantage towards the slow lane
 ```
 
