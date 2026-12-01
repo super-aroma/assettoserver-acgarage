@@ -12,8 +12,10 @@ public class DrivingParams
     public bool Enabled { get; set; } = false;
     [YamlMember(Description = "Folder of driving.json, relative to the working directory")]
     public string DataFolder { get; set; } = "acg-data";
-    [YamlMember(Description = "Language of the chat messages: ja or en")]
+    [YamlMember(Description = "Language of the chat messages and the HUD: ja or en")]
     public string Language { get; set; } = "ja";
+    [YamlMember(Description = "In-game HUD (CSP script) instead of chat messages, for players whose script runs. Needs EnableClientMessages")]
+    public bool Hud { get; set; } = true;
     [YamlMember(Description = "Distance only counts above this speed (km/h)")]
     public float MinSpeedKph { get; set; } = 20;
     public float PointsPerKm { get; set; } = 1;

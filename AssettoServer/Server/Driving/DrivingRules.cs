@@ -249,6 +249,14 @@ public static class DrivingRules
         if (violation) r.LastViolationAt = now;
     }
 
+    /// <summary>The licence after taking these points as a violation now (the ticket to expect)</summary>
+    public static LicenseColor LicenseAfterViolation(DriverRecord r, int points, long now, DrivingParams p)
+    {
+        var after = new DriverRecord { Km = r.Km, Points = r.Points, LastViolationAt = r.LastViolationAt };
+        Penalize(after, points, 0, now, true, p);
+        return License(after, now, p);
+    }
+
     /// <summary>The player is in the lane on the slow side or beyond it (shoulder), from its distance towards the slow side from that lane's centre</summary>
     public static bool IsPullOverPlace(bool singleLane, float lateralTowardsSlowSide, float laneWidth) =>
         singleLane || lateralTowardsSlowSide >= -laneWidth / 2;
@@ -361,6 +369,11 @@ public sealed class PursuitTimeline
 
     public long StartedAt { get; }
     public PursuitPhase Phase { get; private set; } = PursuitPhase.Requested;
+    /// <summary>When the stop was confirmed (Stopped)</summary>
+    public long ConfirmedAt => _confirmedAt;
+
+    /// <summary>How long the player has been standing in place towards StopConfirmSeconds (Requested), 0 if not</summary>
+    public long HoldMilliseconds(long now) => Phase == PursuitPhase.Requested && _stoppedSince >= 0 ? Math.Max(0, now - _stoppedSince) : 0;
 
     public PursuitEvent Update(long now, in PursuitInput input, PoliceParams p)
     {
