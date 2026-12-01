@@ -104,6 +104,10 @@ public sealed class DrivingMessages
     public string PoliceEscaped(string name) => _ja ? $"{name} が逃走しました" : $"{name} escaped";
     public string PoliceNoTarget() => _ja ? "近くに停止を求められる車がありません" : "No car to stop nearby";
     public string NotPolice() => _ja ? "/stop はパトカーの枠でだけ使えます" : "/stop works in police cars only";
+    public string RamPolice(int points, int total) => _ja
+        ? $"【警察】パトカーへの接触 −{points} pt（{total} pt）"
+        : $"[Police] Hitting a police car -{points} pt ({total} pt)";
+
     public string PoliceSuspended(int points, float minutes) => _ja
         ? $"【警察】接触したため −{points} pt、{Kph(minutes)} 分間パトカーの権限を止めます。もう一度接触するとキックされます"
         : $"[Police] Contact: -{points} pt, no police powers for {Kph(minutes)} min. Another contact gets you kicked";

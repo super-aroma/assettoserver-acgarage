@@ -125,4 +125,6 @@ public class PoliceParams
     [YamlMember(Description = "A player police touching a car: points taken and no police powers for SuspendMinutes; touching again while suspended: kicked")]
     public int PoliceContactPoints { get; set; } = 50;
     public float SuspendMinutes { get; set; } = 15;
+    [YamlMember(Description = "Hitting a police car (AI or player): points taken instead of the usual contact points")]
+    public int RamPolicePoints { get; set; } = 50;
 }
