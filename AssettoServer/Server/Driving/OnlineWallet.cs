@@ -177,22 +177,22 @@ public sealed class OnlineWallet : IDisposable
 
     private readonly DrivingService _driving;
     private readonly RankingParams _params;
-    private readonly OfficialRecord? _official;
+    private readonly OfficialRefusals? _refusals;
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(3) };
     private readonly WalletLookups _lookups;
     // Statuses already logged: a misconfigured server would log every join otherwise
     private readonly HashSet<int> _warned = new();
 
-    public OnlineWallet(DrivingService driving, ACServerConfiguration configuration, OfficialRecord official) : this(driving, configuration, null, official)
+    public OnlineWallet(DrivingService driving, ACServerConfiguration configuration, OfficialRefusals refusals) : this(driving, configuration, null, refusals)
     {
     }
 
     /// <param name="fetch">Tests: the answer for a driver id instead of the ranking server's</param>
-    internal OnlineWallet(DrivingService driving, ACServerConfiguration configuration, Func<string, Task<Entitlement?>>? fetch, OfficialRecord? official = null)
+    internal OnlineWallet(DrivingService driving, ACServerConfiguration configuration, Func<string, Task<Entitlement?>>? fetch, OfficialRefusals? refusals = null)
     {
         _driving = driving;
         _params = configuration.Extra.Driving.Ranking;
-        _official = official;
+        _refusals = refusals;
         _lookups = new WalletLookups(fetch ?? FetchOneAsync, MaxLookups, LookupWait);
     }
 
@@ -248,13 +248,12 @@ public sealed class OnlineWallet : IDisposable
                 bool first;
                 lock (_warned) first = _warned.Add(status);
                 if (first) Log.Warning("Driving: the central wallet answered {Status}, using the last known classes and money", status);
-                if (status is 401 or 403) _official?.Refused(status, RankingProtocol.ErrorOf(await response.Content.ReadAsStringAsync()));
+                if (status is 401 or 403) _refusals?.Refused(status, RankingProtocol.ErrorOf(await response.Content.ReadAsStringAsync()));
                 return null;
             }
 
             var answers = RankingProtocol.ParseEntitlements(await response.Content.ReadAsStringAsync());
             if (answers == null) Log.Warning("Driving: the central wallet's answer is no entitlements list");
-            else _official?.Confirmed();
             return answers;
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or UriFormatException)

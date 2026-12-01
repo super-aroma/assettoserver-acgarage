@@ -1,21 +1,12 @@
 using System;
 using System.IO;
 using System.Net.Http;
-using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using AssettoServer.Server.Configuration;
 using Serilog;
 
 namespace AssettoServer.Server.Driving;
-
-/// <summary>official.json: when the ranking server last confirmed this server (ServerId) as an official one</summary>
-public sealed class OfficialConfirmation
-{
-    public string ServerId { get; set; } = "";
-    /// <summary>Unix ms</summary>
-    public long ConfirmedAt { get; set; }
-}
 
 /// <summary>What the answer of GET /v1/server says of this server</summary>
 public enum OfficialAnswer
@@ -30,37 +21,30 @@ public enum OfficialAnswer
 
 public enum OfficialOutcome
 {
-    /// <summary>Registered: on, official.json written</summary>
+    /// <summary>Registered: on</summary>
     Confirmed,
-    /// <summary>Refused: off, official.json deleted</summary>
+    /// <summary>Refused: off</summary>
     NotRegistered,
-    /// <summary>Unknown with a confirmation of this ServerId from the last 7 days: on</summary>
-    LastConfirmation,
-    /// <summary>Unknown without one: off</summary>
-    Unconfirmed
+    /// <summary>Unknown until <see cref="OfficialCheck.MaxWait"/>: off until the next start</summary>
+    Unreachable
 }
 
 /// <summary>The answer of GET /v1/server: Status null when none came (network error, timeout), Problem then says why</summary>
 public readonly record struct ServerReply(int? Status, string Body, string Problem);
 
 /// <summary>
-/// ACGarage: an official server is one the ranking server knows, not one whose Driving.Ranking is filled in (anyone can
-/// type values there). At the start, before the services that read DrivingParams.IsActive are made, a server whose
-/// configuration claims to be official asks GET {Url}/v1/server, signed like the entitlements lookup: 200 with its
-/// ServerId confirms it (DataFolder/official.json), 401 or 403 keeps driver points, classes and the police off. When the
-/// ranking server can't answer, a confirmation of the last 7 days counts; OfficialRecord keeps it fresh while the server runs.
+/// ACGarage: an official server is one the ACGarage ranking server knows, not one whose Driving.Ranking is filled in
+/// (anyone can type values there). At the start, before the services that read DrivingParams.IsActive are made, a server
+/// whose configuration claims to be official asks GET {Url}/v1/server, signed like the entitlements lookup: 200 with its
+/// ServerId turns driver points, classes and the police on, 401 or 403 keeps them off. Nothing is kept from an earlier
+/// start: without an answer it asks again for up to <see cref="MaxWait"/>, then they stay off until the next start.
 /// </summary>
 public static class OfficialCheck
 {
-    public const string FileName = "official.json";
-    public const long MaxAgeMilliseconds = 7 * 24 * 3600_000L;
-    // A confirmation a little ahead of now (the clock set back since) still counts, not one from far ahead
-    public const long MaxAheadMilliseconds = 5 * 60_000;
-    public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
-
-    private static readonly JsonSerializerOptions Options = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true };
-
-    public static string PathOf(DrivingParams p) => Path.Join(p.DataFolder, FileName);
+    public static readonly TimeSpan AttemptTimeout = TimeSpan.FromSeconds(10);
+    public static readonly TimeSpan MaxWait = TimeSpan.FromMinutes(2);
+    // The confirmation an earlier build kept: no longer used
+    private const string OldConfirmationFile = "official.json";
 
     /// <summary>The answer of GET /v1/server (<paramref name="status"/> null: none came)</summary>
     public static OfficialAnswer Classify(int? status, string body, string serverId) => status switch
@@ -70,70 +54,77 @@ public static class OfficialCheck
         _ => OfficialAnswer.Unknown
     };
 
-    /// <summary>A confirmation of this ServerId from the last <see cref="MaxAgeMilliseconds"/></summary>
-    public static bool IsFresh(OfficialConfirmation? stored, string serverId, long now) =>
-        stored != null && !string.IsNullOrEmpty(serverId) && stored.ServerId == serverId
-        && now - stored.ConfirmedAt <= MaxAgeMilliseconds && stored.ConfirmedAt - now <= MaxAheadMilliseconds;
-
-    /// <summary>The check (pure, for unit tests): the answer of GET /v1/server, and official.json when the answer says nothing</summary>
-    public static OfficialOutcome Decide(int? status, string body, string serverId, OfficialConfirmation? stored, long now) => Classify(status, body, serverId) switch
-    {
-        OfficialAnswer.Registered => OfficialOutcome.Confirmed,
-        OfficialAnswer.Refused => OfficialOutcome.NotRegistered,
-        _ => IsFresh(stored, serverId, now) ? OfficialOutcome.LastConfirmation : OfficialOutcome.Unconfirmed
-    };
-
-    /// <summary>The official features run</summary>
-    public static bool Registered(this OfficialOutcome outcome) => outcome is OfficialOutcome.Confirmed or OfficialOutcome.LastConfirmation;
+    /// <summary>The wait before try <paramref name="retry"/> + 1 (1: after the first): 2, 4, 8, 16 s, then 30 s</summary>
+    public static TimeSpan Backoff(int retry) => TimeSpan.FromSeconds(Math.Min(30, 2 << Math.Clamp(retry - 1, 0, 4)));
 
     /// <summary>
     /// At the start, before the services: sets DrivingParams.Registered. Asks the ranking server only when the
-    /// configuration claims an official server (Driving.Enabled with a complete Driving.Ranking); null otherwise. Never throws
+    /// configuration claims an official server (Driving.Enabled with a complete Driving.Ranking of the ACGarage ranking
+    /// server); null otherwise. Takes at most about <see cref="MaxWait"/>; throws OperationCanceledException only when
+    /// <paramref name="token"/> is cancelled (Ctrl+C meanwhile)
     /// </summary>
     public static async Task<OfficialOutcome?> RunAsync(DrivingParams p, CancellationToken token = default)
     {
-        using var http = new HttpClient { Timeout = Timeout, MaxResponseContentBufferSize = 64 * 1024 };
-        return await RunAsync(p, http, token);
+        using var http = new HttpClient { Timeout = AttemptTimeout, MaxResponseContentBufferSize = 64 * 1024 };
+        return await RunAsync(p, http, MaxWait, Backoff, token);
     }
 
-    /// <inheritdoc cref="RunAsync(DrivingParams, CancellationToken)"/>
-    public static async Task<OfficialOutcome?> RunAsync(DrivingParams p, HttpClient http, CancellationToken token = default)
+    /// <param name="p">The Driving section</param>
+    /// <param name="http">Tests: a ranking server of their own (its handler)</param>
+    /// <param name="maxWait">How long it asks again without an answer</param>
+    /// <param name="backoff">The wait after try n</param>
+    /// <param name="token">Cancelled: stops at once, OperationCanceledException</param>
+    internal static async Task<OfficialOutcome?> RunAsync(DrivingParams p, HttpClient http, TimeSpan maxWait, Func<int, TimeSpan> backoff, CancellationToken token)
     {
         p.Registered = false;
+        RemoveOldConfirmation(p);
         if (!p.ClaimsOfficial) return null;
 
         var ranking = p.Ranking;
-        string path = PathOf(p);
-        var reply = await AskAsync(http, ranking, token);
-        var stored = Load(path);
-        long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        var outcome = Decide(reply.Status, reply.Body, ranking.ServerId, stored, now);
-        switch (outcome)
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(maxWait);
+        for (int attempt = 1; ; attempt++)
         {
-            case OfficialOutcome.Confirmed:
-                TrySave(path, new OfficialConfirmation { ServerId = ranking.ServerId, ConfirmedAt = now });
-                Log.Information("Driving: the ranking server confirmed {ServerId} as an official ACGarage server", ranking.ServerId);
-                break;
-            case OfficialOutcome.NotRegistered:
-                TryDelete(path);
-                Log.Error("Driving: {ServerId} is not registered as an official ACGarage server (Driving.Ranking ServerId/Key; the ranking server answered {Answer}): points, classes and the police stay off",
-                    ranking.ServerId, Describe(reply));
-                break;
-            case OfficialOutcome.LastConfirmation:
-                Log.Warning("Driving: could not reach the ranking server to confirm {ServerId} ({Problem}), its last confirmation of {ConfirmedAt} counts for 7 days",
-                    ranking.ServerId, Describe(reply), DateTimeOffset.FromUnixTimeMilliseconds(stored!.ConfirmedAt));
-                break;
-            default:
-                Log.Warning("Driving: could not reach the ranking server to confirm {ServerId} as an official ACGarage server ({Problem}), and it has no confirmation of the last 7 days: points, classes and the police stay off until a start reaches it",
-                    ranking.ServerId, Describe(reply));
-                break;
-        }
+            // The deadline ends a try that is still waiting for its answer: no answer
+            var reply = await AskAsync(http, ranking, deadline.Token);
+            token.ThrowIfCancellationRequested();
+            switch (Classify(reply.Status, reply.Body, ranking.ServerId))
+            {
+                case OfficialAnswer.Registered:
+                    Log.Information("Driving: the ACGarage ranking server confirmed {ServerId} as an official server", ranking.ServerId);
+                    p.Registered = true;
+                    return OfficialOutcome.Confirmed;
+                case OfficialAnswer.Refused:
+                    Log.Error("Driving: {ServerId} is not registered as an official ACGarage server (Driving.Ranking ServerId/Key; the ranking server answered {Answer}): points, classes and the police stay off",
+                        ranking.ServerId, Describe(reply));
+                    return OfficialOutcome.NotRegistered;
+            }
 
-        p.Registered = outcome.Registered();
-        return outcome;
+            if (attempt == 1)
+            {
+                Log.Warning("Driving: could not reach the ACGarage ranking server to confirm {ServerId} ({Problem}), trying again for up to {Minutes} minutes before the server starts",
+                    ranking.ServerId, Describe(reply), maxWait.TotalMinutes);
+            }
+            else
+            {
+                Log.Debug("Driving: try {Attempt} to reach the ranking server: {Problem}", attempt, Describe(reply));
+            }
+
+            try
+            {
+                await Task.Delay(backoff(attempt), deadline.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                token.ThrowIfCancellationRequested();
+                Log.Warning("Driving: the ACGarage ranking server could not confirm {ServerId} within {Minutes} minutes ({Problem}): points, classes and the police stay off until the next start",
+                    ranking.ServerId, maxWait.TotalMinutes, Describe(reply));
+                return OfficialOutcome.Unreachable;
+            }
+        }
     }
 
-    /// <summary>GET {Url}/v1/server signed by this server. Never throws: no answer is a Status of null</summary>
+    /// <summary>GET {Url}/v1/server signed by this server. Never throws: no answer (or <paramref name="token"/> cancelled) is a Status of null</summary>
     public static async Task<ServerReply> AskAsync(HttpClient http, RankingParams ranking, CancellationToken token = default)
     {
         try
@@ -146,7 +137,7 @@ public static class OfficialCheck
         }
         catch (Exception ex)
         {
-            return new ServerReply(null, "", ex is OperationCanceledException ? $"no answer within {http.Timeout.TotalSeconds:0} s" : ex.Message);
+            return new ServerReply(null, "", ex is OperationCanceledException ? "no answer" : ex.Message);
         }
     }
 
@@ -166,54 +157,16 @@ public static class OfficialCheck
         { } status => Describe(status, RankingProtocol.ErrorOf(reply.Body))
     };
 
-    /// <summary>official.json, null when there is none or it can't be read</summary>
-    public static OfficialConfirmation? Load(string path)
+    /// <summary>DataFolder/official.json of an earlier build: a confirmation kept there no longer counts</summary>
+    private static void RemoveOldConfirmation(DrivingParams p)
     {
+        if (string.IsNullOrEmpty(p.DataFolder)) return;
+        string path = Path.Join(p.DataFolder, OldConfirmationFile);
         try
         {
-            return File.Exists(path) ? JsonSerializer.Deserialize<OfficialConfirmation>(File.ReadAllText(path), Options) : null;
-        }
-        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
-        {
-            Log.Warning("Driving: could not read {Path}: {Message}", path, ex.Message);
-            return null;
-        }
-    }
-
-    /// <summary>Writes official.json through a temporary file, so a crash never leaves half a file</summary>
-    public static void Save(string path, OfficialConfirmation confirmation)
-    {
-        string? dir = Path.GetDirectoryName(path);
-        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-        string tmp = path + ".tmp";
-        File.WriteAllText(tmp, JsonSerializer.Serialize(confirmation, Options));
-        File.Move(tmp, path, true);
-    }
-
-    public static void Delete(string path)
-    {
-        if (File.Exists(path)) File.Delete(path);
-    }
-
-    internal static bool TrySave(string path, OfficialConfirmation confirmation)
-    {
-        try
-        {
-            Save(path, confirmation);
-            return true;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            Log.Warning("Driving: could not write {Path}: {Message}", path, ex.Message);
-            return false;
-        }
-    }
-
-    internal static void TryDelete(string path)
-    {
-        try
-        {
-            Delete(path);
+            if (!File.Exists(path)) return;
+            File.Delete(path);
+            Log.Debug("Driving: removed {Path}, no longer used", path);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -223,82 +176,36 @@ public static class OfficialCheck
 }
 
 /// <summary>
-/// official.json while the server runs: an answer of the ranking server to a signed request of this server (a report, an
-/// entitlements lookup, a signed heartbeat) confirms it again, written at most every 10 minutes; a 401 or 403 deletes it.
-/// Either counts from the next start (OfficialCheck): what runs now stays on. Thread safe
+/// A refusal of the ranking server (401 or 403) to a signed request of this server while it runs: a report, an
+/// entitlements lookup, a signed heartbeat. What runs now stays on; OfficialCheck turns it off at the next start.
+/// Logged once. Thread safe
 /// </summary>
-public sealed class OfficialRecord
+public sealed class OfficialRefusals
 {
-    public const long WriteMilliseconds = 10 * 60_000;
-
     private readonly DrivingParams _params;
-    private readonly string _path;
-    private readonly object _lock = new();
-    // When official.json was written last, long.MinValue when it was not (or was deleted since)
-    private long _writtenAt;
-    private bool _refusalLogged;
-    private bool _writeLogged;
+    private int _logged;
 
-    public OfficialRecord(ACServerConfiguration configuration) : this(configuration.Extra.Driving)
+    public OfficialRefusals(ACServerConfiguration configuration) : this(configuration.Extra.Driving)
     {
     }
 
-    internal OfficialRecord(DrivingParams p)
+    internal OfficialRefusals(DrivingParams p)
     {
         _params = p;
-        _path = OfficialCheck.PathOf(p);
-        // Confirmed at the start: not written again within WriteMilliseconds
-        _writtenAt = p.IsActive && OfficialCheck.Load(_path) is { } stored && stored.ServerId == p.Ranking.ServerId ? stored.ConfirmedAt : long.MinValue;
     }
 
-    /// <summary>The ranking server took a signed request of this server. True when official.json was written now</summary>
-    public bool Confirmed() => Confirmed(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
-
-    /// <inheritdoc cref="Confirmed()"/>
-    public bool Confirmed(long now)
+    /// <summary>The ranking server refused a signed request with <paramref name="status"/> (<paramref name="error"/>: its "error"). True when it was logged now</summary>
+    public bool Refused(int status, string error)
     {
         if (!_params.IsActive) return false;
-        lock (_lock)
+        if (Interlocked.Exchange(ref _logged, 1) == 0)
         {
-            // A clock set back writes at once rather than not for a long time
-            if (_writtenAt != long.MinValue && now >= _writtenAt && now - _writtenAt < WriteMilliseconds) return false;
-            _writtenAt = now;
-            try
-            {
-                OfficialCheck.Save(_path, new OfficialConfirmation { ServerId = _params.Ranking.ServerId, ConfirmedAt = now });
-                return true;
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                if (_writeLogged) return false;
-                _writeLogged = true;
-                Log.Warning("Driving: could not write {Path}: {Message}", _path, ex.Message);
-                return false;
-            }
-        }
-    }
-
-    /// <summary>The ranking server refused a signed request of this server with 401 or 403 (<paramref name="error"/>: its "error")</summary>
-    public void Refused(int status, string error)
-    {
-        if (!_params.IsActive) return;
-        bool first;
-        lock (_lock)
-        {
-            _writtenAt = long.MinValue;
-            OfficialCheck.TryDelete(_path);
-            first = !_refusalLogged;
-            _refusalLogged = true;
-        }
-
-        if (first)
-        {
-            Log.Error("Driving: the ranking server refused {ServerId} ({Answer}): it is not registered as an official ACGarage server (Driving.Ranking ServerId/Key). Points, classes and the police stay on until the server restarts, then off",
+            Log.Warning("Driving: the ranking server refused {ServerId} ({Answer}): not registered as an official ACGarage server (Driving.Ranking ServerId/Key). Points, classes and the police stay on until the server restarts; the next start will be off",
                 _params.Ranking.ServerId, OfficialCheck.Describe(status, error));
+            return true;
         }
-        else
-        {
-            Log.Debug("Driving: the ranking server refused {ServerId} again ({Status} {Error})", _params.Ranking.ServerId, status, error);
-        }
+
+        Log.Debug("Driving: the ranking server refused {ServerId} again ({Status} {Error})", _params.Ranking.ServerId, status, error);
+        return false;
     }
 }

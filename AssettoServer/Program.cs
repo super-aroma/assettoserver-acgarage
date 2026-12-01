@@ -118,8 +118,29 @@ internal static class Program
             }
 
             // Before the services are made: DrivingHud, DrivingService, the police and the slot filter read DrivingParams.IsActive,
-            // which needs the ranking server's word that it knows this server
-            await OfficialCheck.RunAsync(config.Extra.Driving, token);
+            // which needs the ranking server's word that it knows this server. It may wait up to 2 minutes for an answer:
+            // Ctrl+C (or SIGTERM) meanwhile stops the server, the host is not there yet to do it
+            using (var stopping = CancellationTokenSource.CreateLinkedTokenSource(token))
+            {
+                void Stop(PosixSignalContext context)
+                {
+                    context.Cancel = true;
+                    stopping.Cancel();
+                }
+
+                using var sigint = PosixSignalRegistration.Create(PosixSignal.SIGINT, Stop);
+                using var sigterm = PosixSignalRegistration.Create(PosixSignal.SIGTERM, Stop);
+                try
+                {
+                    await OfficialCheck.RunAsync(config.Extra.Driving, stopping.Token);
+                }
+                catch (OperationCanceledException) when (stopping.IsCancellationRequested)
+                {
+                    Log.Information("Server stopped before it started");
+                    await Log.CloseAndFlushAsync();
+                    return;
+                }
+            }
 
             var host = Host.CreateDefaultBuilder()
                 .UseServiceProviderFactory(new AutofacServiceProviderFactory())

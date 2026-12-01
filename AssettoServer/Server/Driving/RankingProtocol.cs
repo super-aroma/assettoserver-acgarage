@@ -125,10 +125,6 @@ public static class RankingProtocol
     public static string? ServerIdOf(string json) =>
         ReadObject(json, o => o.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String ? id.GetString() : null);
 
-    /// <summary>The 200 answer of POST /v1/lobby/heartbeat, {"ok", "ip", "httpPort", "official"}: true when the ranking server took the signature</summary>
-    public static bool HeartbeatOfficial(string json) =>
-        ReadObject(json, o => o.TryGetProperty("official", out var official) && official.ValueKind == JsonValueKind.True);
-
     /// <summary>The "error" of a refusal of the ranking server ({"error": "unknown-server"}), "" if none</summary>
     public static string ErrorOf(string json) =>
         ReadObject(json, o => o.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.String ? error.GetString() : null) ?? "";

@@ -23,16 +23,16 @@ public sealed class RankingUploader : BackgroundService
 
     private readonly DrivingService _driving;
     private readonly RankingParams _params;
-    private readonly OfficialRecord _official;
+    private readonly OfficialRefusals _refusals;
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(20) };
     private readonly DistinctProblems _problems = new();
     private bool _moneyWarned;
 
-    public RankingUploader(DrivingService driving, ACServerConfiguration configuration, OfficialRecord official)
+    public RankingUploader(DrivingService driving, ACServerConfiguration configuration, OfficialRefusals refusals)
     {
         _driving = driving;
         _params = configuration.Extra.Driving.Ranking;
-        _official = official;
+        _refusals = refusals;
     }
 
     private bool Enabled => _driving.Enabled;
@@ -109,11 +109,9 @@ public sealed class RankingUploader : BackgroundService
                 Log.Warning("Driving: the ranking server answered {Status}", status);
                 _driving.RestoreRankingChanges(taken.Drivers, taken.Laps, taken.Money);
                 settled = true;
-                if (status is 401 or 403) _official.Refused(status, RankingProtocol.ErrorOf(await response.Content.ReadAsStringAsync(token)));
+                if (status is 401 or 403) _refusals.Refused(status, RankingProtocol.ErrorOf(await response.Content.ReadAsStringAsync(token)));
                 return false;
             }
-
-            _official.Confirmed();
 
             // A ranking server that doesn't take money entries yet: drivers and laps are done, the money entries stay pending as they were
             bool moneyTaken = taken.Money.Length == 0 || RankingProtocol.ReportTookMoney(await response.Content.ReadAsStringAsync(token));

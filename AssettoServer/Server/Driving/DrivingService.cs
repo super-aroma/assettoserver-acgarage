@@ -102,7 +102,8 @@ public sealed class DrivingService : BackgroundService
         {
             // A complete Driving.Ranking the ranking server did not confirm: OfficialCheck said why at the start
             if (_params.Enabled && !_params.ClaimsOfficial)
-                Log.Warning("Driving: points, money, car classes and the police are for official ACGarage servers only (Driving.Ranking with Url, ServerId, Key and Salt); they stay off here");
+                Log.Warning("Driving: points, money, car classes and the police are for official ACGarage servers only (Driving.Ranking with the Url {Url}, a ServerId, Key and Salt); they stay off here",
+                    RankingParams.OfficialRankingUrl);
             return Task.CompletedTask;
         }
 
