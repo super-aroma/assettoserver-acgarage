@@ -83,6 +83,8 @@ public class Startup
         builder.RegisterType<DrivingService>().AsSelf().As<IHostedService>().SingleInstance();
         builder.RegisterType<PoliceService>().AsSelf().As<IHostedService>().SingleInstance();
         builder.RegisterType<RankingUploader>().AsSelf().As<IHostedService>().SingleInstance();
+        builder.RegisterType<OnlineWallet>().AsSelf().SingleInstance();
+        builder.RegisterType<OnlineLobby>().AsSelf().As<IHostedService>().SingleInstance();
         builder.RegisterType<OpenSlotFilterChain>().AsSelf().SingleInstance();
         builder.RegisterType<WhitelistSlotFilter>().As<IOpenSlotFilter>();
         builder.RegisterType<GuidSlotFilter>().As<IOpenSlotFilter>();

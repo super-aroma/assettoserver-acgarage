@@ -60,9 +60,10 @@ public sealed class DrivingMessages
         ? $"【警察】速度超過 {Kph(kph)} km/h：−{points} pt、反則金 {N(fine)} 円。安全運転でお願いします。（{total} pt）"
         : $"[Police] Speeding {Kph(kph)} km/h: -{points} pt, fine {N(fine)} yen. Drive safely. ({total} pt)";
 
-    public string TierLocked(string tier, long price, long money) => _ja
-        ? $"{tier} クラスは未購入です（{N(price)} 円、所持金 {N(money)} 円）。下のクラスの車で入り、チャットで /buy {tier} と打つと買えます"
-        : $"Class {tier} not bought yet ({N(price)} yen, you have {N(money)} yen). Join with a lower class and type /buy {tier} in the chat";
+    /// <param name="inApp">An official server: classes are bought in the AC Garage app</param>
+    public string TierLocked(string tier, long price, long money, bool inApp = false) => _ja
+        ? $"{tier} クラスは未購入です（{N(price)} 円、所持金 {N(money)} 円）。" + (inApp ? BuyInApp() : $"下のクラスの車で入り、チャットで /buy {tier} と打つと買えます")
+        : $"Class {tier} not bought yet ({N(price)} yen, you have {N(money)} yen). " + (inApp ? BuyInApp() : $"Join with a lower class and type /buy {tier} in the chat");
 
     public string PoliceLocked(LicenseColor color, int points) => _ja
         ? $"パトカーはゴールド免許の人だけが運転できます（あなた: {License(color)}免許、{points} pt）"
@@ -71,6 +72,9 @@ public sealed class DrivingMessages
     public string Bought(string tier, long price, long money) => _ja
         ? $"{tier} クラスを購入しました（−{N(price)} 円、残り {N(money)} 円）"
         : $"Class {tier} bought (-{N(price)} yen, {N(money)} yen left)";
+
+    /// <summary>/buy on an official server: the central wallet buys classes in the app only</summary>
+    public string BuyInApp() => _ja ? "クラスは AC Garage アプリで購入してください" : "Buy classes in the AC Garage app";
 
     public string AlreadyOwned(string tier) => _ja ? $"{tier} クラスはもう乗れます" : $"You can already drive class {tier}";
 

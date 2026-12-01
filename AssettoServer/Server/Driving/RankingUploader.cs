@@ -9,10 +9,13 @@ using Serilog;
 
 namespace AssettoServer.Server.Driving;
 
-/// <summary>ACGarage (Driving.Ranking): reports changed driver points and best laps to the ranking server every UploadMinutes</summary>
+/// <summary>
+/// ACGarage (Driving.Ranking): official servers report changed driver points, best laps and money entries (central
+/// wallet) to the ranking server every UploadMinutes
+/// </summary>
 public sealed class RankingUploader : BackgroundService
 {
-    // About 150 bytes an item: well below the 512 KB limit of the ranking server
+    // About 150 bytes an item, this many drivers and laps and as many money entries: well below the 512 KB limit of the ranking server
     private const int ItemsPerReport = 500;
     // The first report to a new ranking server holds every record: at most this many reports in a row
     private const int ReportsPerRound = 40;
@@ -27,7 +30,7 @@ public sealed class RankingUploader : BackgroundService
         _params = configuration.Extra.Driving.Ranking;
     }
 
-    private bool Enabled => _driving.Enabled && !string.IsNullOrWhiteSpace(_params.Url);
+    private bool Enabled => _driving.Enabled && _params.IsOfficial;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -73,28 +76,25 @@ public sealed class RankingUploader : BackgroundService
         try
         {
             string body = RankingProtocol.Serialize(taken.Report);
-            long time = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             using var request = new HttpRequestMessage(HttpMethod.Post, _params.Url.TrimEnd('/') + "/v1/report");
             request.Content = new StringContent(body, Encoding.UTF8, "application/json");
-            request.Headers.Add(RankingProtocol.ServerHeader, _params.ServerId);
-            request.Headers.Add(RankingProtocol.TimeHeader, time.ToString());
-            request.Headers.Add(RankingProtocol.SignatureHeader, RankingProtocol.Sign(_params.Key, _params.ServerId, time, body));
+            RankingProtocol.SignRequest(request, _params.ServerId, _params.Key, body);
             using var response = await _http.SendAsync(request, token);
             if (!response.IsSuccessStatusCode)
             {
                 Log.Warning("Driving: the ranking server answered {Status}", (int)response.StatusCode);
-                _driving.RestoreRankingChanges(taken.Drivers, taken.Laps);
+                _driving.RestoreRankingChanges(taken.Drivers, taken.Laps, taken.Money);
                 return false;
             }
 
-            _driving.AcknowledgeRankingChanges(taken.Drivers, taken.Laps);
-            Log.Debug("Driving: reported {Drivers} drivers and {Laps} laps", taken.Report.Drivers.Count, taken.Report.Laps.Count);
-            return taken.Drivers.Length + taken.Laps.Length >= ItemsPerReport;
+            _driving.AcknowledgeRankingChanges(taken.Drivers, taken.Laps, taken.Money);
+            Log.Debug("Driving: reported {Drivers} drivers, {Laps} laps and {Money} money entries", taken.Report.Drivers.Count, taken.Report.Laps.Count, taken.Money.Length);
+            return taken.Drivers.Length + taken.Laps.Length >= ItemsPerReport || taken.Money.Length >= ItemsPerReport;
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
             Log.Warning("Driving: could not reach the ranking server: {Message}", ex.Message);
-            _driving.RestoreRankingChanges(taken.Drivers, taken.Laps);
+            _driving.RestoreRankingChanges(taken.Drivers, taken.Laps, taken.Money);
             return false;
         }
     }

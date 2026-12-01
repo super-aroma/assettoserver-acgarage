@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -30,16 +31,56 @@ public sealed class RankingLap
     public long At { get; set; }
 }
 
+/// <summary>A change of a driver's money for the central wallet (ACGarage Online): applied once per server and tx</summary>
+public sealed class RankingMoney
+{
+    public string Id { get; set; } = "";
+    public long Delta { get; set; }
+    /// <summary><see cref="MoneyReasons"/></summary>
+    public string Reason { get; set; } = "";
+    public string Tx { get; set; } = "";
+}
+
 /// <summary>Body of POST /v1/report to the ACGarage ranking server</summary>
 public sealed class RankingReport
 {
     public List<RankingDriver> Drivers { get; set; } = new();
     public List<RankingLap> Laps { get; set; } = new();
+    /// <summary>Official servers: the money entries of the central wallet, left out when there are none</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<RankingMoney>? Money { get; set; }
+}
+
+/// <summary>Body of POST /v1/lobby/heartbeat: this server in the server browser of the AC Garage app</summary>
+public sealed class LobbyHeartbeat
+{
+    /// <summary>TCP port the AC client joins</summary>
+    public int Port { get; set; }
+    public int HttpPort { get; set; }
+    public string Name { get; set; } = "";
+    /// <summary>Track folder (without the CSP options), and its layout</summary>
+    public string Track { get; set; } = "";
+    public string Layout { get; set; } = "";
+    /// <summary>driving, timeattack or other (Driving.Online.Kind)</summary>
+    public string Kind { get; set; } = "";
+    public int Clients { get; set; }
+    public int MaxClients { get; set; }
+    public List<string> Features { get; set; } = new();
+    public string Version { get; set; } = "";
+}
+
+/// <summary>A driver's car classes and money in the central wallet (GET /v1/entitlements)</summary>
+public sealed class Entitlement
+{
+    public List<string> Tiers { get; set; } = new();
+    public long Money { get; set; }
 }
 
 /// <summary>
 /// ACGarage ranking server protocol (v1). POST {Url}/v1/report with the JSON body and the headers X-ACG-Server
 /// (ServerId), X-ACG-Time (Unix ms) and X-ACG-Signature: hex HMAC-SHA256(Key, "{ServerId}\n{time}\n{body}").
+/// A signed GET (GET {Url}/v1/entitlements?ids=) signs "GET {path and query}" in the place of the body.
+/// POST {Url}/v1/lobby/heartbeat is signed the same way by official servers, sent unsigned by the others.
 /// Steam IDs never leave the server: drivers are identified by hex HMAC-SHA256(Salt, Steam ID), 32 characters.
 /// </summary>
 public static class RankingProtocol
@@ -61,4 +102,42 @@ public static class RankingProtocol
         Convert.ToHexString(HMACSHA256.HashData(Encoding.UTF8.GetBytes(key), Encoding.UTF8.GetBytes($"{serverId}\n{time}\n{body}"))).ToLowerInvariant();
 
     public static string Serialize(RankingReport report) => JsonSerializer.Serialize(report, Options);
+    public static string Serialize(LobbyHeartbeat heartbeat) => JsonSerializer.Serialize(heartbeat, Options);
+
+    /// <summary>Signs a request of an official server: <paramref name="signed"/> is the body, or <see cref="SignedGet"/> for a GET</summary>
+    public static void SignRequest(HttpRequestMessage request, string serverId, string key, string signed)
+    {
+        long time = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        request.Headers.Add(ServerHeader, serverId);
+        request.Headers.Add(TimeHeader, time.ToString());
+        request.Headers.Add(SignatureHeader, Sign(key, serverId, time, signed));
+    }
+
+    /// <summary>What a signed GET signs in the place of the body: "GET " and the URL after the origin, as sent</summary>
+    public static string SignedGet(Uri uri) => $"GET {uri.PathAndQuery}";
+
+    public static Uri EntitlementsUri(string url, IEnumerable<string> ids) => new(url.TrimEnd('/') + "/v1/entitlements?ids=" + string.Join(',', ids));
+
+    /// <summary>The answer of GET /v1/entitlements: {"<driver id>": {"tiers": [...], "money": n}}, null when it is none</summary>
+    public static Dictionary<string, Entitlement>? ParseEntitlements(string json)
+    {
+        try
+        {
+            var answer = JsonSerializer.Deserialize<Dictionary<string, Entitlement?>>(json, Options);
+            if (answer == null) return null;
+            var result = new Dictionary<string, Entitlement>();
+            foreach (var (id, e) in answer)
+            {
+                if (e == null) continue;
+                e.Tiers ??= new();
+                e.Tiers.RemoveAll(string.IsNullOrWhiteSpace);
+                result[id] = e;
+            }
+            return result;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
 }

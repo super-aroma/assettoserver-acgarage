@@ -22,6 +22,8 @@ public readonly record struct LapTable(string Track, string Layout, string Car, 
 /// <summary>
 /// ACGarage (Driving): driver points, money and licence colours of the players from the distance they drive without
 /// contacts, contacts, police tickets and escapes; best valid laps per track and car. Kept in DataFolder/driving.json.
+/// On an official server (Driving.Ranking.IsOfficial) money and car classes are the central wallet's (ACGarage Online):
+/// the local ones are a cache, set at join (OnlineWallet), and every change of money is also a money entry of the reports.
 /// </summary>
 public sealed class DrivingService : BackgroundService
 {
@@ -56,6 +58,9 @@ public sealed class DrivingService : BackgroundService
     // Sent, not acknowledged yet: still saved as pending, so a crash during the upload doesn't lose them
     private readonly HashSet<string> _inFlightDrivers = new();
     private readonly HashSet<(string LapKey, string Id)> _inFlightLaps = new();
+    // Official servers: money entries for the central wallet, and its last answers
+    private MoneyLedger _money;
+    private readonly EntitlementCache _entitlements = new();
     // Welcome in the chat at this server time unless the HUD said hello before
     private readonly Dictionary<ACTcpClient, long> _welcomeDue = new();
 
@@ -71,9 +76,12 @@ public sealed class DrivingService : BackgroundService
         _params = configuration.Extra.Driving;
         _path = Path.Join(_params.DataFolder, "driving.json");
         Messages = new DrivingMessages(_params.Language, configuration.Extra.AiParams.RightLaneOffsetKph >= 0);
+        _money = new MoneyLedger(_data.PendingMoney);
     }
 
     public bool Enabled => _params.Enabled;
+    /// <summary>Money and car classes are the central wallet's (ACGarage Online)</summary>
+    public bool Official => _params.Ranking.IsOfficial;
     public DrivingParams Params => _params;
     public DrivingMessages Messages { get; }
     public DrivingHud Hud { get; }
@@ -85,6 +93,7 @@ public sealed class DrivingService : BackgroundService
         if (!Enabled) return Task.CompletedTask;
 
         _data = DrivingStore.Load(_path);
+        _money = new MoneyLedger(_data.PendingMoney);
         LoadPendingRankingChanges();
         Log.Information("Driving: {Drivers} drivers in {Path}", _data.Drivers.Count, Path.GetFullPath(_path));
         _entryCarManager.ClientConnected += OnClientConnected;
@@ -130,8 +139,8 @@ public sealed class DrivingService : BackgroundService
     }
 
     /// <summary>
-    /// Changes not reported before the last stop are reported now. A new ranking server (ServerId) gets everything once,
-    /// also the records from before ranking was set up
+    /// Changes not reported before the last stop are reported now (money entries sent before go again as they were).
+    /// A new ranking server (ServerId) gets everything once, also the records from before ranking was set up
     /// </summary>
     private void LoadPendingRankingChanges()
     {
@@ -143,7 +152,7 @@ public sealed class DrivingService : BackgroundService
         }
 
         var ranking = _params.Ranking;
-        if (string.IsNullOrWhiteSpace(ranking.Url) || _data.RankingServerId == ranking.ServerId) return;
+        if (!ranking.IsOfficial || _data.RankingServerId == ranking.ServerId) return;
 
         _changedDrivers.UnionWith(_data.Drivers.Keys);
         foreach (var (lapKey, laps) in _data.Laps)
@@ -202,6 +211,14 @@ public sealed class DrivingService : BackgroundService
     }
 
     private static string Key(ulong guid) => guid.ToString();
+
+    /// <summary>Official servers: a change of the driver's money also goes to the central wallet with the next report. Call with the lock held</summary>
+    private void ToWallet(string key, long delta, string reason)
+    {
+        if (!Official || delta == 0) return;
+        _money.Add(key, delta, reason);
+        _dirty = true;
+    }
 
     /// <summary>The player's record, made on the first visit; the name follows the last one used. Call with the lock held</summary>
     private DriverRecord Record(ACTcpClient client)
@@ -436,10 +453,12 @@ public sealed class DrivingService : BackgroundService
                     {
                         var r = Record(client);
                         var earned = DrivingRules.AddDistance(r, meters, _params);
+                        long money = (long)earned.Streaks * _params.CleanStreakMoney;
+                        ToWallet(Key(client.Guid), earned.Money - money, MoneyReasons.Distance);
+                        ToWallet(Key(client.Guid), money, MoneyReasons.Streak);
                         if (earned.Streaks > 0)
                         {
                             int points = earned.Streaks * _params.CleanStreakPoints;
-                            long money = (long)earned.Streaks * _params.CleanStreakMoney;
                             float km = _params.CleanStreakKm * earned.Streaks;
                             message = Messages.Streak(km, points, money, r.Points);
                             toast = HudPackets.Toast(HudToastKind.Streak, points, money, value: (long)MathF.Round(km * 10));
@@ -538,7 +557,7 @@ public sealed class DrivingService : BackgroundService
             if (!TierRules.HasAccess(r, _params.Tiers, car.Tier))
             {
                 var tier = _params.Tiers[TierRules.Index(_params.Tiers, car.Tier)];
-                return Messages.TierLocked(tier.Id, tier.Price, r?.Money ?? 0);
+                return Messages.TierLocked(tier.Id, tier.Price, r?.Money ?? 0, inApp: Official);
             }
         }
 
@@ -559,6 +578,8 @@ public sealed class DrivingService : BackgroundService
 
     public string Buy(ACTcpClient client, string id)
     {
+        // Official servers: classes are bought with the central wallet, in the app
+        if (Official) return Messages.BuyInApp();
         lock (_lock)
         {
             var r = Record(client);
@@ -591,6 +612,7 @@ public sealed class DrivingService : BackgroundService
         lock (_lock)
         {
             reward = DrivingRules.RewardPolice(Record(client), UnixNow, sameDriverRecently, _params.Police);
+            ToWallet(Key(client.Guid), reward.Money, MoneyReasons.Reward);
         }
 
         Notify(police, DrivingNotice.PoliceTicketDone, Messages.PoliceTicketDone(driverName, reward.Points, reward.Money),
@@ -634,6 +656,7 @@ public sealed class DrivingService : BackgroundService
             var r = Record(client);
             r.Tickets++;
             DrivingRules.Penalize(r, points, fine, UnixNow, true, _params);
+            ToWallet(Key(client.Guid), -fine, MoneyReasons.Ticket);
             change = UpdateLicense(client.Guid, r);
             message = WithLicenseChange(Messages.Ticket(speedKph, points, fine, r.Points), change)!;
         }
@@ -651,6 +674,7 @@ public sealed class DrivingService : BackgroundService
             if (!_data.Drivers.TryGetValue(Key(guid), out var r)) return;
             r.Tickets++;
             DrivingRules.Penalize(r, points, fine, UnixNow, true, _params);
+            ToWallet(Key(guid), -fine, MoneyReasons.Ticket);
             _dirty = true;
             _changedDrivers.Add(Key(guid));
         }
@@ -668,6 +692,7 @@ public sealed class DrivingService : BackgroundService
             var r = Record(client);
             r.Escapes++;
             DrivingRules.Penalize(r, p.EscapePoints, p.EscapeFine, UnixNow, true, _params);
+            ToWallet(Key(client.Guid), -p.EscapeFine, MoneyReasons.Escape);
             change = UpdateLicense(client.Guid, r);
             message = WithLicenseChange(Messages.Escaped(p.EscapePoints, p.EscapeFine, r.Points), change)!;
         }
@@ -677,10 +702,11 @@ public sealed class DrivingService : BackgroundService
     }
 
     /// <summary>
-    /// Drivers and best laps changed since the last call, at most <paramref name="maxItems"/> of them (the ranking server
-    /// takes reports up to 512 KB; the rest stays queued for the next report). Null if nothing changed
+    /// Drivers and best laps changed since the last call, at most <paramref name="maxItems"/> of them, and money entries
+    /// not sent, at most <paramref name="maxItems"/> too (the ranking server takes reports up to 512 KB; the rest stays
+    /// queued for the next report). Null if nothing changed
     /// </summary>
-    public (RankingReport Report, string[] Drivers, (string, string)[] Laps)? TakeRankingChanges(string salt, int maxItems = int.MaxValue)
+    public (RankingReport Report, string[] Drivers, (string, string)[] Laps, string[] Money)? TakeRankingChanges(string salt, int maxItems = int.MaxValue)
     {
         lock (_lock)
         {
@@ -691,7 +717,7 @@ public sealed class DrivingService : BackgroundService
                 if (r.ReportedLicense.Length > 0 && r.ReportedLicense != LicenseName(r, now)) _changedDrivers.Add(key);
             }
 
-            if (_changedDrivers.Count == 0 && _changedLaps.Count == 0) return null;
+            if (_changedDrivers.Count == 0 && _changedLaps.Count == 0 && _money.Queued == 0) return null;
 
             var drivers = _changedDrivers.Take(maxItems).ToArray();
             var laps = _changedLaps.Take(Math.Max(0, maxItems - drivers.Length)).ToArray();
@@ -719,18 +745,30 @@ public sealed class DrivingService : BackgroundService
                 });
             }
 
+            // Sent from now on: never changed again, so a resend (also after a restart) is the same entry
+            var money = _money.Take(maxItems, now);
+            if (money.Length > 0)
+            {
+                report.Money = new List<RankingMoney>();
+                foreach (var m in money)
+                {
+                    if (!ulong.TryParse(m.Driver, out ulong guid)) continue;
+                    report.Money.Add(new RankingMoney { Id = RankingProtocol.DriverId(salt, guid), Delta = m.Delta, Reason = m.Reason, Tx = m.Tx });
+                }
+            }
+
             _inFlightDrivers.UnionWith(drivers);
             _inFlightLaps.UnionWith(laps);
             _changedDrivers.ExceptWith(drivers);
             _changedLaps.ExceptWith(laps);
-            return (report, drivers, laps);
+            return (report, drivers, laps, money.Select(m => m.Tx).ToArray());
         }
     }
 
     private string LicenseName(DriverRecord r, long now) => DrivingRules.License(r, now, _params).ToString().ToLowerInvariant();
 
-    /// <summary>The report did not reach the ranking server: send these again next time</summary>
-    public void RestoreRankingChanges(string[] drivers, (string, string)[] laps)
+    /// <summary>The report did not reach the ranking server: send these again next time (money entries as they were)</summary>
+    public void RestoreRankingChanges(string[] drivers, (string, string)[] laps, string[] money)
     {
         lock (_lock)
         {
@@ -738,17 +776,53 @@ public sealed class DrivingService : BackgroundService
             _changedLaps.UnionWith(laps);
             _inFlightDrivers.ExceptWith(drivers);
             _inFlightLaps.ExceptWith(laps);
+            _money.Restore(money);
             _dirty = true;
         }
     }
 
     /// <summary>The ranking server took the report: these are no longer pending (changes made since stay queued)</summary>
-    public void AcknowledgeRankingChanges(string[] drivers, (string, string)[] laps)
+    public void AcknowledgeRankingChanges(string[] drivers, (string, string)[] laps, string[] money)
     {
         lock (_lock)
         {
             _inFlightDrivers.ExceptWith(drivers);
             _inFlightLaps.ExceptWith(laps);
+            _entitlements.Acknowledged(_money.Acknowledge(money));
+            _dirty = true;
+        }
+    }
+
+    /// <summary>The central wallet answered for this driver within the last minute</summary>
+    public bool HasFreshEntitlements(ulong guid, long now)
+    {
+        lock (_lock) return _entitlements.IsFresh(Key(guid), now);
+    }
+
+    /// <summary>
+    /// Official servers, at join: the driver's classes and money from the central wallet; money is the wallet's plus the
+    /// money entries it has not taken yet. <paramref name="answer"/> null (not asked again, or no answer): the last answer
+    /// known, else the local record stays as it is
+    /// </summary>
+    public void ApplyEntitlements(ulong guid, string name, Entitlement? answer, long now)
+    {
+        lock (_lock)
+        {
+            string key = Key(guid);
+            if (answer != null) _entitlements.Set(key, answer, now);
+            var wallet = _entitlements.Get(key);
+            if (wallet == null) return;
+
+            long pending = _money.Pending(key);
+            if (!_data.Drivers.TryGetValue(key, out var r))
+            {
+                // A first visit with nothing in the wallet needs no record (none means no classes and no money)
+                if (wallet.Tiers.Count == 0 && wallet.Money + pending == 0) return;
+                r = new DriverRecord { Name = name, FirstSeenAt = now, LastSeenAt = now };
+                _data.Drivers.Add(key, r);
+            }
+
+            OnlineWallet.Apply(r, wallet, pending);
             _dirty = true;
         }
     }

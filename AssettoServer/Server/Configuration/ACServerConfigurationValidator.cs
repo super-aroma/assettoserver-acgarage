@@ -4,6 +4,9 @@ namespace AssettoServer.Server.Configuration;
 
 public class ACServerConfigurationValidator : AbstractValidator<ACServerConfiguration>
 {
+    private static bool OfficialRanking(RankingParams r) =>
+        !string.IsNullOrEmpty(r.Url) && (!string.IsNullOrEmpty(r.ServerId) || !string.IsNullOrEmpty(r.Key) || !string.IsNullOrEmpty(r.Salt));
+
     public ACServerConfigurationValidator()
     {
         RuleFor(cfg => cfg.Extra).ChildRules(extra =>
@@ -25,10 +28,16 @@ public class ACServerConfigurationValidator : AbstractValidator<ACServerConfigur
                 driving.RuleFor(d => d.Tiers).NotNull();
                 driving.RuleFor(d => d.Ranking).NotNull().ChildRules(ranking =>
                 {
-                    ranking.RuleFor(r => r.ServerId).NotEmpty().When(r => !string.IsNullOrEmpty(r.Url));
-                    ranking.RuleFor(r => r.Key).MinimumLength(16).When(r => !string.IsNullOrEmpty(r.Url));
-                    ranking.RuleFor(r => r.Salt).MinimumLength(16).When(r => !string.IsNullOrEmpty(r.Url));
+                    // The Url alone lists the server in the server browser; a ServerId, Key or Salt makes an official server, which needs all three
+                    ranking.RuleFor(r => r.ServerId).NotEmpty().When(OfficialRanking);
+                    ranking.RuleFor(r => r.Key).MinimumLength(16).When(OfficialRanking);
+                    ranking.RuleFor(r => r.Salt).MinimumLength(16).When(OfficialRanking);
                     ranking.RuleFor(r => r.UploadMinutes).GreaterThanOrEqualTo(1);
+                });
+                driving.RuleFor(d => d.Online).NotNull().ChildRules(online =>
+                {
+                    online.RuleFor(o => o.Kind).Must(k => k is "driving" or "timeattack" or "other").WithMessage("Driving.Online.Kind must be driving, timeattack or other");
+                    online.RuleFor(o => o.Name).NotNull();
                 });
             });
 

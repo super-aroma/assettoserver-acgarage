@@ -1,0 +1,131 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace AssettoServer.Server.Driving;
+
+/// <summary>Why a driver's money changed: the reasons the ranking server knows (MONEY_REASONS)</summary>
+public static class MoneyReasons
+{
+    public const string Ticket = "ticket";
+    public const string Escape = "escape";
+    public const string Distance = "distance";
+    public const string Streak = "streak";
+    public const string Reward = "reward";
+    public const string Contact = "contact";
+    public const string Other = "other";
+
+    /// <summary>Earned in small amounts all the time: one entry per driver until it is sent</summary>
+    public static bool Coalesces(string reason) => reason is Distance or Streak;
+}
+
+/// <summary>A change of a driver's money for the central wallet (ACGarage Online), in driving.json until the ranking server took it</summary>
+public sealed class MoneyEntry
+{
+    /// <summary>Driver key (Steam ID): the report carries the driver id</summary>
+    public string Driver { get; set; } = "";
+    public long Delta { get; set; }
+    public string Reason { get; set; } = MoneyReasons.Other;
+    /// <summary>Unique per server forever: the ranking server applies an entry once per server and tx</summary>
+    public string Tx { get; set; } = "";
+}
+
+/// <summary>
+/// Official servers: the money entries not acknowledged by the ranking server yet (DrivingData.PendingMoney, the same
+/// list). Small amounts of one driver and reason add up in one entry until it is sent; an entry sent once is never
+/// changed again (the ranking server may have it: a resend must be the same, with the same tx), later money starts a
+/// new one. Entries read from driving.json count as sent: one may have gone out just before the stop. Not thread safe:
+/// callers hold DrivingService's lock.
+/// </summary>
+public sealed class MoneyLedger
+{
+    /// <summary>The most one entry may move either way (the ranking server's MONEY_MAX)</summary>
+    public const long MaxDelta = 1_000_000_000;
+
+    private readonly List<MoneyEntry> _entries;
+    // Made since the start and not sent yet: the entry the next small amount of this driver and reason goes into
+    private readonly Dictionary<(string Driver, string Reason), MoneyEntry> _open = new();
+    // In a report not answered yet: tx and when it was taken
+    private readonly Dictionary<string, long> _inFlight = new();
+
+    public MoneyLedger(List<MoneyEntry> entries)
+    {
+        _entries = entries;
+    }
+
+    public IReadOnlyList<MoneyEntry> Entries => _entries;
+
+    /// <summary>Entries waiting for a report</summary>
+    public int Queued => _entries.Count - _inFlight.Count;
+
+    /// <summary>Unique without a counter that a lost driving.json would start again</summary>
+    public static string NewTx() => Guid.NewGuid().ToString("N");
+
+    public void Add(string driver, long delta, string reason)
+    {
+        if (delta == 0) return;
+        bool coalesces = MoneyReasons.Coalesces(reason);
+        if (coalesces && _open.TryGetValue((driver, reason), out var open) && Math.Abs(open.Delta + delta) <= MaxDelta)
+        {
+            open.Delta += delta;
+            return;
+        }
+
+        while (delta != 0)
+        {
+            long part = Math.Clamp(delta, -MaxDelta, MaxDelta);
+            delta -= part;
+            var entry = new MoneyEntry { Driver = driver, Delta = part, Reason = reason, Tx = NewTx() };
+            _entries.Add(entry);
+            if (coalesces) _open[(driver, reason)] = entry;
+        }
+    }
+
+    /// <summary>The oldest entries not in a report, at most <paramref name="max"/>: in flight from now on, and never changed again</summary>
+    public MoneyEntry[] Take(int max, long now)
+    {
+        var taken = _entries.Where(e => !_inFlight.ContainsKey(e.Tx)).Take(Math.Max(0, max)).ToArray();
+        foreach (var e in taken)
+        {
+            _inFlight[e.Tx] = now;
+            if (_open.TryGetValue((e.Driver, e.Reason), out var open) && open == e) _open.Remove((e.Driver, e.Reason));
+        }
+        return taken;
+    }
+
+    /// <summary>The report did not reach the ranking server: these go again, the same</summary>
+    public void Restore(IEnumerable<string> txs)
+    {
+        foreach (string tx in txs) _inFlight.Remove(tx);
+    }
+
+    /// <summary>The ranking server took the report: these are done. Returns them with the time they were taken</summary>
+    public List<(MoneyEntry Entry, long TakenAt)> Acknowledge(IEnumerable<string> txs)
+    {
+        var done = new Dictionary<string, long>();
+        foreach (string tx in txs)
+        {
+            if (_inFlight.Remove(tx, out long takenAt)) done[tx] = takenAt;
+        }
+
+        var acknowledged = new List<(MoneyEntry, long)>();
+        _entries.RemoveAll(e =>
+        {
+            if (!done.TryGetValue(e.Tx, out long takenAt)) return false;
+            acknowledged.Add((e, takenAt));
+            return true;
+        });
+        return acknowledged;
+    }
+
+    /// <summary>The driver's money not in the central wallet yet, as far as this server knows (entries in flight count)</summary>
+    public long Pending(string driver)
+    {
+        long sum = 0;
+        foreach (var e in _entries)
+        {
+            if (e.Driver == driver) sum += e.Delta;
+        }
+        return sum;
+    }
+}

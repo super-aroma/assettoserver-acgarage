@@ -15,6 +15,8 @@ public sealed class DrivingData
     /// <summary>Not reported to the ranking server yet: driver keys, and "lap key\tdriver key"</summary>
     public List<string> PendingDrivers { get; set; } = new();
     public List<string> PendingLaps { get; set; } = new();
+    /// <summary>Official servers: money entries the ranking server has not acknowledged yet (MoneyLedger)</summary>
+    public List<MoneyEntry> PendingMoney { get; set; } = new();
     /// <summary>The ranking server ServerId everything was queued for once; another one queues everything again</summary>
     public string RankingServerId { get; set; } = "";
 }
@@ -35,6 +37,8 @@ public static class DrivingStore
             data.Laps ??= new();
             data.PendingDrivers ??= new();
             data.PendingLaps ??= new();
+            data.PendingMoney ??= new();
+            data.PendingMoney.RemoveAll(m => m == null || string.IsNullOrEmpty(m.Tx) || string.IsNullOrEmpty(m.Driver));
             data.RankingServerId ??= "";
             return data;
         }

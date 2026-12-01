@@ -181,6 +181,7 @@ public static class HudPackets
     {
         var flags = policeSlot ? HudStatusFlags.PoliceSlot : HudStatusFlags.None;
         if (p.Language == "en") flags |= HudStatusFlags.English;
+        if (p.Ranking.IsOfficial) flags |= HudStatusFlags.Official;
         bool today = r.PoliceDay == now / DrivingRules.DayMs;
         return new HudStatusPacket
         {
