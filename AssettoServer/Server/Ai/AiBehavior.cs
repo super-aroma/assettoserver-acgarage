@@ -271,8 +271,10 @@ public class AiBehavior : CriticalBackgroundService, IAssettoServerAutostart
 
         foreach (var dist in _aiMinDistanceToPlayer)
         {
+            // A police car in a stop stays until the stop ends: a player outrunning it must not end the stop by recycling
             if (dist.Value > _configuration.Extra.AiParams.PlayerRadiusSquared
-                && _sessionManager.ServerTimeMilliseconds > dist.Key.SpawnProtectionEnds)
+                && _sessionManager.ServerTimeMilliseconds > dist.Key.SpawnProtectionEnds
+                && !dist.Key.IsOnDuty)
             {
                 _uninitializedAiStates.Add(dist.Key);
             }

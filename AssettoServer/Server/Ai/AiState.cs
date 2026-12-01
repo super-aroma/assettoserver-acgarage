@@ -324,6 +324,8 @@ public class AiState
 
     /// <summary>Driver type of this car (DriverTypeParams)</summary>
     public AiDriverType DriverType => _driverType;
+    /// <summary>Police taking part in a stop: not recycled for other players until the stop ends (escape, ticket)</summary>
+    public bool IsOnDuty => _driverType == AiDriverType.Police && _policeService.TryGetAssignment(this, out _);
     /// <summary>Police standing behind the player it stopped: an obstacle to go around</summary>
     public bool IsPoliceStopped => _onDuty && _duty.Phase == PursuitPhase.Stopped && CurrentSpeed < StandingSpeed;
     /// <summary>Presses AI cars ahead like a player: Fast and Jerk drivers, and police asking a player to stop</summary>
