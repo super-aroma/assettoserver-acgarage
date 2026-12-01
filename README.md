@@ -11,7 +11,7 @@ Modified by ACGarage since 2026-11-30. Every change is in the git history after 
 - **AI cars yield to players** ([details](#yielding-to-players-acgarage)): an AI car in the passing lane with a player close behind speeds up a little and moves over one lane, indicating first.
 - **AiTraceReport** (`utils/AiTraceReport.exe`): a summary of an `--ai-trace` recording for checking the yielding.
 - **Public server without port forwarding** ([details](#public-server-without-port-forwarding-acgarage)): a VPS + WireGuard relay kit in `deploy/relay/`, with setup scripts and tests.
-- **CI**: tests on every pull request and a Windows build of every push to `main`.
+- **CI**: tests on every pull request, a Windows build of every push to `main`, and releases from `v*` tags that AC Garage can download (first: `v0.0.54-acg.1`, 2026-12-01).
 
 Questions about these changes go to the issues of this repository, not to DaDoro or the AssettoServer team.
 
@@ -33,9 +33,15 @@ Everything outside AI traffic is AssettoServer 0.0.54: the same configs and the 
 
 ## Installation
 
-There are no releases of this edition yet. A Windows build of every push to `main` is on GitHub: Actions → **Test** → the newest run on `main` → artifact `assetto-server-win-x64` (kept for 14 days, needs a GitHub login). You can also build it yourself, see [Building from source](#building-from-source).
+Download `assetto-server-win-x64.zip` from [Releases](../../releases) (Linux builds are there too). AC Garage's server screen downloads the latest release of this edition by default.
 
-Set it up like AssettoServer 0.0.54, see the [AssettoServer documentation](https://assettoserver.org/). To switch an existing 0.0.54 server, replace its server executable with `AssettoServer.exe` of the build. Configs stay the same.
+Set it up like AssettoServer 0.0.54, see the [AssettoServer documentation](https://assettoserver.org/). To switch an existing 0.0.54 server, replace its server executable with `AssettoServer.exe` of the release. Configs stay the same.
+
+A Windows build of every push to `main` (newer than the latest release, not a release) is on GitHub: Actions → **Test** → the newest run on `main` → artifact `assetto-server-win-x64` (kept for 14 days, needs a GitHub login). You can also build it yourself, see [Building from source](#building-from-source).
+
+### Releasing
+
+Push a tag `v*` (for example `v0.0.54-acg.2`): the **Build** workflow builds Windows and Linux and publishes a normal release marked latest, which AC Garage then downloads. A tag with `-pre` (for example `v0.0.54-acg.2-pre1`) makes a pre-release instead, which AC Garage ignores.
 
 ## Configuration
 
