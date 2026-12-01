@@ -6,19 +6,22 @@ namespace AssettoServer.Commands.Modules;
 
 /// <summary>
 /// ACGarage (Driving): own points, car classes and their purchase, and /stop for player police. Official servers only:
-/// elsewhere they answer so
+/// where the operator turned Driving on without being one they answer so, elsewhere nothing (as before ACGarage Online)
 /// </summary>
 [UsedImplicitly(ImplicitUseKindFlags.Access, ImplicitUseTargetFlags.WithMembers)]
 public class DrivingCommandModule : ACModuleBase
 {
     private PoliceService? Police => Context.Services?.GetService(typeof(PoliceService)) as PoliceService;
 
-    /// <summary>The driving service if driving runs here, else null after the reply that it is for official servers only</summary>
+    /// <summary>
+    /// The driving service if driving runs here, else null: after the reply that it is for official servers only when
+    /// Driving.Enabled is set here, silently on a server that never turned it on
+    /// </summary>
     private DrivingService? Driving()
     {
         if (Context.Services?.GetService(typeof(DrivingService)) is not DrivingService driving) return null;
         if (driving.Enabled) return driving;
-        Reply(driving.Messages.OfficialOnly());
+        if (driving.NotOfficialReply() is { } reply) Reply(reply);
         return null;
     }
 

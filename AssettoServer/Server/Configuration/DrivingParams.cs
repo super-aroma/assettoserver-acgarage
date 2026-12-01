@@ -10,8 +10,8 @@ public class DrivingParams
 {
     [YamlMember(Description = "Official servers only (Driving.Ranking complete, UseSteamAuth on): driver points, money, licence colours, best laps, car classes and the police (DataFolder/driving.json)")]
     public bool Enabled { get; set; } = false;
-    /// <summary>Driving runs: only on an official server. AI driver types other than police work everywhere</summary>
-    [YamlIgnore] public bool IsActive => Enabled && Ranking.IsOfficial;
+    /// <summary>Driving runs: only on an official server. AI driver types other than police work everywhere. Null safe: the validator asks before Ranking is checked</summary>
+    [YamlIgnore] public bool IsActive => Enabled && Ranking?.IsOfficial == true;
     [YamlMember(Description = "Folder of driving.json, relative to the working directory")]
     public string DataFolder { get; set; } = "acg-data";
     [YamlMember(Description = "Language of the chat messages and the HUD: ja or en")]

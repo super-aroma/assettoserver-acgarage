@@ -34,6 +34,7 @@ public sealed class OnlineLobby : BackgroundService
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(10) };
     // Statuses already logged: a refused heartbeat is logged once, not every minute
     private readonly HashSet<int> _warned = new();
+    private readonly DistinctProblems _problems = new();
     private bool _listed;
 
     public OnlineLobby(ACServerConfiguration configuration, EntryCarManager entryCarManager)
@@ -63,9 +64,11 @@ public sealed class OnlineLobby : BackgroundService
                 {
                     await SendAsync(features, official, stoppingToken);
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException)
+                catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
                 {
-                    Log.Warning(ex, "Driving: error in the server browser heartbeat");
+                    // Every round again: logged once per problem, and never the end of the heartbeats or of the server
+                    if (_problems.IsNew(ex)) Log.Warning(ex, "Driving: error in the server browser heartbeat");
+                    else Log.Debug("Driving: error in the server browser heartbeat: {Message}", ex.Message);
                 }
 
                 await Task.Delay(Interval, stoppingToken);
@@ -81,7 +84,7 @@ public sealed class OnlineLobby : BackgroundService
     {
         var cars = _entryCarManager.EntryCars;
         string body = RankingProtocol.Serialize(Heartbeat(_configuration.Server, _params.Online, _entryCarManager.ConnectedCars.Count,
-            cars.Count(c => c.AiMode != AiMode.Fixed), features, _configuration.ServerVersion));
+            PlayerSlots(_configuration.Extra, cars.Count(c => c.AiMode != AiMode.Fixed)), features, _configuration.ServerVersion));
         try
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, _params.Ranking.Url.TrimEnd('/') + "/v1/lobby/heartbeat");
@@ -122,9 +125,16 @@ public sealed class OnlineLobby : BackgroundService
     }
 
     /// <summary>
+    /// The players the server takes of <paramref name="slots"/> (the slots they can take): with AI traffic at most
+    /// AiParams.MaxPlayerCount when it is set, like AiSlotFilter
+    /// </summary>
+    public static int PlayerSlots(ACExtraConfiguration extra, int slots) =>
+        extra.EnableAi && extra.AiParams.MaxPlayerCount > 0 ? Math.Min(slots, extra.AiParams.MaxPlayerCount) : slots;
+
+    /// <summary>
     /// The heartbeat (pure, for unit tests): the TCP port players join, the HTTP port, Online.Name or the server's NAME,
     /// the track folder without the CSP options, the players connected of the slots they can take (AI only slots
-    /// don't count)
+    /// don't count, nor those beyond AiParams.MaxPlayerCount: <see cref="PlayerSlots"/>)
     /// </summary>
     public static LobbyHeartbeat Heartbeat(ServerConfiguration server, OnlineParams online, int clients, int playerSlots, IReadOnlyList<string> features, string version)
     {

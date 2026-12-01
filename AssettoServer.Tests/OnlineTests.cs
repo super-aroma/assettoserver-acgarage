@@ -4,8 +4,11 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using AssettoServer.Server;
 using AssettoServer.Server.Configuration;
 using AssettoServer.Server.Driving;
+using AssettoServer.Server.OpenSlotFilters;
+using YamlDotNet.Serialization;
 
 namespace AssettoServer.Tests;
 
@@ -159,7 +162,7 @@ public class OnlineTests
     }
 
     [Test]
-    public void Entitlements_MoneyIsTheWalletsPlusThePendingEntries()
+    public void Entitlements_MoneyIsTheWalletsPlusTheEntriesItCantHave()
     {
         var tiers = new DrivingParams().Tiers;
         var ledger = new MoneyLedger(new List<MoneyEntry>());
@@ -168,9 +171,13 @@ public class OnlineTests
         ledger.Add(Taro, -15000, MoneyReasons.Ticket);
         ledger.Add(Hanako, 999, MoneyReasons.Distance);
 
+        long notIn = ledger.NotIn(Taro, 2000, out bool unsure);
+        Assert.That((notIn, unsure), Is.EqualTo((-15_000L, true)), "the 300 went out before the answer: it may have it already");
+        Assert.That((ledger.NotIn(Taro, 500, out unsure), unsure), Is.EqualTo((300L - 15_000, false)), "an answer from before it went out can't have it");
+        Assert.That((ledger.NotIn(Hanako, 2000, out unsure), unsure), Is.EqualTo((999L, false)));
         var r = new DriverRecord { Money = 1_000_000, Tiers = ["S"] };
-        OnlineWallet.Apply(r, new Entitlement { Tiers = ["C", "B"], Money = 50_000 }, ledger.Pending(Taro));
-        Assert.That(r.Money, Is.EqualTo(50_000 + 300 - 15_000), "the local money and classes are only a cache");
+        OnlineWallet.Apply(r, new Entitlement { Tiers = ["C", "B"], Money = 50_000 }, notIn);
+        Assert.That(r.Money, Is.EqualTo(50_000 - 15_000), "the local money and classes are only a cache");
         Assert.That(r.Tiers, Is.EqualTo(new[] { "C", "B" }));
         Assert.That((TierRules.HasAccess(r, tiers, "B"), TierRules.HasAccess(r, tiers, "A")), Is.EqualTo((true, false)));
     }
@@ -537,5 +544,184 @@ public class OnlineTests
     {
         Assert.That(new DrivingMessages("ja").OfficialOnly(), Is.EqualTo("ドライバーポイント・クラス・警察は公式サーバーだけの機能です"));
         Assert.That(new DrivingMessages("en").OfficialOnly(), Is.EqualTo("Driver points, classes and the police are on official ACGarage servers only"));
+    }
+
+    [Test]
+    public void Commands_AnswerOnlyWhereTheOperatorTurnedDrivingOn()
+    {
+        Assert.That(Driving(new DrivingParams()).NotOfficialReply(), Is.Null, "never turned on: silent, as before ACGarage Online");
+        Assert.That(Driving(new DrivingParams { Ranking = OfficialRanking() }).NotOfficialReply(), Is.Null);
+        Assert.That(Driving(new DrivingParams { Enabled = true, Ranking = { Url = "https://acg.example.com" } }).NotOfficialReply(),
+            Is.EqualTo("ドライバーポイント・クラス・警察は公式サーバーだけの機能です"));
+        Assert.That(Driving(new DrivingParams { Enabled = true, Ranking = OfficialRanking() }).NotOfficialReply(), Is.Null, "driving runs: the commands answer");
+    }
+
+    private const ulong TaroGuid = 76561198000000001;
+
+    private static DrivingService Driving(DrivingParams p)
+    {
+        p.Hud = false;
+        var configuration = Configuration(new ACExtraConfiguration { UseSteamAuth = true, Driving = p });
+        return new DrivingService(configuration, null!, null!, [], new DrivingHud(configuration, null!, null!, null!));
+    }
+
+    /// <summary>A free slot of this class (only what DrivingService reads of it)</summary>
+    private static EntryCar Slot(string tier)
+    {
+        var car = (EntryCar)RuntimeHelpers.GetUninitializedObject(typeof(EntryCar));
+        car.Tier = tier;
+        return car;
+    }
+
+    [Test]
+    public async Task Join_AClassBoughtInTheAppWithinTheMinuteCounts_TheWalletIsAskedAgainBeforeRefusing()
+    {
+        var p = new DrivingParams { Enabled = true, Ranking = OfficialRanking() };
+        var driving = Driving(p);
+        int calls = 0;
+        // The central wallet's answer now, counting the calls
+        OnlineWallet Wallet(Func<Entitlement?> now) => new(driving, Configuration(new ACExtraConfiguration { Driving = p }), _ =>
+        {
+            Interlocked.Increment(ref calls);
+            return Task.FromResult(now());
+        });
+
+        var answer = new Entitlement { Tiers = ["C", "B"], Money = 1_300_000 };
+        var wallet = Wallet(() => answer);
+        var bCar = Slot("B");
+        var sCar = Slot("S");
+
+        Assert.That(await DrivingSlotFilter.JoinRefusalAsync(driving, wallet, TaroGuid, "Taro", [bCar]), Is.Null);
+        Assert.That(calls, Is.EqualTo(1));
+
+        // S bought in the app a few seconds later; back within the minute
+        answer = new Entitlement { Tiers = ["C", "B", "S"], Money = 300_000 };
+        Assert.That(await DrivingSlotFilter.JoinRefusalAsync(driving, wallet, TaroGuid, "Taro", [bCar]), Is.Null);
+        Assert.That(calls, Is.EqualTo(1), "a class the answer of the last minute allows: not asked again");
+        Assert.That(await DrivingSlotFilter.JoinRefusalAsync(driving, wallet, TaroGuid, "Taro", [sCar]), Is.Null, "the S car is taken at once");
+        Assert.That(calls, Is.EqualTo(2), "asked again before refusing the class");
+        Assert.That(driving.IsSlotOpenFor(sCar, TaroGuid), Is.True, "the slot too (EntryCarManager picks it next)");
+        Assert.That(driving.HasFreshEntitlements(TaroGuid, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()), Is.True, "the new answer is kept");
+
+        // Still not bought: refused on the new answer, with its money
+        Entitlement? hanakoAnswer = new Entitlement { Tiers = ["C"], Money = 10_000 };
+        const ulong hanako = 76561198000000002;
+        wallet = Wallet(() => hanakoAnswer);
+        Assert.That(await DrivingSlotFilter.JoinRefusalAsync(driving, wallet, hanako, "Hanako", [Slot("B")]), Is.Not.Null);
+        Assert.That(calls, Is.EqualTo(3), "just asked: not again");
+        hanakoAnswer = new Entitlement { Tiers = ["C"], Money = 40_000 };
+        Assert.That(await DrivingSlotFilter.JoinRefusalAsync(driving, wallet, hanako, "Hanako", [Slot("B")]),
+            Is.EqualTo(driving.Messages.TierLocked("B", 50_000, 40_000, inApp: true)), "no stale money in the refusal");
+        Assert.That(calls, Is.EqualTo(4));
+
+        // The ranking server can't be reached: the last answer known counts
+        hanakoAnswer = null;
+        Assert.That(await DrivingSlotFilter.JoinRefusalAsync(driving, wallet, hanako, "Hanako", [Slot("B")]),
+            Is.EqualTo(driving.Messages.TierLocked("B", 50_000, 40_000, inApp: true)));
+        Assert.That(calls, Is.EqualTo(5));
+        Assert.That(await DrivingSlotFilter.JoinRefusalAsync(driving, wallet, hanako, "Hanako", [Slot("C")]), Is.Null);
+    }
+
+    [Test]
+    public void Join_MoneyLeavesOutTheEntriesTheWalletMayHaveApplied()
+    {
+        var driving = Driving(new DrivingParams { Enabled = true, Ranking = OfficialRanking() });
+        string salt = driving.Params.Ranking.Salt;
+        string S(long money) => driving.Messages.TierLocked("S", 1_000_000, money, inApp: true);
+        long before = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - 10_000;
+        driving.ApplyEntitlements(TaroGuid, "Taro", new Entitlement { Tiers = ["C"], Money = 100_000 }, before);
+        driving.TicketOffline(TaroGuid, 200);
+        Assert.That(driving.RefusalReason(Slot("S"), TaroGuid), Is.EqualTo(S(75_000)), "a fine of 25,000");
+
+        // Never sent: no answer has it, it is added
+        driving.ApplyEntitlements(TaroGuid, "Taro", new Entitlement { Tiers = ["C"], Money = 100_000 }, before + 1);
+        Assert.That(driving.RefusalReason(Slot("S"), TaroGuid), Is.EqualTo(S(75_000)));
+        Assert.That(driving.HasFreshEntitlements(TaroGuid, before + 2), Is.True);
+
+        // Sent after the answer known: it can't have it either
+        var report = driving.TakeRankingChanges(salt)!.Value;
+        driving.ApplyEntitlements(TaroGuid, "Taro", null, before + 3);
+        Assert.That(driving.RefusalReason(Slot("S"), TaroGuid), Is.EqualTo(S(75_000)));
+        Assert.That(driving.HasFreshEntitlements(TaroGuid, before + 4), Is.True);
+
+        // An answer from after it went out, the ranking server applied it and its reply is not here yet: not counted twice, asked again at the next join
+        long after = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + 1;
+        driving.ApplyEntitlements(TaroGuid, "Taro", new Entitlement { Tiers = ["C"], Money = 75_000 }, after);
+        Assert.That(driving.RefusalReason(Slot("S"), TaroGuid), Is.EqualTo(S(75_000)), "not 50,000");
+        Assert.That(driving.HasFreshEntitlements(TaroGuid, after + 1), Is.False);
+
+        // Back in the queue after a lost reply: the same
+        driving.RestoreRankingChanges(report.Drivers, report.Laps, report.Money);
+        driving.ApplyEntitlements(TaroGuid, "Taro", new Entitlement { Tiers = ["C"], Money = 75_000 }, after + 2);
+        Assert.That(driving.RefusalReason(Slot("S"), TaroGuid), Is.EqualTo(S(75_000)));
+        Assert.That(driving.HasFreshEntitlements(TaroGuid, after + 3), Is.False);
+
+        // An answer from after it went out but before the ranking server applied it misses it until the next answer
+        driving.ApplyEntitlements(TaroGuid, "Taro", new Entitlement { Tiers = ["C"], Money = 100_000 }, after + 4);
+        Assert.That(driving.RefusalReason(Slot("S"), TaroGuid), Is.EqualTo(S(100_000)));
+        Assert.That(driving.HasFreshEntitlements(TaroGuid, after + 5), Is.False);
+
+        // Acknowledged: a new answer is sure again, entries made since are added
+        var again = driving.TakeRankingChanges(salt)!.Value;
+        Assert.That(again.Money, Is.EqualTo(report.Money));
+        driving.AcknowledgeRankingChanges(again.Drivers, again.Laps, again.Money);
+        driving.TicketOffline(TaroGuid, 180);
+        driving.ApplyEntitlements(TaroGuid, "Taro", new Entitlement { Tiers = ["C"], Money = 75_000 }, after + 6);
+        Assert.That(driving.RefusalReason(Slot("S"), TaroGuid), Is.EqualTo(S(60_000)));
+        Assert.That(driving.HasFreshEntitlements(TaroGuid, after + 7), Is.True);
+    }
+
+    [Test]
+    public void Heartbeat_MaxClientsKeepsToTheAiMaxPlayerCount()
+    {
+        var withAi = new ACExtraConfiguration { EnableAi = true, AiParams = { MaxPlayerCount = 8 } };
+        Assert.That(OnlineLobby.PlayerSlots(withAi, 20), Is.EqualTo(8), "AiSlotFilter takes no more players");
+        Assert.That(OnlineLobby.PlayerSlots(withAi, 5), Is.EqualTo(5));
+        Assert.That(OnlineLobby.PlayerSlots(new ACExtraConfiguration { EnableAi = true }, 20), Is.EqualTo(20), "MaxPlayerCount 0: no limit");
+        Assert.That(OnlineLobby.PlayerSlots(new ACExtraConfiguration { EnableAi = false, AiParams = { MaxPlayerCount = 8 } }, 20), Is.EqualTo(20), "no AI: no AiSlotFilter");
+
+        var heartbeat = OnlineLobby.Heartbeat(new ServerConfiguration { Track = "shutoko_revival_project_beta" }, new OnlineParams(), clients: 9,
+            OnlineLobby.PlayerSlots(withAi, 20), [], "v");
+        Assert.That((heartbeat.Clients, heartbeat.MaxClients), Is.EqualTo((8, 8)));
+    }
+
+    private static List<string> Errors(ACExtraConfiguration extra) =>
+        new ACServerConfigurationValidator().Validate(Configuration(extra)).Errors.Select(e => e.PropertyName).ToList();
+
+    [Test]
+    public void Validator_EmptyDrivingSectionsAreErrorsNotACrash()
+    {
+        var yaml = new DeserializerBuilder().IgnoreUnmatchedProperties().Build();
+        var driving = yaml.Deserialize<DrivingParams>("Enabled: true\nRanking:\n");
+        Assert.That(driving.Ranking, Is.Null, "an empty section in YAML is null");
+        Assert.That(driving.IsActive, Is.False);
+
+        Assert.That(Errors(new ACExtraConfiguration { Driving = driving }), Does.Contain("Extra.Driving.Ranking"));
+        var errors = Errors(new ACExtraConfiguration { Driving = new DrivingParams { Enabled = true, Police = null!, Tiers = null!, Online = null!, Ranking = null! } });
+        Assert.That(errors, Is.SupersetOf(new[] { "Extra.Driving.Police", "Extra.Driving.Tiers", "Extra.Driving.Online", "Extra.Driving.Ranking" }));
+    }
+
+    [Test]
+    public void Validator_TheRankingUrlIsAnHttpAddress()
+    {
+        bool Refused(string url) => Errors(new ACExtraConfiguration { Driving = new DrivingParams { Ranking = { Url = url } } }).Any(e => e.EndsWith("Ranking.Url"));
+        Assert.That(Refused("acg.example.com"), Is.True, "no scheme: HttpClient throws at every heartbeat and report");
+        Assert.That(Refused("ftp://acg.example.com"), Is.True);
+        Assert.That(Refused("/v1"), Is.True);
+        Assert.That(Refused("https://acg.example.com"), Is.False);
+        Assert.That(Refused("http://localhost:8787/"), Is.False);
+        Assert.That(Refused(""), Is.False, "off");
+    }
+
+    [Test]
+    public void DistinctProblems_EachOnceInTheLog()
+    {
+        var problems = new DistinctProblems();
+        Assert.That(problems.IsNew(new InvalidOperationException("no base address")), Is.True);
+        Assert.That(problems.IsNew(new InvalidOperationException("no base address")), Is.False, "the next round");
+        Assert.That(problems.IsNew(new InvalidOperationException("another")), Is.True);
+        Assert.That(problems.IsNew(new UriFormatException("no base address")), Is.True);
+        for (int i = 0; i < 100; i++) problems.IsNew(new InvalidOperationException($"at {i}"));
+        Assert.That(problems.IsNew(new InvalidOperationException("at 1000")), Is.False, "not without bound");
     }
 }

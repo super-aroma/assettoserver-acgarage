@@ -134,4 +134,22 @@ public sealed class MoneyLedger
         }
         return sum;
     }
+
+    /// <summary>
+    /// The driver's money in entries a central wallet answer from <paramref name="answeredAt"/> can't have: never sent,
+    /// or first sent after it. <paramref name="unsure"/>: the driver also has entries sent by then and not acknowledged
+    /// (in a report, back in the queue after a lost reply, or read from driving.json), which the answer may or may not have
+    /// </summary>
+    public long NotIn(string driver, long answeredAt, out bool unsure)
+    {
+        long sum = 0;
+        unsure = false;
+        foreach (var e in _entries)
+        {
+            if (e.Driver != driver) continue;
+            if (_firstSent.TryGetValue(e.Tx, out long firstSentAt) && firstSentAt <= answeredAt) unsure = true;
+            else sum += e.Delta;
+        }
+        return sum;
+    }
 }

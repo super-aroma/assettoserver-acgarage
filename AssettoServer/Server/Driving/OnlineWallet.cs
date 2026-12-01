@@ -44,9 +44,18 @@ public sealed class EntitlementCache
 
     public Entitlement? Get(string driver) => _answers.TryGetValue(driver, out var answer) ? answer.Value : null;
 
+    /// <summary>When the driver's answer came, long.MinValue without one</summary>
+    public long AnsweredAt(string driver) => _answers.TryGetValue(driver, out var answer) ? answer.At : long.MinValue;
+
     /// <summary>Answered within <see cref="OnlineWallet.CacheMilliseconds"/>: no need to ask again</summary>
     public bool IsFresh(string driver, long now) =>
         _answers.TryGetValue(driver, out var answer) && !answer.Unsure && now >= answer.At && now - answer.At < OnlineWallet.CacheMilliseconds;
+
+    /// <summary>The answer may or may not have a money entry of the driver (sent before it, not acknowledged yet): asked again at the next join</summary>
+    public void Unsure(string driver)
+    {
+        if (_answers.TryGetValue(driver, out var answer)) answer.Unsure = true;
+    }
 
     /// <summary>The driver is here (or just left): the answer stays the fallback for another <see cref="KeepMilliseconds"/></summary>
     public void Seen(string driver, long now)
@@ -155,8 +164,9 @@ public sealed class WalletLookups
 
 /// <summary>
 /// ACGarage Online (official servers): a joining driver's car classes and money from the central wallet, GET
-/// {Url}/v1/entitlements signed by this server. Asked at most once a minute per driver, and never for long: when the
-/// ranking server can't be reached, the last answer known counts, else the local record as it is.
+/// {Url}/v1/entitlements signed by this server. Asked at most once a minute per driver (and again before a class is
+/// refused: DrivingSlotFilter), and never for long: when the ranking server can't be reached, the last answer known
+/// counts, else the local record as it is.
 /// </summary>
 public sealed class OnlineWallet : IDisposable
 {
@@ -172,25 +182,35 @@ public sealed class OnlineWallet : IDisposable
     // Statuses already logged: a misconfigured server would log every join otherwise
     private readonly HashSet<int> _warned = new();
 
-    public OnlineWallet(DrivingService driving, ACServerConfiguration configuration)
+    public OnlineWallet(DrivingService driving, ACServerConfiguration configuration) : this(driving, configuration, null)
+    {
+    }
+
+    /// <param name="fetch">Tests: the answer for a driver id instead of the ranking server's</param>
+    internal OnlineWallet(DrivingService driving, ACServerConfiguration configuration, Func<string, Task<Entitlement?>>? fetch)
     {
         _driving = driving;
         _params = configuration.Extra.Driving.Ranking;
-        _lookups = new WalletLookups(FetchOneAsync, MaxLookups, LookupWait);
+        _lookups = new WalletLookups(fetch ?? FetchOneAsync, MaxLookups, LookupWait);
     }
 
     /// <summary>
     /// The local record of the driver gets the classes and money of the central wallet. Never throws. Only for a Steam ID
-    /// Steam has verified (DrivingSlotFilter)
+    /// Steam has verified (DrivingSlotFilter). True when the central wallet was asked now (whatever it answered), false
+    /// when an answer of the last minute counted. <paramref name="force"/>: asked even then
     /// </summary>
-    public async Task RefreshAsync(ulong guid, string name)
+    public async Task<bool> RefreshAsync(ulong guid, string name, bool force = false)
     {
-        if (!_driving.Enabled) return;
+        if (!_driving.Enabled) return false;
+        bool asked = false;
         try
         {
             Entitlement? answer = null;
-            if (!_driving.HasFreshEntitlements(guid, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()))
+            if (force || !_driving.HasFreshEntitlements(guid, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()))
+            {
+                asked = true;
                 answer = await _lookups.LookupAsync(RankingProtocol.DriverId(_params.Salt, guid));
+            }
 
             _driving.ApplyEntitlements(guid, name, answer, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         }
@@ -198,6 +218,8 @@ public sealed class OnlineWallet : IDisposable
         {
             Log.Error(ex, "Driving: could not read the central wallet of {Name}", name);
         }
+
+        return asked;
     }
 
     /// <summary>One driver's classes and money, null when the ranking server could not be asked or did not answer for them</summary>
@@ -238,11 +260,11 @@ public sealed class OnlineWallet : IDisposable
         }
     }
 
-    /// <summary>The local record from the central wallet: its classes, and its money plus the entries not taken by it yet</summary>
-    public static void Apply(DriverRecord r, Entitlement wallet, long pending)
+    /// <summary>The local record from the central wallet: its classes, and its money plus the entries it can't have (MoneyLedger.NotIn)</summary>
+    public static void Apply(DriverRecord r, Entitlement wallet, long notIn)
     {
         r.Tiers = wallet.Tiers.ToList();
-        r.Money = wallet.Money + pending;
+        r.Money = wallet.Money + notIn;
     }
 
     public void Dispose() => _http.Dispose();

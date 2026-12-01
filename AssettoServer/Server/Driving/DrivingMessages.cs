@@ -108,7 +108,7 @@ public sealed class DrivingMessages
     public string PoliceEscaped(string name) => _ja ? $"{name} が逃走しました" : $"{name} escaped";
     public string PoliceNoTarget() => _ja ? "近くに停止を求められる車がありません" : "No car to stop nearby";
     public string NotPolice() => _ja ? "/stop はパトカーの枠でだけ使えます" : "/stop works in police cars only";
-    /// <summary>The driving commands on a server that is not official (DrivingParams.IsActive)</summary>
+    /// <summary>The driving commands on a server with Driving.Enabled that is not official (DrivingParams.IsActive)</summary>
     public string OfficialOnly() => _ja ? "ドライバーポイント・クラス・警察は公式サーバーだけの機能です" : "Driver points, classes and the police are on official ACGarage servers only";
     public string RamPolice(int points, int total) => _ja
         ? $"【警察】パトカーへの接触 −{points} pt（{total} pt）"

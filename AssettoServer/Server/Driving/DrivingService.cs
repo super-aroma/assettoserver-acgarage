@@ -86,6 +86,11 @@ public sealed class DrivingService : BackgroundService
     public bool Official => _params.Ranking.IsOfficial;
     public DrivingParams Params => _params;
     public DrivingMessages Messages { get; }
+    /// <summary>
+    /// The driving commands where driving doesn't run: that it is for official servers where the operator turned
+    /// Driving on, null (no reply, as before ACGarage Online) on a server that never did
+    /// </summary>
+    public string? NotOfficialReply() => _params.Enabled && !Enabled ? Messages.OfficialOnly() : null;
     public DrivingHud Hud { get; }
 
     private static long UnixNow => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -845,8 +850,10 @@ public sealed class DrivingService : BackgroundService
 
     /// <summary>
     /// Official servers, at join: the driver's classes and money from the central wallet; money is the wallet's plus the
-    /// money entries it has not taken yet. <paramref name="answer"/> null (not asked again, or no answer): the last answer
-    /// known, else the local record stays as it is
+    /// money entries its answer can't have (never sent, or sent after it). An entry sent before the answer and not
+    /// acknowledged yet may already be in it: left out (the money shown may miss it until the next answer), and the
+    /// answer is asked again at the next join. <paramref name="answer"/> null (not asked again, or no answer): the last
+    /// answer known, else the local record stays as it is
     /// </summary>
     public void ApplyEntitlements(ulong guid, string name, Entitlement? answer, long now)
     {
@@ -858,17 +865,29 @@ public sealed class DrivingService : BackgroundService
             var wallet = _entitlements.Get(key);
             if (wallet == null) return;
 
-            long pending = _money.Pending(key);
+            long notIn = _money.NotIn(key, _entitlements.AnsweredAt(key), out bool unsure);
+            if (unsure) _entitlements.Unsure(key);
             if (!_data.Drivers.TryGetValue(key, out var r))
             {
                 // A first visit with nothing in the wallet needs no record (none means no classes and no money)
-                if (wallet.Tiers.Count == 0 && wallet.Money + pending == 0) return;
+                if (wallet.Tiers.Count == 0 && wallet.Money + notIn == 0) return;
                 r = new DriverRecord { Name = name, FirstSeenAt = now, LastSeenAt = now };
                 _data.Drivers.Add(key, r);
             }
 
-            OnlineWallet.Apply(r, wallet, pending);
+            OnlineWallet.Apply(r, wallet, notIn);
             _dirty = true;
+        }
+    }
+
+    /// <summary>The slot's class is not bought by this player (official servers: the classes of the central wallet's last answer)</summary>
+    public bool IsClassLocked(EntryCar car, ulong guid)
+    {
+        if (!Enabled) return false;
+        lock (_lock)
+        {
+            _data.Drivers.TryGetValue(Key(guid), out var r);
+            return !TierRules.HasAccess(r, _params.Tiers, car.Tier);
         }
     }
 
