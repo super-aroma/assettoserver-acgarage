@@ -2070,7 +2070,8 @@ public class AiState
 
     /// <summary>
     /// Yielding to players (YieldParams): checks at the lane change decision interval whether a player follows this car closely
-    /// in a passing lane. Not in the slow lane (nowhere to move over to) and not while going around an obstacle.
+    /// in a passing lane. Not in the slow lane (nowhere to move over to), with PassingLaneOnly not in a lane that has
+    /// another lane on its fast side, and not while going around an obstacle.
     /// </summary>
     private void UpdatePlayerPressure(long now)
     {
@@ -2096,12 +2097,16 @@ public class AiState
         if (_lcPhase == LaneChangePhase.Moving) return;
 
         // Only where the car can really move over: a lane on the slow side that it may use and that doesn't end in a merge
+        float mergeDistance = _configuration.Extra.AiParams.Merges.NoLaneChangeIntoMergeMeters;
         int slowPointId = GetNeighbor(CurrentSplinePointId, SlowLaneDirection);
-        bool canMoveOver = slowPointId >= 0 && IsAllowedLane(in _spline.Points[slowPointId])
-                           && !_merges.HasYieldAhead(_spline, slowPointId, _configuration.Extra.AiParams.Merges.NoLaneChangeIntoMergeMeters);
-        if (!canMoveOver)
+        bool slowerLaneUsable = slowPointId >= 0 && IsAllowedLane(in _spline.Points[slowPointId])
+                                && !_merges.HasYieldAhead(_spline, slowPointId, mergeDistance);
+        // Passing lane: no lane on the fast side. An on-ramp lane that merges into this one doesn't count
+        int fastPointId = GetNeighbor(CurrentSplinePointId, -SlowLaneDirection);
+        bool fasterLaneExists = fastPointId >= 0 && !_merges.HasYieldAhead(_spline, fastPointId, mergeDistance);
+        if (!AiPlayerPressure.CanYieldInLane(slowerLaneUsable, fasterLaneExists, yieldParams.PassingLaneOnly))
         {
-            // Arrived in the slow lane: back to the normal speed right away
+            // In the slow lane, or moved out of the passing lane: back to the normal speed right away
             _playerPressure.Reset();
             return;
         }

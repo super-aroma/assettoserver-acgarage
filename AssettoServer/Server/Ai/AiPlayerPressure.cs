@@ -27,6 +27,14 @@ public struct AiPlayerPressure
     }
 
     /// <summary>
+    /// Whether a car in this lane yields at all. It needs a slower lane it can move over to. With
+    /// <paramref name="passingLaneOnly"/> only the passing lane yields (no lane on the fast side): in Japan only the
+    /// rightmost lane is for passing, the middle lane of three is a normal lane.
+    /// </summary>
+    public static bool CanYieldInLane(bool slowerLaneUsable, bool fasterLaneExists, bool passingLaneOnly) =>
+        slowerLaneUsable && (!passingLaneOnly || !fasterLaneExists);
+
+    /// <summary>
     /// A player counts as pressing when it is the nearest car behind in the same lane, closer than its time gap
     /// (but never further than MaxGapMeters) and not clearly slower than this car.
     /// </summary>

@@ -104,6 +104,38 @@ public class AiPlayerPressureTests
     }
 
     [Test]
+    public void TwoLanes_PassingLaneYields_SlowLaneDoesNot()
+    {
+        // Passing lane: slow lane beside it, nothing on the fast side
+        Assert.That(AiPlayerPressure.CanYieldInLane(slowerLaneUsable: true, fasterLaneExists: false, passingLaneOnly: true), Is.True);
+        // Slow lane: nowhere to move over to
+        Assert.That(AiPlayerPressure.CanYieldInLane(slowerLaneUsable: false, fasterLaneExists: true, passingLaneOnly: true), Is.False);
+        Assert.That(AiPlayerPressure.CanYieldInLane(slowerLaneUsable: false, fasterLaneExists: true, passingLaneOnly: false), Is.False);
+    }
+
+    [Test]
+    public void ThreeLanes_MiddleLaneYieldsOnlyWithoutPassingLaneOnly()
+    {
+        // Middle lane: lanes on both sides
+        Assert.That(AiPlayerPressure.CanYieldInLane(slowerLaneUsable: true, fasterLaneExists: true, passingLaneOnly: true), Is.False);
+        Assert.That(AiPlayerPressure.CanYieldInLane(slowerLaneUsable: true, fasterLaneExists: true, passingLaneOnly: false), Is.True);
+    }
+
+    [Test]
+    public void SlowerLaneNotUsable_NoYielding()
+    {
+        // The slow side lane ends in a merge or is not allowed for this car
+        Assert.That(AiPlayerPressure.CanYieldInLane(slowerLaneUsable: false, fasterLaneExists: false, passingLaneOnly: true), Is.False);
+        Assert.That(AiPlayerPressure.CanYieldInLane(slowerLaneUsable: false, fasterLaneExists: false, passingLaneOnly: false), Is.False);
+    }
+
+    [Test]
+    public void PassingLaneOnly_IsDefault()
+    {
+        Assert.That(new YieldParams().PassingLaneOnly, Is.True);
+    }
+
+    [Test]
     public void Reset_ClearsState()
     {
         var pressure = new AiPlayerPressure();
