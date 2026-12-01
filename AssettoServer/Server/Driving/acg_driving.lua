@@ -384,7 +384,8 @@ end)
 local TOAST_LIFE = { [1] = 4.5, [2] = 6, [3] = 6, [4] = 5, [5] = 6, [8] = 6, [9] = 4.5, [10] = 4.5, [11] = 4.5, [12] = 4.5, [13] = 6 }
 local TOAST_LOSS = { [2] = true, [3] = true, [8] = true }
 
--- Newest first; beyond toastMax the oldest gain or notice goes (else the oldest)
+-- Newest first; beyond toastMax the oldest gain or notice goes, the one just arriving included (a gain never
+-- pushes out a loss), else the oldest
 local function pushToast(t)
   t.born = now
   -- While the stop card asks for something, gains and notices wait a little (not the stop's own cancellation)
@@ -394,7 +395,7 @@ local function pushToast(t)
   table.insert(toasts, 1, t)
   while #toasts > S.toastMax do
     local drop = #toasts
-    for i = #toasts, 2, -1 do
+    for i = #toasts, 1, -1 do
       if not TOAST_LOSS[toasts[i].kind] then
         drop = i
         break
