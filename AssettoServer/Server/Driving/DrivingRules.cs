@@ -363,15 +363,16 @@ public readonly record struct MeasureInput(bool TargetPresent, bool PoliceAlive,
 /// </summary>
 public sealed class SpeedMeasurement
 {
-    // Catching up: getting this much closer counts as gaining on the player
+    // Catching up: getting this much closer to the follow distance counts as gaining on the player
     private const float GainMeters = 5;
 
     // -1 = not now
     private long _followingSince = -1;
     private float _minGap, _maxGap;
     private float _minKph;
-    // Catching up: the gap to beat by GainMeters (the farthest since the last gain), and when it last gained
-    private float _gapToBeat = float.MinValue;
+    // Catching up: how far from the follow distance (ahead of it or behind the police car) it was at the farthest since
+    // the last gain, to beat by GainMeters, and when it last gained
+    private float _offToBeat = float.MinValue;
     private long _gainedAt;
 
     public SpeedMeasurement(long startedAt)
@@ -398,11 +399,13 @@ public sealed class SpeedMeasurement
         if (!input.TargetPresent || !input.PoliceAlive) return Abandon(MeasureEnd.Lost);
         if (input.TargetSpeedKph <= p.SpeedCapKph) return Abandon(MeasureEnd.SlowedDown);
         if (input.GapMeters > p.EscapeMeters) return Abandon(MeasureEnd.TooFast);
+        // The player far behind the police car (it drives faster than the player): no measurement either
+        if (input.GapMeters < -p.EscapeMeters) return Abandon(MeasureEnd.Lost);
 
         float gap = input.GapMeters;
         if (InFollowDistance(gap, p))
         {
-            _gapToBeat = gap;
+            _offToBeat = 0;
             _gainedAt = now;
             // Not steady (closing in or falling back): the following starts over from here
             if (_followingSince < 0 || MathF.Max(_maxGap, gap) - MathF.Min(_minGap, gap) > p.MeasureSteadyMeters)
@@ -424,16 +427,18 @@ public sealed class SpeedMeasurement
             return MeasureEvent.None;
         }
 
-        // Catching up (again)
+        // Catching up (again): progress is getting closer to the follow distance, whether the player is ahead of it or
+        // behind the police car (a gap growing more negative is falling away, not gaining)
         _followingSince = -1;
-        if (gap <= _gapToBeat - GainMeters)
+        float off = gap > p.MeasureMaxMeters ? gap - p.MeasureMaxMeters : p.MeasureMinMeters - gap;
+        if (off <= _offToBeat - GainMeters)
         {
-            _gapToBeat = gap;
+            _offToBeat = off;
             _gainedAt = now;
         }
         else
         {
-            _gapToBeat = MathF.Max(_gapToBeat, gap);
+            _offToBeat = MathF.Max(_offToBeat, off);
         }
 
         return now - _gainedAt >= (long)(p.MeasureCatchSeconds * 1000) ? Abandon(MeasureEnd.TooFast) : MeasureEvent.None;

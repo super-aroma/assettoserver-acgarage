@@ -396,6 +396,27 @@ public class DrivingTests
     }
 
     [Test]
+    public void Measurement_PlayerFallingBehindThePoliceCarIsNoProgress()
+    {
+        // The police car cruises faster than the speeding player behind it: the gap grows more negative, never a gain
+        var behind = new SpeedMeasurement(0);
+        for (int s = 0; s < 20; s++)
+            Assert.That(behind.Update(s * 1000, Measure(200, -20 - s * 10), Police), Is.EqualTo(MeasureEvent.None), $"{s} s");
+        Assert.That(behind.Update(20_000, Measure(200, -220), Police), Is.EqualTo(MeasureEvent.Abandoned));
+        Assert.That(behind.End, Is.EqualTo(MeasureEnd.TooFast), "no gain for MeasureCatchSeconds");
+
+        // Farther behind the police car than EscapeMeters
+        var far = new SpeedMeasurement(0);
+        Assert.That(far.Update(1000, Measure(200, -601), Police), Is.EqualTo(MeasureEvent.Abandoned));
+        Assert.That(far.End, Is.EqualTo(MeasureEnd.Lost));
+
+        // Behind the police car but coming closer (the police car lets it come): progress
+        var closing = new SpeedMeasurement(0);
+        float gap = -100;
+        for (int s = 0; s <= 30; s++) Assert.That(closing.Update(s * 1000, Measure(200, gap += 4), Police), Is.EqualTo(MeasureEvent.None), $"closing {s} s");
+    }
+
+    [Test]
     public void Measurement_KeepsCatchingUpWhileItGains()
     {
         // The police car falls back while it accelerates, then gains slowly: never 20 s without getting 5 m closer
