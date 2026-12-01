@@ -81,6 +81,13 @@
         <PackageReference Include="Nerdbank.GitVersioning" Version="3.4.244" PrivateAssets="all" Condition="!Exists('packages.config')" />
     </ItemGroup>
 
+    <ItemGroup>
+        <!-- ACGarage: features of this build for AC Garage (keys it may write to extra_cfg.yml) -->
+        <ContentWithTargetPath Include="acg-features.json">
+            <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+            <TargetPath>acg-features.json</TargetPath>
+        </ContentWithTargetPath>
+    </ItemGroup>
     <ItemGroup Condition="'$(RuntimeIdentifier)' == 'linux-x64'">
         <ContentWithTargetPath Include="Redist/libsteam_api.so">
             <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

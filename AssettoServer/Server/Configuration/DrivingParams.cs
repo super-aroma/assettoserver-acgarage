@@ -1,0 +1,84 @@
+using JetBrains.Annotations;
+using YamlDotNet.Serialization;
+
+namespace AssettoServer.Server.Configuration;
+
+/// <summary>ACGarage: driver points, money, licence colour and best laps of the players, and the police</summary>
+[UsedImplicitly(ImplicitUseKindFlags.Assign, ImplicitUseTargetFlags.WithMembers)]
+public class DrivingParams
+{
+    [YamlMember(Description = "Keep driver points, money, licence colours and best laps of the players (DataFolder/driving.json)")]
+    public bool Enabled { get; set; } = false;
+    [YamlMember(Description = "Folder of driving.json, relative to the working directory")]
+    public string DataFolder { get; set; } = "acg-data";
+    [YamlMember(Description = "Language of the chat messages: ja or en")]
+    public string Language { get; set; } = "ja";
+    [YamlMember(Description = "Distance only counts above this speed (km/h)")]
+    public float MinSpeedKph { get; set; } = 20;
+    public float PointsPerKm { get; set; } = 1;
+    public float MoneyPerKm { get; set; } = 100;
+    [YamlMember(Description = "Bonus for every CleanStreakKm without a contact or violation")]
+    public float CleanStreakKm { get; set; } = 10;
+    public int CleanStreakPoints { get; set; } = 10;
+    public int CleanStreakMoney { get; set; } = 1000;
+    [YamlMember(Description = "Contacts below this speed (km/h) don't count")]
+    public float ContactMinSpeedKph { get; set; } = 20;
+    [YamlMember(Description = "Points taken for a contact at 50 km/h or less, up to 3 times more at 150 km/h")]
+    public int ContactAiPoints { get; set; } = 10;
+    public int ContactPlayerPoints { get; set; } = 20;
+    [YamlMember(Description = "Licence colour: green until this distance (km)")]
+    public float GreenUntilKm { get; set; } = 50;
+    [YamlMember(Description = "Gold: at least this many points and no violation or contact with a player for GoldCleanDays")]
+    public int GoldMinPoints { get; set; } = 300;
+    public float GoldCleanDays { get; set; } = 7;
+    [YamlMember(Description = "Points never go below this")]
+    public int MinPoints { get; set; } = -9999;
+    public PoliceParams Police { get; set; } = new();
+}
+
+/// <summary>Police: AI cars of the driver type 'police' stop players driving dangerously</summary>
+[UsedImplicitly(ImplicitUseKindFlags.Assign, ImplicitUseTargetFlags.WithMembers)]
+public class PoliceParams
+{
+    [YamlMember(Description = "AI cars of the driver type 'police' (AI_DRIVER_TYPES=police) stop players driving above SpeedCapKph. Needs Driving.Enabled")]
+    public bool Enabled { get; set; } = true;
+    [YamlMember(Description = "Dangerous speed (km/h): only players above it are stopped")]
+    public float SpeedCapKph { get; set; } = 180;
+    [YamlMember(Description = "A police car sees players within this distance (m)")]
+    public float RadarMeters { get; set; } = 150;
+    [YamlMember(Description = "Above SpeedCapKph within RadarMeters for this long (s) before the stop request")]
+    public float DetectSeconds { get; set; } = 1.5f;
+    [YamlMember(Description = "Stopped: below this speed (km/h), in the lane on the slow side or on the shoulder, for StopConfirmSeconds")]
+    public float StopSpeedKph { get; set; } = 5;
+    public float StopConfirmSeconds { get; set; } = 3;
+    [YamlMember(Description = "The ticket comes this long after the police car stopped behind (s), at the latest TicketMaxWaitSeconds after the player stopped")]
+    public float TicketSeconds { get; set; } = 5;
+    public float TicketMaxWaitSeconds { get; set; } = 20;
+    [YamlMember(Description = "Not stopped this long after the request (s): escaped")]
+    public float ComplyTimeoutSeconds { get; set; } = 45;
+    [YamlMember(Description = "Farther than EscapeMeters from the police car for EscapeSeconds: escaped")]
+    public float EscapeMeters { get; set; } = 600;
+    public float EscapeSeconds { get; set; } = 10;
+    [YamlMember(Description = "Driving off faster than this (km/h) before the ticket: escaped")]
+    public float DriveOffKph { get; set; } = 20;
+    [YamlMember(Description = "Ticket: points and fine (yen), plus the per 10 km/h amounts above SpeedCapKph")]
+    public int TicketPoints { get; set; } = 20;
+    public int TicketPointsPer10Kph { get; set; } = 5;
+    public int TicketFine { get; set; } = 15000;
+    public int TicketFinePer10Kph { get; set; } = 5000;
+    public int EscapePoints { get; set; } = 100;
+    public int EscapeFine { get; set; } = 50000;
+    [YamlMember(Description = "A player is not stopped again for this long after a ticket or an escape (min)")]
+    public float CooldownMinutes { get; set; } = 10;
+    [YamlMember(Description = "Pursuit: desired speed this much above the player's speed, at most PursuitMaxKph")]
+    public float PursuitExtraKph { get; set; } = 30;
+    public float PursuitMaxKph { get; set; } = 280;
+    [YamlMember(Description = "Pursuit: stays this far behind the player (m)")]
+    public float PursuitGapMeters { get; set; } = 25;
+    [YamlMember(Description = "Stops this far behind the stopped player (m)")]
+    public float StopBehindMeters { get; set; } = 12;
+    [YamlMember(Description = "Extra advantage of a lane change towards the player's lane, or towards the shoulder to stop (m/s^2)")]
+    public float LaneIncentiveMs2 { get; set; } = 2;
+    [YamlMember(Description = "Stopped behind the player: moves this far towards the shoulder (m)")]
+    public float ShoulderMeters { get; set; } = 1.0f;
+}

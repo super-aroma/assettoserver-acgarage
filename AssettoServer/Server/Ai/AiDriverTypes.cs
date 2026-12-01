@@ -12,7 +12,9 @@ public enum AiDriverType
     Reserved,
     Fast,
     Sunday,
-    Jerk
+    Jerk,
+    /// <summary>Unmarked police car (Driving.Police), never picked by share: tag its slots with police alone</summary>
+    Police
 }
 
 /// <summary>Pure helpers for driver types, kept apart from AiState for unit tests.</summary>
@@ -25,6 +27,7 @@ public static class AiDriverTypes
         AiDriverType.Fast => "fast",
         AiDriverType.Sunday => "sunday",
         AiDriverType.Jerk => "jerk",
+        AiDriverType.Police => "police",
         _ => "normal"
     };
 
@@ -43,6 +46,7 @@ public static class AiDriverTypes
                 "fast" => AiDriverType.Fast,
                 "sunday" => AiDriverType.Sunday,
                 "jerk" => AiDriverType.Jerk,
+                "police" => AiDriverType.Police,
                 _ => null
             };
             if (type is { } t && !types.Contains(t)) types.Add(t);
