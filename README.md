@@ -49,12 +49,13 @@ Admin commands for testing traffic: `/where` (your position and the nearest AI s
 
 ## Yielding to players (ACGarage)
 
-Added on top of the fork: an AI car in a passing lane with a player close behind speeds up a little and moves over to the slow lane once there is a safe gap, indicating first. Cars already in the slow lane and slow drivers don't react. On by default, options are in `AiParams.YieldToPlayers` of `extra_cfg.yml`:
+Added on top of the fork: an AI car in the passing lane with a player close behind speeds up a little and moves over one lane once there is a safe gap, indicating first. As in Japan, only the passing lane yields: the lane with no lane on its fast side (an on-ramp lane merging into it doesn't count). Cars in the middle lane of three, in the slow lane and slow drivers don't react. On by default, options are in `AiParams.YieldToPlayers` of `extra_cfg.yml`:
 
 ```yaml
 AiParams:
   YieldToPlayers:
     Enabled: true
+    PassingLaneOnly: true    # false: cars in any lane with a slower lane beside them yield
     TimeGapSeconds: 1.5      # a player closer than this (s at its speed) presses the car
     MinSecondsBehind: 1      # for this long before the car reacts
     SpeedBoostPercent: 0.08  # 8% faster while yielding

@@ -654,6 +654,8 @@ public class YieldParams
 {
     [YamlMember(Description = "Enable yielding to players")]
     public bool Enabled { get; set; } = true;
+    [YamlMember(Description = "Only cars in the passing lane yield (no lane on the fast side; an on-ramp lane merging into it doesn't count), as in Japan where the middle lane of three is a normal lane. They move over one lane. false = cars in any lane with a slower lane beside them yield, also several lanes in a row")]
+    public bool PassingLaneOnly { get; set; } = true;
     [YamlMember(Description = "A player behind in the same lane presses the car when its gap is shorter than this, in seconds at the player speed")]
     public float TimeGapSeconds { get; set; } = 1.5f;
     [YamlMember(Description = "The gap that counts as pressing is never shorter than this (m), so it also works in slow traffic")]
