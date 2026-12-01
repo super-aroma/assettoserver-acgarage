@@ -1,8 +1,12 @@
 name: Build
 on:
   push:
-    tags:        
+    tags:
       - 'v*'
+
+# creates the GitHub release
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -14,7 +18,7 @@ jobs:
       with:
         fetch-depth: 0
     - name: Setup .NET
-      uses: actions/setup-dotnet@v3
+      uses: actions/setup-dotnet@v4
       with:
         dotnet-version: 8.x
     - name: Publish (Linux x64)
@@ -29,10 +33,14 @@ jobs:
       run: cd out-linux-arm64 && tar -czf assetto-server-linux-arm64.tar.gz * && cd ..
     - name: Package (Windows x64)
       run: cd out-win-x64 && zip -r assetto-server-win-x64.zip * && cd ..
+    # A normal release, marked latest: AC Garage downloads the latest non-prerelease (releases/latest).
+    # Tags with "-pre" (e.g. v0.0.54-acg.2-pre1) make a pre-release instead, which AC Garage ignores.
     - name: Release
-      uses: softprops/action-gh-release@v1
+      uses: softprops/action-gh-release@v2
       with:
-        prerelease: true
+        prerelease: ${{ contains(github.ref_name, '-pre') }}
+        make_latest: ${{ contains(github.ref_name, '-pre') && 'false' || 'true' }}
+        generate_release_notes: true
         files: |
           out-linux-x64/assetto-server-linux-x64.tar.gz
           out-linux-arm64/assetto-server-linux-arm64.tar.gz

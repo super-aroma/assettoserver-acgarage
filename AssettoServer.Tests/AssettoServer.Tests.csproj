@@ -25,8 +25,9 @@
       <ProjectReference Include="..\AssettoServer\AssettoServer.csproj" />
     </ItemGroup>
 
-    <!-- AssettoServer builds for win-x64 by default and only copies the Windows hash library, so tests on Linux (CI) need this one -->
-    <ItemGroup Condition="$([MSBuild]::IsOSPlatform('Linux')) And '$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)' == 'X64'">
+    <!-- AssettoServer builds for win-x64 by default and only copies the Windows hash library, so tests on Linux (CI) need this one.
+         Only without a runtime identifier: a publish for linux-* (release workflow) already brings that RID's library under the same name. -->
+    <ItemGroup Condition="$([MSBuild]::IsOSPlatform('Linux')) And '$(RuntimeIdentifier)' == '' And '$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)' == 'X64'">
       <ContentWithTargetPath Include="..\AssettoServer\Redist\libcsp_xxhash3.so">
         <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
         <TargetPath>libcsp_xxhash3.so</TargetPath>
