@@ -109,6 +109,8 @@ public partial class ACExtraConfiguration : ObservableObject
     public List<UserGroupCommandPermissions>? UserGroupCommandPermissions { get; init; }
     
     public AiParams AiParams { get; init; } = new();
+    [YamlMember(Description = "ACGarage: driver points, money, licence colours, best laps and the police")]
+    public DrivingParams Driving { get; init; } = new();
 
     [YamlIgnore] public int MaxAfkTimeMilliseconds => MaxAfkTimeMinutes * 60_000;
     [YamlIgnore] public string Path { get; private set; } = null!;
@@ -716,6 +718,11 @@ public class DriverTypeParams
         Share = 0.03f, SpeedOffsetKph = 20, LaneBiasMs2 = -0.6f, TimeGapFactor = 0.35f, AggressiveShare = 1, AllowSlowDriver = false,
         Yields = false, YieldBoostKph = 0, OvertakeAfterSeconds = 1, PressesAi = true
     };
+    [YamlMember(Description = "Unmarked police car: drives as traffic, stops players driving dangerously (Driving.Police). Only on slots tagged police alone")]
+    public DriverTypeSettings Police { get; set; } = new()
+    {
+        Share = 0, AllowSlowDriver = false, Yields = false, YieldBoostKph = 0, OvertakeAfterSeconds = 3
+    };
     [YamlMember(Description = "A leader this much slower than the desired speed holds the car up (km/h)")]
     public float HeldUpMarginKph { get; set; } = 5.0f;
     [YamlMember(Description = "Held up for OvertakeAfterSeconds: extra advantage of a lane change away from the slow lane (m/s^2)")]
@@ -730,6 +737,7 @@ public class DriverTypeParams
         AiDriverType.Fast => Fast,
         AiDriverType.Sunday => Sunday,
         AiDriverType.Jerk => Jerk,
+        AiDriverType.Police => Police,
         _ => Normal
     };
 }

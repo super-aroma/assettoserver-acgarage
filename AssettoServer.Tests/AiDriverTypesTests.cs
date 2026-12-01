@@ -13,7 +13,7 @@ public class AiDriverTypesTests
     {
         Assert.That(AiDriverTypes.Parse("reserved,normal,fast,sunday,jerk"),
             Is.EqualTo(new[] { AiDriverType.Reserved, AiDriverType.Normal, AiDriverType.Fast, AiDriverType.Sunday, AiDriverType.Jerk }));
-        Assert.That(AiDriverTypes.Parse(" Fast , JERK,fast,police "), Is.EqualTo(new[] { AiDriverType.Fast, AiDriverType.Jerk }));
+        Assert.That(AiDriverTypes.Parse(" Fast , JERK,fast,ambulance "), Is.EqualTo(new[] { AiDriverType.Fast, AiDriverType.Jerk }));
         Assert.That(AiDriverTypes.Parse(""), Is.Empty);
         Assert.That(AiDriverTypes.Parse(null), Is.Empty);
         Assert.That(AiDriverTypes.Name(AiDriverType.Sunday), Is.EqualTo("sunday"));

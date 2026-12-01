@@ -17,6 +17,12 @@ public class ACServerConfigurationValidator : AbstractValidator<ACServerConfigur
             extra.RuleFor(x => x.BlacklistUserGroup).NotEmpty();
             extra.RuleFor(x => x.WhitelistUserGroup).NotEmpty();
             extra.RuleFor(x => x.AdminUserGroup).NotEmpty();
+            extra.RuleFor(x => x.Driving).NotNull().ChildRules(driving =>
+            {
+                driving.RuleFor(d => d.DataFolder).NotEmpty();
+                driving.RuleFor(d => d.Language).Must(l => l is "ja" or "en").WithMessage("Driving.Language must be ja or en");
+                driving.RuleFor(d => d.Police).NotNull();
+            });
 
             extra.RuleFor(x => x.AiParams).ChildRules(aiParams =>
             {

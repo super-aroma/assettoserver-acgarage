@@ -166,6 +166,20 @@ public partial class EntryCar
         }
     }
 
+    /// <summary>Adds the AI states of this slot to <paramref name="into"/> (any thread)</summary>
+    public void CopyAiStates(List<AiState> into)
+    {
+        _aiStatesLock.EnterReadLock();
+        try
+        {
+            into.AddRange(_aiStates);
+        }
+        finally
+        {
+            _aiStatesLock.ExitReadLock();
+        }
+    }
+
     public void AiUpdate()
     {
         _aiStatesLock.EnterReadLock();

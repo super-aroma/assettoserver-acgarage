@@ -13,6 +13,7 @@ using AssettoServer.Server.Ai;
 using AssettoServer.Server.Blacklist;
 using AssettoServer.Server.CMContentProviders;
 using AssettoServer.Server.Configuration;
+using AssettoServer.Server.Driving;
 using AssettoServer.Server.GeoParams;
 using AssettoServer.Server.OpenSlotFilters;
 using AssettoServer.Server.Plugin;
@@ -78,6 +79,7 @@ public class Startup
         builder.RegisterType<ACTcpServer>().AsSelf().SingleInstance();
         builder.RegisterType<ACUdpServer>().AsSelf().SingleInstance();
         builder.RegisterType<ACServer>().AsSelf().As<IHostedService>().SingleInstance();
+        builder.RegisterType<DrivingService>().AsSelf().As<IHostedService>().SingleInstance();
         builder.RegisterType<OpenSlotFilterChain>().AsSelf().SingleInstance();
         builder.RegisterType<WhitelistSlotFilter>().As<IOpenSlotFilter>();
         builder.RegisterType<GuidSlotFilter>().As<IOpenSlotFilter>();

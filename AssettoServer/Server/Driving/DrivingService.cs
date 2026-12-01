@@ -1,0 +1,368 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Numerics;
+using System.Threading;
+using System.Threading.Tasks;
+using AssettoServer.Network.Tcp;
+using AssettoServer.Server.Configuration;
+using AssettoServer.Shared.Network.Packets.Shared;
+using Microsoft.Extensions.Hosting;
+using Serilog;
+
+namespace AssettoServer.Server.Driving;
+
+public readonly record struct DriverRow(int Rank, string Name, int Points, string License, double Km);
+public readonly record struct LapRow(int Rank, string Name, uint Ms, string Time);
+public readonly record struct LapTable(string Track, string Layout, string Car, IReadOnlyList<LapRow> Laps);
+
+/// <summary>
+/// ACGarage (Driving): driver points, money and licence colours of the players from the distance they drive without
+/// contacts, contacts, police tickets and escapes; best valid laps per track and car. Kept in DataFolder/driving.json.
+/// </summary>
+public sealed class DrivingService : BackgroundService
+{
+    private const int TickMilliseconds = 500;
+    private const int SaveMilliseconds = 30_000;
+    private const int ContactMessageMilliseconds = 5_000;
+
+    private readonly ACServerConfiguration _configuration;
+    private readonly EntryCarManager _entryCarManager;
+    private readonly SessionManager _sessionManager;
+    private readonly DrivingParams _params;
+    private readonly string _path;
+    private readonly object _lock = new();
+    private DrivingData _data = new();
+    private bool _dirty;
+    private readonly Dictionary<EntryCar, (Vector3 Position, float Speed, long Time)> _samples = new();
+    private readonly Dictionary<ulong, long> _lastContactMessage = new();
+    private readonly Dictionary<ulong, LicenseColor> _licenses = new();
+
+    public DrivingService(ACServerConfiguration configuration, EntryCarManager entryCarManager, SessionManager sessionManager)
+    {
+        _configuration = configuration;
+        _entryCarManager = entryCarManager;
+        _sessionManager = sessionManager;
+        _params = configuration.Extra.Driving;
+        _path = Path.Join(_params.DataFolder, "driving.json");
+        Messages = new DrivingMessages(_params.Language, configuration.Extra.AiParams.RightLaneOffsetKph >= 0);
+    }
+
+    public bool Enabled => _params.Enabled;
+    public DrivingParams Params => _params;
+    public DrivingMessages Messages { get; }
+
+    private static long UnixNow => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+    public override Task StartAsync(CancellationToken cancellationToken)
+    {
+        if (!Enabled) return Task.CompletedTask;
+
+        _data = DrivingStore.Load(_path);
+        Log.Information("Driving: {Drivers} drivers in {Path}", _data.Drivers.Count, Path.GetFullPath(_path));
+        _entryCarManager.ClientConnected += OnClientConnected;
+        _entryCarManager.ClientDisconnected += OnClientDisconnected;
+        return base.StartAsync(cancellationToken);
+    }
+
+    public override async Task StopAsync(CancellationToken cancellationToken)
+    {
+        await base.StopAsync(cancellationToken);
+        if (Enabled) Save();
+    }
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        long lastSave = Environment.TickCount64;
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            try
+            {
+                Tick();
+                if (Environment.TickCount64 - lastSave >= SaveMilliseconds)
+                {
+                    lastSave = Environment.TickCount64;
+                    Save();
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Error(ex, "Driving: error in the update");
+            }
+
+            try
+            {
+                await Task.Delay(TickMilliseconds, stoppingToken);
+            }
+            catch (TaskCanceledException)
+            {
+                break;
+            }
+        }
+    }
+
+    private void Save()
+    {
+        lock (_lock)
+        {
+            if (!_dirty) return;
+            try
+            {
+                DrivingStore.Save(_path, _data);
+                _dirty = false;
+            }
+            catch (Exception ex)
+            {
+                Log.Error(ex, "Driving: could not write {Path}", _path);
+            }
+        }
+    }
+
+    private void OnClientConnected(ACTcpClient client, EventArgs args)
+    {
+        client.FirstUpdateSent += OnFirstUpdateSent;
+        client.Collision += OnCollision;
+        client.LapCompleted += OnLapCompleted;
+    }
+
+    private void OnClientDisconnected(ACTcpClient client, EventArgs args)
+    {
+        client.FirstUpdateSent -= OnFirstUpdateSent;
+        client.Collision -= OnCollision;
+        client.LapCompleted -= OnLapCompleted;
+        lock (_lock)
+        {
+            _samples.Remove(client.EntryCar);
+            if (_data.Drivers.TryGetValue(Key(client.Guid), out var r))
+            {
+                r.LastSeenAt = UnixNow;
+                _dirty = true;
+            }
+        }
+    }
+
+    private static string Key(ulong guid) => guid.ToString();
+
+    /// <summary>The player's record, made on the first visit; the name follows the last one used. Call with the lock held</summary>
+    private DriverRecord Record(ACTcpClient client)
+    {
+        string key = Key(client.Guid);
+        if (!_data.Drivers.TryGetValue(key, out var r))
+        {
+            r = new DriverRecord { FirstSeenAt = UnixNow };
+            _data.Drivers.Add(key, r);
+        }
+
+        if (!string.IsNullOrEmpty(client.Name) && r.Name != client.Name) r.Name = client.Name;
+        r.LastSeenAt = UnixNow;
+        _dirty = true;
+        return r;
+    }
+
+    private void OnFirstUpdateSent(ACTcpClient client, EventArgs args)
+    {
+        string message;
+        lock (_lock)
+        {
+            var r = Record(client);
+            var license = DrivingRules.License(r, UnixNow, _params);
+            _licenses[client.Guid] = license;
+            message = Messages.Welcome(r, license);
+        }
+
+        Send(client.EntryCar, message);
+    }
+
+    private void OnCollision(ACTcpClient client, CollisionEventArgs args)
+    {
+        bool withPlayer = args.TargetCar is { AiControlled: false };
+        // A contact with a car only; the walls of a highway are touched too often
+        if (args.TargetCar == null) return;
+
+        int penalty = DrivingRules.ContactPenalty(withPlayer, args.Speed, _params);
+        if (penalty <= 0) return;
+
+        string? message = null;
+        lock (_lock)
+        {
+            var r = Record(client);
+            r.Contacts++;
+            long now = UnixNow;
+            DrivingRules.Penalize(r, penalty, 0, now, withPlayer, _params);
+            if (!_lastContactMessage.TryGetValue(client.Guid, out long last) || now - last >= ContactMessageMilliseconds)
+            {
+                _lastContactMessage[client.Guid] = now;
+                message = Messages.Contact(penalty, r.Points);
+            }
+            message = AppendLicenseChange(client.Guid, r, message);
+        }
+
+        if (message != null) Send(client.EntryCar, message);
+    }
+
+    private void OnLapCompleted(ACTcpClient client, LapCompletedEventArgs args)
+    {
+        var lap = args.Packet;
+        if (lap.Cuts > 0 || lap.LapTime == 0) return;
+
+        string? message = null;
+        lock (_lock)
+        {
+            var r = Record(client);
+            string key = DrivingStore.LapKey(_configuration.Server.Track, _configuration.Server.TrackConfig, client.EntryCar.Model);
+            if (!_data.Laps.TryGetValue(key, out var laps))
+            {
+                laps = new Dictionary<string, LapRecord>();
+                _data.Laps.Add(key, laps);
+            }
+
+            string id = Key(client.Guid);
+            if (!laps.TryGetValue(id, out var best) || lap.LapTime < best.Ms)
+            {
+                laps[id] = new LapRecord { Name = r.Name, Ms = lap.LapTime, At = UnixNow };
+                int rank = 1 + laps.Values.Count(l => l.Ms < lap.LapTime);
+                message = Messages.LapBest(lap.LapTime, client.EntryCar.Model, rank);
+            }
+        }
+
+        if (message != null) Send(client.EntryCar, message);
+    }
+
+    private void Tick()
+    {
+        long now = _sessionManager.ServerTimeMilliseconds;
+        foreach (var car in _entryCarManager.EntryCars)
+        {
+            var client = car.Client;
+            if (car.AiControlled || client is not { HasSentFirstUpdate: true }) continue;
+
+            var position = car.Status.Position;
+            float speed = car.Status.Velocity.Length();
+            string? message = null;
+            lock (_lock)
+            {
+                if (_samples.TryGetValue(car, out var last))
+                {
+                    float dt = (now - last.Time) / 1000.0f;
+                    float meters = Vector3.Distance(position, last.Position);
+                    if (speed * 3.6f >= _params.MinSpeedKph && DrivingRules.IsPlausibleStep(meters, MathF.Max(speed, last.Speed), dt))
+                    {
+                        var r = Record(client);
+                        var earned = DrivingRules.AddDistance(r, meters, _params);
+                        if (earned.Streaks > 0)
+                            message = Messages.Streak(_params.CleanStreakKm * earned.Streaks, earned.Streaks * _params.CleanStreakPoints,
+                                (long)earned.Streaks * _params.CleanStreakMoney, r.Points);
+                        message = AppendLicenseChange(client.Guid, r, message);
+                    }
+                }
+
+                _samples[car] = (position, speed, now);
+            }
+
+            if (message != null) Send(car, message);
+        }
+    }
+
+    /// <summary>Adds the licence change to a message, if the colour changed. Call with the lock held</summary>
+    private string? AppendLicenseChange(ulong guid, DriverRecord r, string? message)
+    {
+        var license = DrivingRules.License(r, UnixNow, _params);
+        bool known = _licenses.TryGetValue(guid, out var previous);
+        _licenses[guid] = license;
+        if (!known || previous == license) return message;
+        string change = Messages.LicenseChanged(license);
+        return message == null ? change : $"{message} / {change}";
+    }
+
+    public void Send(EntryCar car, string message)
+    {
+        car.Client?.SendPacket(new ChatMessage { SessionId = 255, Message = message });
+    }
+
+    public LicenseColor LicenseOf(ulong guid)
+    {
+        lock (_lock)
+        {
+            return _data.Drivers.TryGetValue(Key(guid), out var r) ? DrivingRules.License(r, UnixNow, _params) : LicenseColor.Green;
+        }
+    }
+
+    /// <summary>Police: a speeding ticket, with the chat message</summary>
+    public void Ticket(EntryCar car, float speedKph)
+    {
+        if (car.Client is not { } client) return;
+        var (points, fine) = DrivingRules.SpeedingTicket(speedKph, _params.Police);
+        string message;
+        lock (_lock)
+        {
+            var r = Record(client);
+            r.Tickets++;
+            DrivingRules.Penalize(r, points, fine, UnixNow, true, _params);
+            message = AppendLicenseChange(client.Guid, r, Messages.Ticket(speedKph, points, fine, r.Points))!;
+        }
+
+        Send(car, message);
+    }
+
+    /// <summary>Police: the player left the server after the stop request; the ticket counts all the same (no message)</summary>
+    public void TicketOffline(ulong guid, float speedKph)
+    {
+        var (points, fine) = DrivingRules.SpeedingTicket(speedKph, _params.Police);
+        lock (_lock)
+        {
+            if (!_data.Drivers.TryGetValue(Key(guid), out var r)) return;
+            r.Tickets++;
+            DrivingRules.Penalize(r, points, fine, UnixNow, true, _params);
+            _dirty = true;
+        }
+    }
+
+    /// <summary>Police: the player did not stop</summary>
+    public void Escape(EntryCar car)
+    {
+        if (car.Client is not { } client) return;
+        var p = _params.Police;
+        string message;
+        lock (_lock)
+        {
+            var r = Record(client);
+            r.Escapes++;
+            DrivingRules.Penalize(r, p.EscapePoints, p.EscapeFine, UnixNow, true, _params);
+            message = AppendLicenseChange(client.Guid, r, Messages.Escaped(p.EscapePoints, p.EscapeFine, r.Points))!;
+        }
+
+        Send(car, message);
+    }
+
+    public IReadOnlyList<DriverRow> TopDrivers(int limit)
+    {
+        lock (_lock)
+        {
+            long now = UnixNow;
+            return _data.Drivers.Values
+                .Where(r => r.Km > 0)
+                .OrderByDescending(r => r.Points).ThenByDescending(r => r.Km)
+                .Take(Math.Clamp(limit, 1, 500))
+                .Select((r, i) => new DriverRow(i + 1, r.Name, r.Points, DrivingRules.License(r, now, _params).ToString().ToLowerInvariant(), Math.Round(r.Km, 1)))
+                .ToList();
+        }
+    }
+
+    public IReadOnlyList<LapTable> Laps(int limit)
+    {
+        lock (_lock)
+        {
+            return _data.Laps
+                .OrderBy(t => t.Key, StringComparer.Ordinal)
+                .Select(t =>
+                {
+                    var parts = t.Key.Split('|');
+                    var rows = t.Value.Values.OrderBy(l => l.Ms).Take(Math.Clamp(limit, 1, 500))
+                        .Select((l, i) => new LapRow(i + 1, l.Name, l.Ms, DrivingRules.FormatLap(l.Ms))).ToList();
+                    return new LapTable(parts[0], parts.Length > 1 ? parts[1] : "", parts.Length > 2 ? parts[2] : "", rows);
+                })
+                .ToList();
+        }
+    }
+}
