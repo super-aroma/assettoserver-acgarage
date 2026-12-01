@@ -2,6 +2,8 @@
 
 [English](README.md) | Русский
 
+> Этот README описывает только форк DaDoro. Изменения ACGarage — в [README.md](README.md) (на английском). / This README describes DaDoro's fork only; see README.md for the ACGarage changes.
+
 Форк [AssettoServer](https://github.com/compujuckel/AssettoServer) 0.0.54 с переписанным AI-трафиком. Цель — живой поток вместо «машинок на рельсах»: просветы открываются и закрываются, ряды едут с разной скоростью, машины перестраиваются и вливаются. Сделан для шашек в плотном трафике на хайвее и проверен на Shutoko Revival Project (SRP).
 
 Всё, что не касается AI-трафика, — это AssettoServer 0.0.54: те же конфиги и тот же API плагинов, плагины для 0.0.54 работают.

@@ -6,6 +6,10 @@ on:
       - main
   workflow_dispatch:
 
+# Read-only token: the jobs only check out, build and test (artifact uploads don't use it)
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
