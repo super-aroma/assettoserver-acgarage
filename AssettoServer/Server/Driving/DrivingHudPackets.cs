@@ -4,8 +4,8 @@ using AssettoServer.Network.ClientMessages;
 namespace AssettoServer.Server.Driving;
 
 // Online events of the Driving HUD (acg_driving.lua). The Lua side declares the same fields with the same names and
-// types (byte = uint8, ushort = uint16, int = int32, long = int64; no uint: CSP calls it uint32_t). Only numbers and
-// session IDs are sent, the script formats the texts in the server's language.
+// types (byte = uint8, ushort = uint16, int = int32, long = int64, string = string(Size); no uint: CSP calls it
+// uint32_t). Only numbers, session IDs and the car's class are sent, the script formats the texts in the server's language.
 
 /// <summary>Client to server: the script runs (State 1) and draws the HUD, or failed to draw it (State 0: chat again)</summary>
 [OnlineEvent(Key = "ACG_DrivingHello")]
@@ -31,6 +31,9 @@ public enum HudStatusFlags : byte
 [OnlineEvent(Key = "ACG_DrivingStatus")]
 public class HudStatusPacket : OnlineEvent<HudStatusPacket>
 {
+    /// <summary>Bytes of <see cref="Tier"/> (UTF-8, with its terminator)</summary>
+    public const int TierCapacity = 8;
+
     [OnlineEventField(Name = "money")]
     public long Money;
     [OnlineEventField(Name = "points")]
@@ -55,6 +58,9 @@ public class HudStatusPacket : OnlineEvent<HudStatusPacket>
     public byte TicketsToday;
     [OnlineEventField(Name = "ticketsLimit")]
     public byte TicketsLimit;
+    /// <summary>Class of the car the player drives (its spelling in Driving.Tiers), empty when the car has none (the HUD's class box)</summary>
+    [OnlineEventField(Name = "tier", Size = TierCapacity)]
+    public string Tier = "";
 }
 
 public enum HudToastKind : byte

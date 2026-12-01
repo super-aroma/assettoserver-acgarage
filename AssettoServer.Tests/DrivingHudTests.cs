@@ -23,7 +23,7 @@ public class DrivingHudTests
 
     // The layouts CSP builds from the declarations in acg_driving.lua (computed with the SDK's ac_struct_item.lua in LuaJIT)
     [TestCase(typeof(HudHelloPacket), "uint8_t state;uint8_t version;//ACG_DrivingHello")]
-    [TestCase(typeof(HudStatusPacket), "int64_t money;float bonusKm;float cleanKm;float km;int points;uint16_t suspended;uint8_t flags;uint8_t license;uint8_t ticketsLimit;uint8_t ticketsToday;//ACG_DrivingStatus")]
+    [TestCase(typeof(HudStatusPacket), "int64_t money;float bonusKm;float cleanKm;float km;int points;uint16_t suspended;uint8_t flags;uint8_t license;uint8_t ticketsLimit;uint8_t ticketsToday;char tier[8];//ACG_DrivingStatus")]
     [TestCase(typeof(HudToastPacket), "int money;int points;int value;uint16_t rank;uint16_t speed;uint8_t flags;uint8_t kind;uint8_t license;uint8_t licenseBefore;uint8_t other;//ACG_DrivingToast")]
     [TestCase(typeof(HudStopPacket), "int fine;uint16_t cap;uint16_t distance;uint16_t speed;uint16_t ticketPoints;uint16_t timeLeft;uint16_t timeTotal;uint8_t flags;uint8_t hold;uint8_t holdTotal;uint8_t license;uint8_t licenseAfter;uint8_t phase;//ACG_PoliceStop")]
     [TestCase(typeof(HudRadioPacket), "uint16_t duty;uint16_t kph0;uint16_t kph1;uint16_t kph2;uint16_t kph3;uint16_t requestMeters;uint8_t id0;uint8_t id1;uint8_t id2;uint8_t id3;uint8_t next;uint8_t stopId;uint8_t stopPhase;//ACG_PoliceRadio")]
@@ -41,7 +41,12 @@ public class DrivingHudTests
         ["int64"] = ("int64_t", 8)
     };
 
-    /// <summary>The script's declarations, laid out like CSP does for scalar fields (size, then name): the same as the C# packets</summary>
+    /// <summary>A declaration as CSP lays it out: strings (ac.StructItem.string(capacity)) are char arrays and go last</summary>
+    private static (string Field, int Size) LuaField(string name, string type, string argument) => type == "string"
+        ? ($"char {name}[{int.Parse(argument)}];", -int.Parse(argument))
+        : ($"{LuaTypes[type].Type} {name};", LuaTypes[type].Size);
+
+    /// <summary>The script's declarations, laid out like CSP does (size, then name): the same as the C# packets</summary>
     [Test]
     public void Script_DeclaresTheSameFieldsAsThePackets()
     {
@@ -51,10 +56,10 @@ public class DrivingHudTests
         var structures = new Dictionary<string, string>();
         foreach (Match e in events)
         {
-            var fields = Regex.Matches(e.Groups["body"].Value, @"(?<name>\w+) = ac\.StructItem\.(?<type>\w+)\(\)")
-                .Select(f => (Name: f.Groups["name"].Value, LuaTypes[f.Groups["type"].Value].Type, LuaTypes[f.Groups["type"].Value].Size))
-                .OrderByDescending(f => f.Size).ThenBy(f => f.Name, StringComparer.Ordinal);
-            structures[e.Groups["key"].Value] = string.Concat(fields.Select(f => $"{f.Type} {f.Name};")) + "//" + e.Groups["key"].Value;
+            var fields = Regex.Matches(e.Groups["body"].Value, @"(?<name>\w+) = ac\.StructItem\.(?<type>\w+)\((?<arg>\d*)\)")
+                .Select(f => (Name: f.Groups["name"].Value, Declared: LuaField(f.Groups["name"].Value, f.Groups["type"].Value, f.Groups["arg"].Value)))
+                .OrderByDescending(f => f.Declared.Size).ThenBy(f => f.Name, StringComparer.Ordinal);
+            structures[e.Groups["key"].Value] = string.Concat(fields.Select(f => f.Declared.Field)) + "//" + e.Groups["key"].Value;
         }
 
         Assert.That(structures, Has.Count.EqualTo(5));
@@ -70,14 +75,16 @@ public class DrivingHudTests
     {
         var buffer = new byte[256];
         var writer = new PacketWriter(buffer);
-        int length = writer.WritePacket(new HudStatusPacket { Money = -5, Points = 1284, License = 2, TicketsLimit = 20 });
-        // Extended protocol, client message, session 255, Lua message, packet type, then 30 bytes of fields
-        Assert.That(length, Is.EqualTo(1 + 1 + 1 + 2 + 4 + 30));
+        int length = writer.WritePacket(new HudStatusPacket { Money = -5, Points = 1284, License = 2, TicketsLimit = 20, Tier = "B" });
+        // Extended protocol, client message, session 255, Lua message, packet type, 30 bytes of numbers, then the class: the
+        // last field is not padded (CSP fills the rest of the struct with zeros, as for ApiKeyPacket)
+        Assert.That(length, Is.EqualTo(1 + 1 + 1 + 2 + 4 + 30 + 1));
         Assert.That(BitConverter.ToUInt32(buffer, 5), Is.EqualTo(HudStatusPacket.PacketType));
         Assert.That(BitConverter.ToInt64(buffer, 9), Is.EqualTo(-5), "money first");
         Assert.That(BitConverter.ToInt32(buffer, 9 + 8 + 12), Is.EqualTo(1284), "points after money and the three floats");
         Assert.That(buffer[9 + 30 - 3], Is.EqualTo(2), "license");
         Assert.That(buffer[9 + 30 - 2], Is.EqualTo(20), "ticketsLimit");
+        Assert.That(buffer[9 + 30], Is.EqualTo((byte)'B'), "the class last");
     }
 
     [Test]
@@ -101,6 +108,7 @@ public class DrivingHudTests
         var r = new DriverRecord { Points = 1284, Money = 523_400, Km = 812.4, CleanKm = 6.4, PoliceDay = Now / DrivingRules.DayMs, PoliceDayTickets = 7 };
         var s = HudPackets.Status(r, LicenseColor.Gold, P, policeSlot: true, Now);
         Assert.That((s.Points, s.Money, s.License), Is.EqualTo((1284, 523_400L, (byte)LicenseColor.Gold)));
+        Assert.That(s.Tier, Is.Empty, "no class");
         Assert.That(s.Km, Is.EqualTo(812.4f).Within(0.001f));
         Assert.That((s.CleanKm, s.BonusKm), Is.EqualTo((6.4f, 10f)));
         Assert.That(s.Flags, Is.EqualTo(HudStatusFlags.PoliceSlot));
@@ -110,13 +118,39 @@ public class DrivingHudTests
         r.PoliceDay--;
         r.PoliceSuspendedUntil = Now + 90_500;
         var english = new DrivingParams { Language = "en" };
-        s = HudPackets.Status(r, LicenseColor.Blue, english, policeSlot: false, Now);
+        s = HudPackets.Status(r, LicenseColor.Blue, english, policeSlot: false, Now, TierRules.Name(english.Tiers, "b"));
+        Assert.That(s.Tier, Is.EqualTo("B"), "the class's spelling in Driving.Tiers");
         Assert.That(s.TicketsToday, Is.EqualTo(0), "yesterday's tickets");
         Assert.That(s.Suspended, Is.EqualTo(91));
         Assert.That(s.Flags, Is.EqualTo(HudStatusFlags.English));
 
         r.PoliceSuspendedUntil = Now + 30L * 86_400_000;
         Assert.That(HudPackets.Status(r, LicenseColor.Blue, P, false, Now).Suspended, Is.EqualTo(ushort.MaxValue), "clamped, not wrapped");
+    }
+
+    [Test]
+    public void Text_FitsTheFieldWithItsTerminator()
+    {
+        Assert.That(HudEncode.Text(null, 8), Is.Empty);
+        Assert.That(HudEncode.Text("S", 8), Is.EqualTo("S"));
+        Assert.That(HudEncode.Text("1234567", 8), Is.EqualTo("1234567"));
+        Assert.That(HudEncode.Text("12345678", 8), Is.EqualTo("1234567"), "room for the terminator");
+        Assert.That(HudEncode.Text("スーパー", 8), Is.EqualTo("スー"), "3 bytes a character, never cut inside one");
+        Assert.That(HudEncode.Text("A😀😀", 8), Is.EqualTo("A😀"), "not between the halves of a surrogate pair");
+
+        var buffer = new byte[256];
+        var writer = new PacketWriter(buffer);
+        Assert.DoesNotThrow(() => writer.WritePacket(HudPackets.Status(new DriverRecord(), LicenseColor.Green, P, false, Now, "SuperGT500")),
+            "a long class can't overflow the field");
+    }
+
+    [Test]
+    public void StatusKey_TheClassCounts()
+    {
+        var status = new HudStatusPacket { Points = 100, Tier = "B" };
+        var other = new HudStatusPacket { Points = 100, Tier = "A" };
+        Assert.That(HudStatusKey.Of(status), Is.Not.EqualTo(HudStatusKey.Of(other)));
+        Assert.That(HudStatusKey.Of(status), Is.EqualTo(HudStatusKey.Of(new HudStatusPacket { Points = 100, Tier = "B" })));
     }
 
     [Test]

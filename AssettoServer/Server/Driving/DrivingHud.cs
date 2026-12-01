@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Text;
 using AssettoServer.Network.ClientMessages;
 using AssettoServer.Network.Tcp;
 using AssettoServer.Server.Configuration;
@@ -150,10 +151,10 @@ public sealed class DrivingHud
 }
 
 /// <summary>The status fields that are worth an update (distances to 0.1 km, the suspension to the minute)</summary>
-public readonly record struct HudStatusKey(long Money, int Points, int Km10, int CleanKm10, int BonusKm10, int SuspendedMinutes, byte License, HudStatusFlags Flags, byte TicketsToday, byte TicketsLimit)
+public readonly record struct HudStatusKey(long Money, int Points, int Km10, int CleanKm10, int BonusKm10, int SuspendedMinutes, byte License, HudStatusFlags Flags, byte TicketsToday, byte TicketsLimit, string Tier)
 {
     public static HudStatusKey Of(HudStatusPacket s) => new(s.Money, s.Points, (int)MathF.Floor(s.Km * 10), (int)MathF.Floor(s.CleanKm * 10),
-        (int)MathF.Round(s.BonusKm * 10), (s.Suspended + 59) / 60, s.License, s.Flags, s.TicketsToday, s.TicketsLimit);
+        (int)MathF.Round(s.BonusKm * 10), (s.Suspended + 59) / 60, s.License, s.Flags, s.TicketsToday, s.TicketsLimit, s.Tier);
 }
 
 /// <summary>Status updates of one client: only on change, at most every <see cref="MinIntervalMilliseconds"/></summary>
@@ -188,12 +189,30 @@ public static class HudEncode
     public static ushort Tenths(long milliseconds) => U16(milliseconds / 100.0);
 
     public static byte SessionId(EntryCar? car) => car?.SessionId ?? 255;
+
+    /// <summary>Text for a fixed string field: cut to leave room for the terminator, never inside a character</summary>
+    public static string Text(string? value, int capacity)
+    {
+        if (string.IsNullOrEmpty(value)) return "";
+        int bytes = 0, end = 0;
+        while (end < value.Length)
+        {
+            int length = char.IsSurrogatePair(value, end) ? 2 : 1;
+            int size = Encoding.UTF8.GetByteCount(value.AsSpan(end, length));
+            if (bytes + size > capacity - 1) break;
+            bytes += size;
+            end += length;
+        }
+
+        return value[..end];
+    }
 }
 
 /// <summary>Builds the HUD packets from the Driving state (pure, for unit tests)</summary>
 public static class HudPackets
 {
-    public static HudStatusPacket Status(DriverRecord r, LicenseColor license, DrivingParams p, bool policeSlot, long now)
+    /// <param name="tier">Class of the car the player drives (<see cref="TierRules.Name"/>), null if none</param>
+    public static HudStatusPacket Status(DriverRecord r, LicenseColor license, DrivingParams p, bool policeSlot, long now, string? tier = null)
     {
         var flags = policeSlot ? HudStatusFlags.PoliceSlot : HudStatusFlags.None;
         if (p.Language == "en") flags |= HudStatusFlags.English;
@@ -210,7 +229,8 @@ public static class HudPackets
             License = (byte)license,
             Flags = flags,
             TicketsToday = HudEncode.U8(today ? r.PoliceDayTickets : 0),
-            TicketsLimit = HudEncode.U8(p.Police.PlayerTicketsPerDay)
+            TicketsLimit = HudEncode.U8(p.Police.PlayerTicketsPerDay),
+            Tier = HudEncode.Text(tier, HudStatusPacket.TierCapacity)
         };
     }
 
