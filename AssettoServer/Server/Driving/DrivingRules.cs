@@ -80,6 +80,13 @@ public static class TierRules
         return -1;
     }
 
+    /// <summary>The class's spelling in the list, null for none or one not in the list</summary>
+    public static string? Name(IReadOnlyList<TierParams> tiers, string? id)
+    {
+        int index = Index(tiers, id);
+        return index >= 0 ? tiers[index].Id : null;
+    }
+
     /// <summary>Highest class bought, -1 if none</summary>
     public static int Highest(DriverRecord? r, IReadOnlyList<TierParams> tiers)
     {

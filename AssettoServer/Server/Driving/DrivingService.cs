@@ -331,7 +331,8 @@ public sealed class DrivingService : BackgroundService
         {
             long now = UnixNow;
             var r = _data.Drivers.TryGetValue(Key(client.Guid), out var found) ? found : new DriverRecord();
-            status = HudPackets.Status(r, DrivingRules.License(r, now, _params), _params, client.EntryCar.IsPoliceSlot, now);
+            status = HudPackets.Status(r, DrivingRules.License(r, now, _params), _params, client.EntryCar.IsPoliceSlot, now,
+                TierRules.Name(_params.Tiers, client.EntryCar.Tier));
         }
 
         Hud.SendStatus(client, status, _sessionManager.ServerTimeMilliseconds, force);

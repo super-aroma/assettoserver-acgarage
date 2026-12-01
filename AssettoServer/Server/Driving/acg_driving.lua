@@ -1,83 +1,100 @@
 -- ACGarage Driving HUD (AssettoServer, Driving.Hud).
--- Draws the driver points status bar, toasts, the police stop banner, the ticket card and the radio of police
--- players from the server's online events. The server sends numbers and session IDs only; the texts are made here
--- in the server's language (script configuration: language, slowSide).
+-- Draws the driver's status, toasts, the police stop card, the ticket and the radio of police players from the
+-- server's online events, Gran Turismo-like: one column in a corner of the screen (status, then the police card, then
+-- the toasts), nothing over the mirror, the gauges or the road. The server sends numbers, session IDs and the car's
+-- class; the texts are made here in the server's language (script configuration: language, slowSide).
+-- The player can hide the HUD (a key, Alt+H by default), size it, switch to one line or to toasts only and move it to
+-- another corner (CSP's online extras menu, kept with ac.storage). The police stop and the ticket always show.
 -- The script says hello to the server once it can draw; the server then stops writing the same things to the chat.
 -- If drawing keeps failing, it tells the server (state 0) and the chat messages come back.
 
-local VERSION = 1
+local VERSION = 2
 
--- Style: every colour and size of the HUD in one place. Sizes are pixels at 1080p, scaled with the screen height.
+-- Style: every colour and size of the HUD in one place. Sizes are pixels at 1080p, scaled with the screen height and
+-- the player's size option.
 local function hex(h, a)
   return rgbm(tonumber(h:sub(2, 3), 16) / 255, tonumber(h:sub(4, 5), 16) / 255, tonumber(h:sub(6, 7), 16) / 255, a or 1)
 end
 
 local S = {
-  -- Surfaces: dark slate panels, thin light border, soft shadow, no glow
-  panel = rgbm(20 / 255, 24 / 255, 33 / 255, 0.82),
-  panelBorder = rgbm(1, 1, 1, 0.10),
-  divider = rgbm(1, 1, 1, 0.12),
-  shadow = rgbm(0, 0, 0, 0.09), -- per layer, 3 layers
-  barTrack = rgbm(1, 1, 1, 0.10),
-  rowSelected = hex('#F2F4F8'),
-  segment = rgbm(1, 1, 1, 0.05),
-  keyBorder = rgbm(1, 1, 1, 0.28),
-  iconBox = rgbm(1, 1, 1, 0.07),
+  -- Surfaces: translucent, no border, no glow; the text carries a shadow
+  surface = rgbm(11 / 255, 14 / 255, 19 / 255, 0.62),
+  surfaceStrong = rgbm(11 / 255, 14 / 255, 19 / 255, 0.84), -- things to act on or to read: police, ticket, toast bodies
+  cellDark = rgbm(22 / 255, 27 / 255, 35 / 255, 0.92), -- GT7's position box
+  cellBorder = rgbm(1, 1, 1, 0.28),
+  cellLight = hex('#E4E7EC'), -- GT7's own row: the next car to stop, the current step
+  onLight = hex('#12151B'),
+  onLightLabel = hex('#4A5263'),
+  hair = rgbm(1, 1, 1, 0.14),
+  hairSoft = rgbm(1, 1, 1, 0.08),
+  track = rgbm(1, 1, 1, 0.16),
+  timeTrack = rgbm(1, 1, 1, 0.10),
+  timeFill = rgbm(1, 1, 1, 0.75),
+  keyFill = rgbm(11 / 255, 14 / 255, 19 / 255, 0.55),
+  shadow = rgbm(0, 0, 0, 0.55),
   -- Text
   text = hex('#FFFFFF'),
-  label = hex('#A7B0C0'),
-  dim = hex('#6B7385'),
-  dark = hex('#11141B'), -- on light fills
-  darkLabel = hex('#4A5263'),
-  pill = hex('#D9DEE7'),
-  -- Accents
-  gold = hex('#E8C15A'),
-  blue = hex('#4DA3FF'),
-  green = hex('#3DDC97'),
-  red = hex('#E5243B'),
-  purple = hex('#8E5BFF'),
-  yellow = hex('#F2D40B'),
+  label = hex('#AEB6C4'),
+  dim = hex('#788293'),
+  soft = hex('#E6E9EE'),
+  hint = hex('#D2D7DF'),
+  -- Colours mean something: red loss or police, blue gain, purple best, yellow notice
+  red = hex('#C8352B'),
+  negText = hex('#FF7A6E'),
+  warnNum = hex('#FF6A5C'),
+  purple = hex('#8E4FB8'),
+  blue = hex('#2F93DA'),
+  yellow = hex('#E2BD3A'),
+  licGreen = hex('#4CB584'),
+  licBlue = hex('#4A8FE0'),
+  licGold = hex('#D6AE4C'),
+  duty = hex('#5CC48E'),
+  dutyText = hex('#7FD3A6'),
   -- Fonts (DirectWrite). Japanese text uses fontJa; numbers always fontNum (Segoe UI digits are tabular)
   fontText = 'Segoe UI',
   fontJa = 'Yu Gothic UI',
   fontNum = 'Segoe UI',
-  weightValue = 'SemiBold',
-  weightTitle = 'SemiBold',
-  labelSpacingEn = 0.8, -- extra letter spacing of upper case English labels (px)
+  ascent = 1.08, -- the baseline below the top of a line of Segoe UI / Yu Gothic UI, × size
+  labelSpacingEn = 0.75, -- letter spacing of upper case English labels (px)
   -- Sizes
-  margin = 24,
-  radius = 9,
-  radiusSmall = 4,
-  border = 1,
-  sizeLabel = 11.5,
-  sizeValue = 17,
-  sizeSmall = 11,
-  sizeBody = 13.5,
-  sizeTitle = 24,
+  margin = 40,
+  column = 540,
+  gap = 10,
+  radius = 4,
+  radiusTag = 3,
+  radiusCell = 2,
+  sizeLabel = 14,
+  sizeLabelEn = 12.5,
+  sizeValue = 25,
+  sizeUnit = 15,
   sizeBig = 40,
-  sizeTicketFine = 30,
-  statusGroupPad = 14,
-  statusMinWidths = { 96, 128, 124, 104 },
-  statusHeight = 62,
-  statusFooter = 30,
-  toastWidth = 340,
-  toastHeight = 46,
-  toastGap = 6,
-  toastMax = 4,
-  toastLife = 5.5,
-  toastTag = 56,
-  bannerWidth = 640,
-  arrowSize = 92,
-  ticketWidth = 330,
+  sizeTitle = 27,
+  sizeMin = 13,
+  compactHeight = 40,
+  toastWidth = 440,
+  toastHeight = 58,
+  toastCell = 86,
+  toastGap = 8,
+  toastMax = 3,
+  toastDelay = 2, -- gains and notices wait this long while the stop card asks for something
+  stopHeight = 304,
+  ticketHeight = 330,
   ticketLife = 12,
-  radioWidth = 330,
-  radioRow = 50,
+  edgeWidth = 76,
+  edgeHeight = 132,
+  edgeTop = 430,
+  radioWidth = 360,
   frameMaxMeters = 400,
   frameMinSize = 28,
-  -- Motion: short ease-out fades and slides, nothing bouncy
+  -- Motion: short ease-out fades and slides; only the move-over cue keeps moving
   fadeIn = 0.2,
-  fadeOut = 0.25,
-  slide = 28,
+  fadeOut = 0.24,
+  cardIn = 0.22,
+  slide = 16,
+  slideOut = 12,
+  relayout = 0.15,
+  -- The options window (window units, not scaled with the HUD)
+  optWidth = 460,
 }
 
 -- Configuration from the server (the script's INI section)
@@ -105,7 +122,7 @@ local function fmtYen(n)
   return (n < 0 and '−' or '') .. '¥' .. fmtInt(math.abs(n))
 end
 local function fmtSigned(n) return (n > 0 and '+' or n < 0 and '−' or '±') .. fmtInt(math.abs(n)) end
-local function fmtKm(km) return string.format('%.1f km', math.max(0, km)) end
+local function fmt1(km) return string.format('%.1f', math.max(0, km)) end
 local function fmtLap(ms)
   ms = math.floor(ms)
   return string.format('%d:%02d.%03d', math.floor(ms / 60000), math.floor(ms / 1000) % 60, ms % 1000)
@@ -114,52 +131,72 @@ end
 local T = {
   ja = {
     license = { [0] = 'グリーン', [1] = 'ブルー', [2] = 'ゴールド' },
-    licenseLabel = '免許', policeLabel = 'パトカー', points = 'ドライバーポイント', money = '所持金', km = '走行距離',
-    toBonus = '無事故ボーナスまで', ticketsToday = '今日の取り締まり',
+    classLabel = 'クラス', carLabel = '車両', policeBox = '警察', policeMini = '警',
+    licenseLabel = '免許', policeLabel = 'パトカー', points = 'ドライバーポイント', money = '所持金', ticketsToday = '今日の取り締まり',
+    clean = '無事故', bonusIn = 'ボーナスまで',
     suspended = function(min) return string.format('パトカーの権限停止中 あと %d 分', min) end,
+    suspendedShort = function(min) return string.format('停止中 %d 分', min) end,
     aiCar = 'AI 車両', policeCar = 'パトカー', someone = '違反車両',
-    streak = function(km) return string.format('無事故 %s km ボーナス', km) end,
-    contact = '接触（あなたが当てた側）', contactShared = '接触（双方の責任）', ram = 'パトカーへの接触',
+    streak = function(km) return string.format('無事故ボーナス（%s km）', km) end,
+    streakSub = function(km) return string.format('%s km を接触なしで走りました', km) end,
+    contact = '接触（あなたが当てた側）', contactShared = '接触（双方の責任）', ram = 'パトカーへの接触', streakReset = '無事故はリセット',
     lapBest = function(t) return '自己ベスト ' .. t end,
-    rank = function(r) return r .. '位' end,
+    rank = function(r) return r .. ' 位' end,
     licenseChanged = function(name) return '免許が' .. name .. 'になりました' end,
     policeSuspended = '接触のため、パトカーの権限を停止', suspendedFor = function(min) return min .. ' 分（停止中にまた当てると倍）' end,
     requested = function(n) return n .. ' に停止を求めました' end, requestedSub = '停車を待っています',
     targetStopped = function(n) return n .. ' が停車しました' end, targetStoppedSub = '後ろに停めてください',
-    ticketDone = function(n) return n .. ' を取り締まりました' end, noReward = '報酬なし（1日の上限か、同じ相手）',
+    ticketDone = function(n) return n .. ' を取り締まりました' end, noReward = '報酬なし（1 日の上限か、同じ相手）',
     policeEscaped = function(n) return n .. ' が逃走しました' end,
-    tagPolice = '警察', tagBest = 'BEST', tagLicense = '免許', tagNotice = '!',
+    tagPolice = '警察', tagBest = 'BEST', tagLicense = '免許', tagNotice = '!', unit = 'pt', sep = '・',
     side = { left = '左', right = '右' },
+    stopHead = '停止の指示', timeLeft = '残り', seconds = '秒',
     stopTitle = function(side) return side .. 'に寄せて止まってください' end,
     moveOverTitle = function(side) return '一番' .. side .. 'の車線か路肩に寄せてください' end,
     holdTitle = 'そのまま停車してください',
     waitTitle = 'パトカーを待っています',
-    stopSub = function(speed, cap, where, d, car)
-      return string.format('測定 %d km/h（上限 %d km/h）・%s %d m に%s', speed, cap, where, d, car)
-    end,
+    where = function(where, d, car) return string.format('%s %d m に%s', where, d, car) end,
     behind = '後方', ahead = '前方', unmarked = '覆面パトカー',
-    steps = function(side, hold) return { '一番' .. side .. 'の車線か路肩へ', string.format('停車（%s 秒）', hold), '反則金' } end,
-    seconds = '秒', arrow = function(side) return side .. 'へ' end,
-    ticketPreview = '交通反則告知（停車したあとに出ます）', ticketFinal = '交通反則告知', escapedHead = '停止の指示に従いませんでした',
-    violation = '違反', speeding = '速度超過', escape = '逃走',
-    measured = '測定', measuredValue = function(s, cap) return string.format('%d km/h（上限 %d km/h）', s, cap) end,
-    fine = '反則金', unchanged = function(name) return name .. '（変わりません）' end,
+    measured = '測定', cap = '上限', afterStop = '停車後の反則',
+    steps = function(side, hold) return { side .. '端の車線・路肩へ', '停車 ' .. hold .. ' 秒', '反則金' } end,
+    arrow = function(side) return side .. 'へ' end,
+    ticketFinal = '交通反則告知', escapedHead = '停止の指示に従いませんでした',
+    speeding = '速度超過', escape = '逃走', capNote = function(cap) return string.format('（上限 %d km/h）', cap) end,
+    fine = '反則金', unchanged = function(name) return name .. '（変わりません）' end, cleanReset = 'リセット（0.0 km から）',
     radio = '無線', onDuty = function(s) return string.format('勤務中 %d 秒', s) end, onDutyStop = '勤務中', standby = '待機中',
-    noTargets = '速度超過の車はいません',
+    dutyOn = '勤務中', dutyOff = '待機中', dutySuspended = '停止中',
+    noTargets = '速度超過の車はいません', nextTarget = '次に止める',
     dirs = { '前方', '右前', '右', '右後ろ', '後方', '左後ろ', '左', '左前' },
     keys = { 'パッシング', 'ホーン', '/stop' },
     hint = function(m) return string.format('前方 %d m 以内の車に停止を求める', m) end,
     ownStop = '停止中', ownRequested = '停車を待っています', ownStopped = '停車しました。後ろに停めてください',
     stopCancelled = '停止の指示は取り消されました', stopCancelledSub = 'パトカーが向かえませんでした。反則はありません',
+    -- Options
+    optTitle = 'ACGarage HUD', optTooltip = '表示・サイズ・位置', optDisplay = '表示', optNotice = 'お知らせ',
+    optShow = 'HUD を表示', optOn = 'オン', optOff = 'オフ', optKey = '切り替えキー',
+    optMode = '表示モード', modes = { full = '標準', compact = '簡略', notify = '通知のみ' },
+    optSize = 'サイズ', optCorner = '位置', corners = { tl = '左上', tr = '右上', bl = '左下', br = '右下' },
+    optAlways = '停止の指示と反則告知は、HUD を隠していても表示します。',
+    optReset = '既定に戻す', optClose = '閉じる',
+    help = {
+      none = '変更はすぐ反映され、次回も引き継がれます。',
+      visible = 'HUD の表示と非表示を切り替えます。キーは押して変えられます。',
+      mode = '簡略：1 行だけ。通知のみ：ステータスを隠し、通知だけ出します。',
+      size = 'HUD の大きさ（75〜150 %）。',
+      corner = '警察の無線（パトカー側）は反対側の上に出ます。',
+    },
   },
   en = {
     license = { [0] = 'GREEN', [1] = 'BLUE', [2] = 'GOLD' },
-    licenseLabel = 'LICENCE', policeLabel = 'POLICE', points = 'DRIVER POINTS', money = 'MONEY', km = 'DISTANCE',
-    toBonus = 'CLEAN BONUS IN', ticketsToday = 'TICKETS TODAY',
+    classLabel = 'CLASS', carLabel = 'CAR', policeBox = 'POLICE', policeMini = 'P',
+    licenseLabel = 'LICENCE', policeLabel = 'POLICE CAR', points = 'DRIVER POINTS', money = 'MONEY', ticketsToday = 'TICKETS TODAY',
+    clean = 'CLEAN', bonusIn = 'bonus in',
     suspended = function(min) return string.format('Police powers suspended: %d min left', min) end,
+    suspendedShort = function(min) return string.format('Suspended %d min', min) end,
     aiCar = 'AI car', policeCar = 'Police car', someone = 'The driver',
-    streak = function(km) return string.format('%s km clean bonus', km) end,
-    contact = 'Contact (you hit them)', contactShared = 'Contact (shared fault)', ram = 'Hitting a police car',
+    streak = function(km) return string.format('Clean bonus (%s km)', km) end,
+    streakSub = function(km) return string.format('%s km without a contact', km) end,
+    contact = 'Contact (you hit them)', contactShared = 'Contact (shared fault)', ram = 'Hitting a police car', streakReset = 'clean streak reset',
     lapBest = function(t) return 'Personal best ' .. t end,
     rank = function(r) return '#' .. r end,
     licenseChanged = function(name) return 'Licence now ' .. name:lower() end,
@@ -168,35 +205,48 @@ local T = {
     targetStopped = function(n) return n .. ' stopped' end, targetStoppedSub = 'Stop behind the car',
     ticketDone = function(n) return 'Ticket for ' .. n end, noReward = 'No reward (daily cap or same driver)',
     policeEscaped = function(n) return n .. ' escaped' end,
-    tagPolice = 'POLICE', tagBest = 'BEST', tagLicense = 'LIC', tagNotice = '!',
+    tagPolice = 'POLICE', tagBest = 'BEST', tagLicense = 'LIC', tagNotice = '!', unit = 'pt', sep = ' · ',
     side = { left = 'left', right = 'right' },
+    stopHead = 'STOP REQUEST', timeLeft = '', seconds = 's',
     stopTitle = function(side) return 'Pull over to the ' .. side .. ' and stop' end,
     moveOverTitle = function(side) return 'Move to the ' .. side .. 'most lane or the shoulder' end,
     holdTitle = 'Stay stopped',
     waitTitle = 'Wait for the police car',
-    stopSub = function(speed, cap, where, d, car)
-      return string.format('Measured %d km/h (limit %d km/h) · %s %d m %s', speed, cap, car, d, where)
-    end,
+    where = function(where, d, car) return string.format('%s %d m %s', car, d, where) end,
     behind = 'behind', ahead = 'ahead', unmarked = 'Unmarked police car',
-    steps = function(side, hold) return { side:upper() .. 'MOST LANE OR SHOULDER', string.format('STOP (%s S)', hold), 'FINE' } end,
-    seconds = 'SEC', arrow = function(side) return side:upper() end,
-    ticketPreview = 'TRAFFIC TICKET (AFTER YOU STOP)', ticketFinal = 'TRAFFIC TICKET', escapedHead = 'YOU DID NOT STOP',
-    violation = 'Violation', speeding = 'Speeding', escape = 'Escape',
-    measured = 'Measured', measuredValue = function(s, cap) return string.format('%d km/h (limit %d km/h)', s, cap) end,
-    fine = 'FINE', unchanged = function(name) return name .. ' (unchanged)' end,
+    measured = 'MEASURED', cap = 'LIMIT', afterStop = 'TICKET',
+    steps = function(side, hold) return { side:sub(1, 1):upper() .. side:sub(2) .. ' lane / shoulder', 'Stop ' .. hold .. ' s', 'Fine' } end,
+    arrow = function(side) return side:upper() end,
+    ticketFinal = 'TRAFFIC TICKET', escapedHead = 'YOU DID NOT STOP',
+    speeding = 'Speeding', escape = 'Escape', capNote = function(cap) return string.format('(limit %d km/h)', cap) end,
+    fine = 'Fine', unchanged = function(name) return name .. ' (unchanged)' end, cleanReset = 'Reset (from 0.0 km)',
     radio = 'RADIO', onDuty = function(s) return string.format('ON DUTY %ds', s) end, onDutyStop = 'ON DUTY', standby = 'STANDBY',
-    noTargets = 'No speeding cars',
+    dutyOn = 'On duty', dutyOff = 'Standby', dutySuspended = 'Suspended',
+    noTargets = 'No speeding cars', nextTarget = 'next to stop',
     dirs = { 'ahead', 'ahead right', 'right', 'behind right', 'behind', 'behind left', 'left', 'ahead left' },
     keys = { 'FLASH', 'HORN', '/stop' },
     hint = function(m) return string.format('Asks the car ahead within %d m to stop', m) end,
     ownStop = 'STOP', ownRequested = 'Waiting for the stop', ownStopped = 'Stopped. Stop behind it',
     stopCancelled = 'Stop cancelled', stopCancelledSub = 'The police car could not reach you. No ticket',
+    optTitle = 'ACGarage HUD', optTooltip = 'Show, size and corner', optDisplay = 'Display', optNotice = 'Note',
+    optShow = 'Show the HUD', optOn = 'On', optOff = 'Off', optKey = 'Key',
+    optMode = 'Mode', modes = { full = 'Full', compact = 'Compact', notify = 'Toasts only' },
+    optSize = 'Size', optCorner = 'Corner', corners = { tl = 'Top left', tr = 'Top right', bl = 'Bottom left', br = 'Bottom right' },
+    optAlways = 'Police stops and tickets show even when the HUD is hidden.',
+    optReset = 'Defaults', optClose = 'Close',
+    help = {
+      none = 'Changes apply at once and are kept for next time.',
+      visible = 'Shows or hides the HUD. Click the key to change it.',
+      mode = 'Compact: one line. Toasts only: no status, toasts only.',
+      size = 'Size of the HUD (75 to 150 %).',
+      corner = 'The police radio (police cars) goes to the other top corner.',
+    },
   }
 }
 
 local lang = cfg.language
 local function tr() return T[lang] or T.ja end
-local function licenseColor(l) return l == 2 and S.gold or l == 1 and S.blue or S.green end
+local function licenseColor(l) return l == 2 and S.licGold or l == 1 and S.licBlue or S.licGreen end
 
 -- State -----------------------------------------------------------------------------------------------------------------
 
@@ -207,12 +257,86 @@ local toasts = {}
 local stop, stopAt, stopAlpha = nil, -100, 0
 local ticket = nil
 local radio, radioAt, radioAlpha = nil, -100, 0
+local hudAlpha = 1
 local helloSent, helloTries, broken, failedFrames = -100, 0, false, 0
 
 local function copy(msg, fields)
   local t = {}
   for _, k in ipairs(fields) do t[k] = tonumber(msg[k]) or 0 end
   return t
+end
+
+-- HUD options of the player (CSP storage: kept between sessions) ------------------------------------------------------
+
+local OPTION_DEFAULTS = { visible = true, mode = 'full', scale = 1.0, corner = 'tr' }
+local MODES = { full = true, compact = true, notify = true }
+local CORNERS = { tr = true, tl = true, br = true, bl = true }
+
+-- A stored value as the HUD can use it: anything unexpected falls back to the default
+local function cleanOption(key, value)
+  if key == 'visible' then
+    if type(value) ~= 'boolean' then return OPTION_DEFAULTS.visible end
+    return value
+  elseif key == 'mode' then
+    return MODES[value] and value or OPTION_DEFAULTS.mode
+  elseif key == 'corner' then
+    return CORNERS[value] and value or OPTION_DEFAULTS.corner
+  elseif key == 'scale' then
+    value = tonumber(value)
+    if not value or value ~= value then return OPTION_DEFAULTS.scale end
+    return math.floor(math.min(math.max(value, 0.75), 1.5) * 20 + 0.5) / 20
+  end
+  return nil
+end
+
+local opts = {}
+for k, v in pairs(OPTION_DEFAULTS) do opts[k] = v end
+local stored = nil
+if ac.storage then
+  local ok, s = pcall(ac.storage, { visible = true, mode = 'full', scale = 1.0, corner = 'tr' }, 'acgHud')
+  if ok and s then
+    stored = s
+    for k in pairs(OPTION_DEFAULTS) do
+      local okGet, v = pcall(function() return s[k] end)
+      if okGet then opts[k] = cleanOption(k, v) end
+    end
+  end
+end
+
+local optionsChangedAt = -100
+local function setOption(key, value)
+  value = cleanOption(key, value)
+  if value == nil or opts[key] == value then return end
+  opts[key] = value
+  if key == 'mode' or key == 'corner' then optionsChangedAt = now end
+  if stored then pcall(function() stored[key] = value end) end
+end
+
+-- The key showing and hiding the HUD: a control of AC (controls.ini, can be changed in the options), else a fixed Alt+H
+local toggleKey, toggleShortcut
+do
+  local keyH = ui.KeyIndex and ui.KeyIndex.H
+  if keyH and ac.ControlButton then
+    local ok, b = pcall(ac.ControlButton, 'acgarage/Toggle HUD', { keyboard = { key = keyH, alt = true } })
+    if ok and b then toggleKey = b end
+  end
+  if not toggleKey and keyH and ui.shortcut then
+    local ok, s = pcall(ui.shortcut, { key = keyH, alt = true })
+    if ok and s then toggleShortcut = s end
+  end
+end
+
+local function togglePressed()
+  local uiState = ac.getUI()
+  -- Typing in the chat
+  if uiState and uiState.wantCaptureKeyboard then return false end
+  local ok, pressed = false, false
+  if toggleKey then
+    ok, pressed = pcall(function() return toggleKey:pressed() end)
+  elseif toggleShortcut then
+    ok, pressed = pcall(toggleShortcut)
+  end
+  return ok and pressed == true
 end
 
 -- Online events (the same layouts as AssettoServer/Server/Driving/DrivingHudPackets.cs) -------------------------------
@@ -241,10 +365,12 @@ ac.OnlineEvent({
   flags = ac.StructItem.byte(),
   ticketsToday = ac.StructItem.byte(),
   ticketsLimit = ac.StructItem.byte(),
+  tier = ac.StructItem.string(8),
 }, function(sender, msg)
   if sender ~= nil then return end
   local first = status == nil
   status = copy(msg, { 'money', 'points', 'km', 'cleanKm', 'bonusKm', 'suspended', 'license', 'flags', 'ticketsToday', 'ticketsLimit' })
+  status.tier = (tostring(msg.tier or ''):gsub('^%s+', ''):gsub('%s+$', ''))
   status.police = status.flags % 2 == 1
   if not ac.configValues then lang = math.floor(status.flags / 2) % 2 == 1 and 'en' or 'ja' end
   statusAt = now
@@ -254,12 +380,28 @@ ac.OnlineEvent({
   end
 end)
 
--- Newest on top; the oldest beyond toastMax goes
+-- How long a toast stays (s), and the losses (red): they go above gains and notices and are dropped last
+local TOAST_LIFE = { [1] = 4.5, [2] = 6, [3] = 6, [4] = 5, [5] = 6, [8] = 6, [9] = 4.5, [10] = 4.5, [11] = 4.5, [12] = 4.5, [13] = 6 }
+local TOAST_LOSS = { [2] = true, [3] = true, [8] = true }
+
+-- Newest first; beyond toastMax the oldest gain or notice goes (else the oldest)
 local function pushToast(t)
   t.born = now
+  -- While the stop card asks for something, gains and notices wait a little (not the stop's own cancellation)
+  if not TOAST_LOSS[t.kind] and t.kind ~= 13 and stop and not stop.ended then t.born = now + S.toastDelay end
+  t.life = TOAST_LIFE[t.kind] or 5
   t.y = nil
   table.insert(toasts, 1, t)
-  while #toasts > S.toastMax do table.remove(toasts) end
+  while #toasts > S.toastMax do
+    local drop = #toasts
+    for i = #toasts, 2, -1 do
+      if not TOAST_LOSS[toasts[i].kind] then
+        drop = i
+        break
+      end
+    end
+    table.remove(toasts, drop)
+  end
 end
 
 ac.OnlineEvent({
@@ -278,9 +420,10 @@ ac.OnlineEvent({
   if sender ~= nil then return end
   local t = copy(msg, { 'points', 'money', 'value', 'speed', 'rank', 'kind', 'license', 'licenseBefore', 'other', 'flags' })
   if t.kind == 6 or t.kind == 7 then
-    -- Ticket or escape: the ticket card (takes the place of the expected one)
-    ticket = { final = true, escaped = t.kind == 7, points = t.points, fine = t.money, speed = t.speed, cap = t.value,
-      license = t.license, before = t.licenseBefore, born = now, alpha = ticket and ticket.alpha or 0 }
+    -- Ticket or escape: the ticket card, in the place of the stop card (whichever packet comes first)
+    ticket = { escaped = t.kind == 7, points = t.points, fine = t.money, speed = t.speed, cap = t.value, license = t.license,
+      before = t.licenseBefore, born = now, alpha = ticket and ticket.alpha or 0 }
+    if stop then stop.ended = true end
   elseif t.kind > 0 then
     pushToast(t)
   end
@@ -306,7 +449,7 @@ ac.OnlineEvent({
   local s = copy(msg, { 'fine', 'speed', 'cap', 'distance', 'timeLeft', 'timeTotal', 'ticketPoints', 'phase', 'flags', 'hold', 'holdTotal',
     'license', 'licenseAfter' })
   if s.phase == 0 then
-    -- The stop ended: the banner fades out; the expected ticket goes with it unless the real one comes
+    -- The stop ended: the card fades out (the ticket takes its place if one comes)
     if stop then stop.ended = true end
     return
   end
@@ -316,12 +459,11 @@ ac.OnlineEvent({
   s.inPlace = math.floor(f / 4) % 2 == 1
   s.moveOver = math.floor(f / 8) % 2 == 1
   s.policePlayer = math.floor(f / 16) % 2 == 1
+  -- A new stop: its tag dims once, an old ticket makes room
+  local new = not stop or stop.ended
+  s.appearedAt = new and now or stop.appearedAt
+  if new and ticket then ticket.born = math.min(ticket.born, now - S.ticketLife) end
   stop, stopAt = s, now
-  -- The ticket to expect, until the real one comes
-  if not (ticket and ticket.final) then
-    ticket = { final = false, points = s.ticketPoints, fine = s.fine, speed = s.speed, cap = s.cap, license = s.license, before = s.license,
-      after = s.licenseAfter, born = ticket and ticket.born or now, alpha = ticket and ticket.alpha or 0 }
-  end
 end)
 
 ac.OnlineEvent({
@@ -378,10 +520,14 @@ end
 
 -- Drawing helpers ------------------------------------------------------------------------------------------------------
 
-local sc = 1
+local sc = 1 -- screen height and the size option
+local scr = 1 -- screen height only (margins)
+local shadows = true
+local CF = ui.CornerFlags or {}
 local function px(v) return v * sc end
 local function fade(c, a) return rgbm(c.r, c.g, c.b, c.mult * a) end
 local function easeOut(t) t = math.min(math.max(t, 0), 1) return 1 - (1 - t) ^ 3 end
+local function easeIn(t) t = math.min(math.max(t, 0), 1) return t * t * t end
 
 local fonts = {}
 local function makeFont(name, weight, spacing)
@@ -397,75 +543,90 @@ local function makeFont(name, weight, spacing)
   return f
 end
 
--- Text font: Japanese gets a Japanese face, English labels a little letter spacing
+-- Text font: Japanese gets a Japanese face, English labels upper case with a little letter spacing
 local function fText(weight) return makeFont(lang == 'ja' and S.fontJa or S.fontText, weight) end
-local function fLabel() return lang == 'ja' and makeFont(S.fontJa) or makeFont(S.fontText, 'SemiBold', S.labelSpacingEn) end
-local function fNum(weight) return makeFont(S.fontNum, weight or S.weightValue) end
+local function fLabel() return lang == 'ja' and makeFont(S.fontJa, 'Medium') or makeFont(S.fontText, 'SemiBold', S.labelSpacingEn) end
+local function fNum(weight) return makeFont(S.fontNum, weight or 'SemiBold') end
+local function labelSize() return lang == 'ja' and S.sizeLabel or S.sizeLabelEn end
 
 local function measure(str, size, font)
   ui.pushDWriteFont(font)
   local v = ui.measureDWriteText(str, px(size))
   ui.popDWriteFont()
-  return v
+  return v.x
 end
 
-local function text(str, size, pos, color, font)
+-- Text on a baseline, x at its start (align -1 or nil), centre (0) or end (1). Returns its width
+local function textAt(str, size, x, baseline, color, font, align)
   ui.pushDWriteFont(font)
-  ui.dwriteDrawText(str, px(size), pos, color)
+  local w = ui.measureDWriteText(str, px(size)).x
+  local x1 = align == 1 and x - w or align == 0 and x - w / 2 or x
+  local y1 = baseline - px(size) * S.ascent
+  if shadows then ui.dwriteDrawText(str, px(size), vec2(x1, y1 + px(1)), fade(S.shadow, color.mult)) end
+  ui.dwriteDrawText(str, px(size), vec2(x1, y1), color)
   ui.popDWriteFont()
-end
-
--- Text in a box, aligned (-1 start, 0 centre, 1 end), clipped to the box
-local function textIn(str, size, p1, p2, h, v, color, font)
-  ui.pushDWriteFont(font)
-  ui.dwriteDrawTextClipped(str, px(size), p1, p2, h, v, false, color)
-  ui.popDWriteFont()
-end
-
-local function panel(p1, p2, a, radius)
-  radius = radius or px(S.radius)
-  for i = 3, 1, -1 do
-    local g = px(i * 2)
-    ui.drawRectFilled(vec2(p1.x - g, p1.y - g + px(3)), vec2(p2.x + g, p2.y + g + px(3)), fade(S.shadow, a), radius + g)
-  end
-  ui.drawRectFilled(p1, p2, fade(S.panel, a), radius)
-  ui.drawRect(p1, p2, fade(S.panelBorder, a), radius, ui.CornerFlags.All, px(S.border))
-end
-
--- Filled tag (GT7 event tag): returns its width
-local function tag(str, pos, height, fill, color, a, font)
-  font = font or fText('Bold')
-  local size = height * 0.62 / sc
-  local w = measure(str, size, font).x + height * 0.8
-  ui.drawRectFilled(pos, vec2(pos.x + w, pos.y + height), fade(fill, a), px(S.radiusSmall))
-  textIn(str, size, pos, vec2(pos.x + w, pos.y + height), 0, 0, fade(color, a), font)
   return w
 end
 
--- Outlined badge (GT7 class badge): returns its width
-local function badge(str, pos, height, color, a)
-  local font = fText('SemiBold')
-  local size = height * 0.6 / sc
-  local w = measure(str, size, font).x + height * 0.9
-  ui.drawRect(pos, vec2(pos.x + w, pos.y + height), fade(color, a), px(S.radiusSmall), ui.CornerFlags.All, px(1.5))
-  textIn(str, size, pos, vec2(pos.x + w, pos.y + height), 0, 0, fade(color, a), font)
-  return w
+-- Text on a baseline cut at maxX (names, long titles)
+local function textClip(str, size, x, baseline, maxX, color, font)
+  ui.pushDWriteFont(font)
+  local y1 = baseline - px(size) * S.ascent
+  local y2 = y1 + px(size) * 1.5
+  if shadows then ui.dwriteDrawTextClipped(str, px(size), vec2(x, y1 + px(1)), vec2(maxX, y2 + px(1)), -1, -1, false, fade(S.shadow, color.mult)) end
+  ui.dwriteDrawTextClipped(str, px(size), vec2(x, y1), vec2(maxX, y2), -1, -1, false, color)
+  ui.popDWriteFont()
 end
 
-local function bar(p1, p2, frac, color, a)
-  ui.drawRectFilled(p1, p2, fade(S.barTrack, a), (p2.y - p1.y) / 2)
+-- The size that fits the text in a width (not below the smallest size)
+local function fitSize(str, size, font, width)
+  local w = measure(str, size, font)
+  if w <= px(width) then return size end
+  return math.max(S.sizeMin, size * px(width) / w)
+end
+
+local function rect(x1, y1, x2, y2, color, radius, flags)
+  if x2 - x1 < 0.5 or y2 - y1 < 0.5 then return end
+  ui.drawRectFilled(vec2(x1, y1), vec2(x2, y2), color, radius or 0, flags)
+end
+
+local function frame(x1, y1, x2, y2, color, radius, thickness)
+  ui.drawRect(vec2(x1, y1), vec2(x2, y2), color, radius or 0, CF.All, thickness or px(1))
+end
+
+local function hline(x1, x2, y, color, a) rect(x1, y, x2, y + math.max(1, px(1)), fade(color or S.hair, a)) end
+local function vline(x, y1, y2, color, a) rect(x, y1, x + math.max(1, px(1)), y2, fade(color or S.hair, a)) end
+
+local function circle(cx, cy, r, color)
+  ui.drawRectFilled(vec2(cx - r, cy - r), vec2(cx + r, cy + r), color, r)
+end
+
+local function bar(x1, y1, x2, y2, frac, color, track, a)
+  local r = (y2 - y1) / 2
+  rect(x1, y1, x2, y2, fade(track or S.track, a), r)
   frac = math.min(math.max(frac, 0), 1)
-  if frac > 0.001 then
-    ui.drawRectFilled(p1, vec2(p1.x + (p2.x - p1.x) * frac, p2.y), fade(color, a), (p2.y - p1.y) / 2)
-  end
+  if frac > 0.001 then rect(x1, y1, x1 + (x2 - x1) * frac, y2, fade(color, a), r) end
 end
 
-local function vline(x, y1, y2, a)
-  ui.drawLine(vec2(x, y1), vec2(x, y2), fade(S.divider, a), px(1))
+-- Filled tag (GT7's FINAL LAP / BEST): returns its width
+local function tag(str, x, y, h, fill, color, a, size, font)
+  size = size or 13
+  font = font or fText('Bold')
+  local w = measure(str, size, font) + px(size < 15 and 16 or 20)
+  rect(x, y, x + w, y + h, fade(fill, a), px(S.radiusTag))
+  textAt(str, size, x + w / 2, y + h / 2 + px(size) * 0.36, fade(color, a), font, 0)
+  return w
 end
 
-local function hline(x1, x2, y, color, a)
-  ui.drawLine(vec2(x1, y), vec2(x2, y), fade(color or S.divider, a), px(1))
+-- Outlined licence badge (GT7's class badge): returns its width. align 1: x is its end
+local function badge(str, x, y, h, color, a, size, align)
+  size = size or 15
+  local font = fText('SemiBold')
+  local w = measure(str, size, font) + px(size >= 15 and 20 or 16)
+  if align == 1 then x = x - w end
+  frame(x, y, x + w, y + h, fade(color, a), px(S.radiusTag), px(1.5))
+  textAt(str, size, x + w / 2, y + h / 2 + px(size) * 0.36, fade(color, a), font, 0)
+  return w
 end
 
 local function triangle(a, b, c, color)
@@ -479,84 +640,216 @@ local function triangle(a, b, c, color)
   end
 end
 
--- Status bar (top right) -----------------------------------------------------------------------------------------------
-
-local function drawStatus(W, a)
-  local t = tr()
-  local st = status
-  local police = st.police
-  local groups = {
-    { label = police and t.policeLabel or t.licenseLabel, kind = 'license' },
-    { label = t.points, kind = 'points' },
-    police and { label = t.ticketsToday, kind = 'value', value = string.format('%d / %d', st.ticketsToday, st.ticketsLimit) }
-      or { label = t.money, kind = 'value', value = fmtYen(shown.money) },
-    police and { label = t.money, kind = 'value', value = fmtYen(shown.money) } or { label = t.km, kind = 'value', value = fmtKm(st.km) },
-  }
-
-  local pad = px(S.statusGroupPad)
-  local pillText = fmtInt(math.floor(shown.points + 0.5)) .. ' pt'
-  local total = 0
-  for i, g in ipairs(groups) do
-    local lw = measure(g.label, S.sizeLabel, fLabel()).x
-    local vw
-    if g.kind == 'license' then
-      vw = measure(t.license[st.license] or '', S.sizeValue * 0.8, fText('SemiBold')).x + px(22)
-    elseif g.kind == 'points' then
-      vw = measure(pillText, S.sizeValue, fNum()).x + px(20)
-    else
-      vw = measure(g.value, S.sizeValue, fNum()).x
-    end
-    g.w = math.max(px(S.statusMinWidths[i] or 90), lw, vw) + pad * 2
-    total = total + g.w
-  end
-
-  local footer = (not police and st.bonusKm > 0) or (police and st.suspended > 0)
-  local h = px(S.statusHeight + (footer and S.statusFooter or 0))
-  local x2 = W - px(S.margin)
-  local x1 = x2 - total
-  local y1 = px(S.margin)
-  local slideY = (1 - a) * -px(8)
-  y1 = y1 + slideY
-  panel(vec2(x1, y1), vec2(x2, y1 + h), a)
-
-  local x = x1
-  local labelY = y1 + px(10)
-  local valueY = y1 + px(28)
-  for i, g in ipairs(groups) do
-    if i > 1 then vline(x, y1 + px(12), y1 + px(S.statusHeight - 10), a) end
-    text(g.label, S.sizeLabel, vec2(x + pad, labelY), fade(S.label, a), fLabel())
-    if g.kind == 'license' then
-      badge(t.license[st.license] or '', vec2(x + pad, valueY), px(22), licenseColor(st.license), a)
-    elseif g.kind == 'points' then
-      -- GT7's "PP" pill: light grey, dark text
-      local w = measure(pillText, S.sizeValue, fNum()).x + px(20)
-      ui.drawRectFilled(vec2(x + pad, valueY), vec2(x + pad + w, valueY + px(22)), fade(S.pill, a), px(11))
-      textIn(pillText, S.sizeValue * 0.9, vec2(x + pad, valueY), vec2(x + pad + w, valueY + px(22)), 0, 0, fade(S.dark, a), fNum())
-    else
-      textIn(g.value, S.sizeValue, vec2(x + pad, valueY), vec2(x + g.w - pad, valueY + px(22)), -1, 0, fade(S.text, a), fNum())
-    end
-    x = x + g.w
-  end
-
-  if footer then
-    local fy = y1 + px(S.statusHeight)
-    hline(x1 + px(1), x2 - px(1), fy - px(2), S.divider, a)
-    if police then
-      local min = math.ceil(math.max(0, st.suspended - (now - statusAt)) / 60)
-      local w = tag(t.tagPolice, vec2(x1 + pad, fy + px(6)), px(18), S.red, S.text, a)
-      textIn(t.suspended(min), S.sizeSmall, vec2(x1 + pad + w + px(8), fy + px(6)), vec2(x2 - pad, fy + px(24)), -1, 0, fade(S.text, a), fText())
-    else
-      local left = math.max(0, st.bonusKm - st.cleanKm)
-      textIn(t.toBonus, S.sizeSmall, vec2(x1 + pad, fy + px(4)), vec2(x2 - pad, fy + px(18)), -1, 0, fade(S.label, a), fLabel())
-      textIn(fmtKm(left), S.sizeSmall, vec2(x1 + pad, fy + px(4)), vec2(x2 - pad, fy + px(18)), 1, 0, fade(S.text, a), fNum())
-      bar(vec2(x1 + pad, fy + px(21)), vec2(x2 - pad, fy + px(24)), shown.bonus, S.green, a)
-    end
-  end
-
-  return y1 + h, x1
+local function polyline(points, color, thickness)
+  for _, p in ipairs(points) do ui.pathLineTo(p) end
+  ui.pathStroke(color, false, thickness)
 end
 
--- Toasts (under the status bar) ----------------------------------------------------------------------------------------
+local function step(alpha, visible, dt, inTime, outTime)
+  local target = visible and 1 or 0
+  local speed = (visible and 1 / (inTime or S.fadeIn) or 1 / (outTime or S.fadeOut)) * dt
+  if alpha < target then return math.min(target, alpha + speed) end
+  return math.max(target, alpha - speed)
+end
+
+local function minutesLeft(seconds, at) return math.ceil(math.max(0, seconds - (now - at)) / 60) end
+
+-- Status (top of the column) -------------------------------------------------------------------------------------------
+
+local function dutyState(t)
+  if status.suspended > 0 then return t.dutySuspended, S.red end
+  local dutyLeft = radio and now - radioAt < 4 and math.max(0, radio.duty - math.floor(now - radioAt)) or 0
+  if dutyLeft > 0 or radio and now - radioAt < 4 and radio.stopId ~= 255 then return t.dutyOn, S.duty end
+  return t.dutyOff, S.dim
+end
+
+local function statusFoot(st)
+  if st.police then return st.suspended > 0 and 'suspended' or nil end
+  return st.bonusKm > 0 and 'clean' or nil
+end
+
+local function statusHeight()
+  return px(statusFoot(status) and 132 or 90)
+end
+
+-- A group's value: draws it at x (unless dry) and returns its width
+local function groupValue(g, x, y1, a, dry)
+  local base = y1 + px(66)
+  if g.kind == 'license' then
+    local font = fText('SemiBold')
+    local w = measure(g.value, 15, font) + px(20)
+    if not dry then badge(g.value, x, y1 + px(43), px(26), licenseColor(g.license), a) end
+    return w
+  elseif g.kind == 'duty' then
+    local font = fText('SemiBold')
+    local w = px(17) + measure(g.value, 19, font)
+    if not dry then
+      circle(x + px(4.5), y1 + px(57), px(4.5), fade(g.color, a))
+      textAt(g.value, 19, x + px(17), base - px(2), fade(S.text, a), font)
+    end
+    return w
+  end
+  local vf = fNum('SemiBold')
+  local w = measure(g.value, S.sizeValue, vf)
+  local uw = g.unit and px(4) + measure(g.unit, S.sizeUnit, fNum('Medium')) or 0
+  if not dry then
+    textAt(g.value, S.sizeValue, x, base, fade(S.text, a), vf)
+    if g.unit then textAt(g.unit, S.sizeUnit, x + w + px(4), base, fade(S.label, a), fNum('Medium')) end
+  end
+  return w + uw
+end
+
+local function drawStatus(x1, y1, w, a)
+  local t = tr()
+  local st = status
+  local h = statusHeight()
+  rect(x1, y1, x1 + w, y1 + h, fade(S.surface, a), px(S.radius))
+  local ls = labelSize()
+
+  -- Class box (GT7's position box): the class of the car, or a police car
+  local boxLabel, boxValue, boxSize, boxFont = nil, nil, 30, fNum('SemiBold')
+  if st.police then
+    boxLabel, boxValue, boxSize, boxFont = t.carLabel, t.policeBox, 19, fText('Bold')
+  elseif st.tier ~= '' then
+    boxLabel, boxValue = t.classLabel, st.tier
+  end
+  local x = x1
+  if boxValue then
+    local bx = x1 + px(14)
+    rect(bx, y1 + px(14), bx + px(64), y1 + px(78), fade(S.cellDark, a), px(S.radiusCell))
+    frame(bx, y1 + px(14), bx + px(64), y1 + px(78), fade(S.cellBorder, a), px(S.radiusCell))
+    textAt(boxLabel, 12.5, bx + px(32), y1 + px(34), fade(S.label, a), fLabel(), 0)
+    local size = fitSize(boxValue, boxSize, boxFont, 56)
+    textAt(boxValue, size, bx + px(32), y1 + px(st.police and 62 or 66), fade(S.text, a), boxFont, 0)
+    x = bx + px(64)
+  end
+
+  -- Label over value groups, a thin line between them
+  local groups
+  if st.police then
+    local dutyText, dutyColor = dutyState(t)
+    groups = {
+      { label = t.policeLabel, kind = 'duty', value = dutyText, color = dutyColor },
+      { label = t.ticketsToday, value = tostring(st.ticketsToday), unit = '/ ' .. st.ticketsLimit },
+      { label = t.money, value = fmtYen(shown.money) },
+    }
+  else
+    groups = {
+      { label = t.points, value = fmtInt(math.floor(shown.points + 0.5)), unit = t.unit },
+      { label = t.money, value = fmtYen(shown.money) },
+      { label = t.licenseLabel, kind = 'license', value = t.license[st.license] or '', license = st.license },
+    }
+  end
+  for i, g in ipairs(groups) do
+    local gx = x + px(20)
+    if i > 1 then vline(x, y1 + px(24), y1 + px(69), S.hair, a) end
+    local lw = textAt(g.label, ls, gx, y1 + px(37), fade(S.label, a), fLabel())
+    local vw = groupValue(g, gx, y1, a)
+    x = gx + math.max(lw, vw) + px(20)
+  end
+
+  local foot = statusFoot(st)
+  if foot then
+    local fx, fr = x1 + px(20), x1 + w - px(20)
+    hline(x1 + px(14), fr, y1 + px(90), S.hair, a)
+    local base = y1 + px(115)
+    if foot == 'suspended' then
+      local tw = tag(t.tagPolice, fx, y1 + px(99), px(22), S.red, S.text, a)
+      textAt(t.suspended(minutesLeft(st.suspended, statusAt)), 15, fx + tw + px(10), base, fade(S.text, a), fText('SemiBold'))
+    else
+      -- Clean streak: done / to do ━━━━░░ bonus in N km
+      fx = fx + textAt(t.clean, ls, fx, base, fade(S.label, a), fLabel()) + px(12)
+      fx = fx + textAt(fmt1(st.cleanKm), 15, fx, base, fade(S.text, a), fNum('SemiBold')) + px(4)
+      fx = fx + textAt('/ ' .. fmt1(st.bonusKm) .. ' km', 13.5, fx, base, fade(S.label, a), fNum('Medium')) + px(12)
+      local left = fmt1(st.bonusKm - st.cleanKm)
+      fr = fr - textAt(' km', 14, fr, base, fade(S.label, a), fNum('Medium'), 1)
+      fr = fr - textAt(left, 14, fr, base, fade(S.text, a), fNum('SemiBold'), 1) - px(4)
+      fr = fr - textAt(t.bonusIn, 14, fr, base, fade(S.label, a), lang == 'ja' and fLabel() or fText('Medium'), 1) - px(12)
+      if fr - fx > px(24) then bar(fx, y1 + px(108), fr, y1 + px(112), shown.bonus, S.blue, S.track, a) end
+    end
+  end
+end
+
+-- Compact status: one line of 40 px. Returns its width (dry: measures only)
+local function drawCompact(x1, y1, a, dry)
+  local t = tr()
+  local st = status
+  local center = y1 + px(20)
+  local function base(size) return center + px(size) * 0.36 end
+  local x = x1 + px(7)
+  local mini = st.police and t.policeMini or st.tier ~= '' and st.tier or nil
+  if mini then
+    if not dry then
+      rect(x, y1 + px(7), x + px(26), y1 + px(33), fade(S.cellDark, a), px(S.radiusCell))
+      frame(x, y1 + px(7), x + px(26), y1 + px(33), fade(S.cellBorder, a), px(S.radiusCell))
+      local font = st.police and fText('Bold') or fNum('SemiBold')
+      textAt(mini, fitSize(mini, 16, font, 22), x + px(13), base(16), fade(S.text, a), font, 0)
+    end
+    x = x + px(34)
+  else
+    x = x1 + px(14)
+  end
+
+  local first = true
+  local function sep()
+    if first then
+      first = false
+      return
+    end
+    x = x + px(12)
+    if not dry then vline(x, center - px(11), center + px(11), S.hair, a) end
+    x = x + px(13)
+  end
+  local function put(str, size, color, font)
+    local w = dry and measure(str, size, font) or textAt(str, size, x, base(size), fade(color, a), font)
+    x = x + w
+  end
+  local function dot(color)
+    if not dry then circle(x + px(5), center, px(5), fade(color, a)) end
+    x = x + px(18)
+  end
+
+  if st.police then
+    local dutyText, dutyColor = dutyState(t)
+    sep()
+    dot(dutyColor)
+    put(dutyText, 15, S.text, fText('SemiBold'))
+    sep()
+    put(tostring(st.ticketsToday), 18, S.text, fNum('SemiBold'))
+    x = x + px(3)
+    put('/ ' .. st.ticketsLimit, 13.5, S.label, fNum('Medium'))
+    sep()
+    put(fmtYen(shown.money), 18, S.text, fNum('SemiBold'))
+  else
+    sep()
+    put(fmtInt(math.floor(shown.points + 0.5)), 18, S.text, fNum('SemiBold'))
+    x = x + px(3)
+    put(t.unit, 13.5, S.label, fNum('Medium'))
+    sep()
+    put(fmtYen(shown.money), 18, S.text, fNum('SemiBold'))
+    sep()
+    dot(licenseColor(st.license))
+    put(t.license[st.license] or '', 15, S.text, fText('SemiBold'))
+    if st.bonusKm > 0 then
+      sep()
+      put(t.clean, 14, S.label, lang == 'ja' and fLabel() or fText('Medium'))
+      x = x + px(8)
+      if not dry then bar(x, center - px(2), x + px(56), center + px(2), shown.bonus, S.blue, S.track, a) end
+      x = x + px(64)
+      put(fmt1(st.bonusKm - st.cleanKm) .. ' km', 14, S.label, fNum('Medium'))
+    end
+  end
+  return x + px(14) - x1
+end
+
+local function drawCompactBox(edgeX, right, y1, a)
+  local w = drawCompact(0, y1, a, true)
+  local x1 = right and edgeX - w or edgeX
+  rect(x1, y1, x1 + w, y1 + px(S.compactHeight), fade(S.surface, a), px(S.radius))
+  drawCompact(x1, y1, a, false)
+end
+
+-- Toasts (under the police card) -----------------------------------------------------------------------------------------
 
 local function contactOther(t, d)
   if math.floor(d.flags / 2) % 2 == 1 then return t.policeCar end
@@ -564,219 +857,266 @@ local function contactOther(t, d)
   return t.aiCar
 end
 
--- Tag text, tag fill, tag text colour, title, sub line (tags starting with a sign or a digit use the numeral font)
+-- The figure cell (a number and its unit, or a short word) and the body: fill, cell text colour, number, unit or word,
+-- title, sub line, amount on the right
 local function toastContent(d)
   local t = tr()
   local k = d.kind
   if k == 1 then
-    return fmtSigned(d.points), S.green, S.dark, t.streak(string.format('%g', d.value / 10)), '+' .. fmtYen(d.money)
+    local km = string.format('%g', d.value / 10)
+    return S.blue, S.text, fmtSigned(d.points), t.unit, t.streak(km), t.streakSub(km), '+' .. fmtYen(d.money)
   elseif k == 2 then
     local shared = math.floor(d.flags / 4) % 2 == 1
-    return fmtSigned(-d.points), S.red, S.text, shared and t.contactShared or t.contact,
-      string.format('%s・%d km/h', contactOther(t, d), d.speed)
+    return S.red, S.text, fmtSigned(-d.points), t.unit, shared and t.contactShared or t.contact,
+      table.concat({ contactOther(t, d), d.speed .. ' km/h', t.streakReset }, t.sep)
   elseif k == 3 then
-    return fmtSigned(-d.points), S.red, S.text, t.ram, string.format('%d km/h', d.speed)
+    return S.red, S.text, fmtSigned(-d.points), t.unit, t.ram, d.speed .. ' km/h' .. t.sep .. t.streakReset
   elseif k == 4 then
     local car = ac.getCarName and ac.getCarName(0) or ''
     local track = ac.getTrackName and ac.getTrackName() or ''
     local parts = { t.rank(d.rank) }
     if car ~= '' then table.insert(parts, car) end
     if track ~= '' then table.insert(parts, track) end
-    return t.tagBest, S.purple, S.text, t.lapBest(fmtLap(d.value)), table.concat(parts, '・')
+    return S.purple, S.text, nil, t.tagBest, t.lapBest(fmtLap(d.value)), table.concat(parts, t.sep)
   elseif k == 5 then
-    return t.tagLicense, licenseColor(d.license), S.dark, t.licenseChanged(t.license[d.license] or ''),
+    return licenseColor(d.license), S.onLight, nil, t.tagLicense, t.licenseChanged(t.license[d.license] or ''),
       (t.license[d.licenseBefore] or '') .. ' → ' .. (t.license[d.license] or '')
   elseif k == 8 then
-    return fmtSigned(-d.points), S.red, S.text, t.policeSuspended, t.suspendedFor(string.format('%g', d.value / 10))
+    return S.red, S.text, fmtSigned(-d.points), t.unit, t.policeSuspended, t.suspendedFor(string.format('%g', d.value / 10))
   elseif k == 9 then
-    return t.tagPolice, S.red, S.text, t.requested(nameOf(d.other)), t.requestedSub
+    return S.red, S.text, nil, t.tagPolice, t.requested(nameOf(d.other)), t.requestedSub
   elseif k == 10 then
-    return t.tagPolice, S.red, S.text, t.targetStopped(nameOf(d.other)), t.targetStoppedSub
+    return S.red, S.text, nil, t.tagPolice, t.targetStopped(nameOf(d.other)), t.targetStoppedSub
   elseif k == 11 then
     if d.points > 0 or d.money > 0 then
-      return fmtSigned(d.points), S.green, S.dark, t.ticketDone(nameOf(d.other)), '+' .. fmtYen(d.money)
+      return S.blue, S.text, fmtSigned(d.points), t.unit, t.ticketDone(nameOf(d.other)), '', '+' .. fmtYen(d.money)
     end
-    return t.tagNotice, S.yellow, S.dark, t.ticketDone(nameOf(d.other)), t.noReward
+    return S.yellow, S.onLight, nil, t.tagNotice, t.ticketDone(nameOf(d.other)), t.noReward
   elseif k == 12 then
-    return t.tagNotice, S.yellow, S.dark, t.policeEscaped(nameOf(d.other)), ''
+    return S.yellow, S.onLight, nil, t.tagNotice, t.policeEscaped(nameOf(d.other)), ''
   elseif k == 13 then
-    return t.tagPolice, S.yellow, S.dark, t.stopCancelled, t.stopCancelledSub
+    return S.yellow, S.onLight, nil, t.tagPolice, t.stopCancelled, t.stopCancelledSub
   end
   return nil
 end
 
-local function drawToasts(W, top)
-  local x2 = W - px(S.margin)
-  local w = px(S.toastWidth)
-  local h = px(S.toastHeight)
-  local y = top + px(10)
-  local index = 0
-  for i = #toasts, 1, -1 do
-    local d = toasts[i]
-    if now - d.born > S.toastLife + S.fadeOut then table.remove(toasts, i) end
+local function drawToast(d, x1, y1, a)
+  local fill, cellColor, num, word, title, sub, amount = toastContent(d)
+  if not fill then return end
+  local w, h, cw = px(S.toastWidth), px(S.toastHeight), px(S.toastCell)
+  rect(x1, y1, x1 + cw, y1 + h, fade(fill, a), px(S.radius), CF.Left)
+  rect(x1 + cw, y1, x1 + w, y1 + h, fade(S.surfaceStrong, a), px(S.radius), CF.Right)
+  local base = y1 + px(34.5)
+  if num then
+    local nf, uf = fNum('Bold'), fNum('SemiBold')
+    local nw = measure(num, 24, nf)
+    local uw = measure(word, 13, uf)
+    local nx = x1 + (cw - nw - px(3) - uw) / 2
+    textAt(num, 24, nx, base, fade(cellColor, a), nf)
+    textAt(word, 13, nx + nw + px(3), base, fade(cellColor, a * 0.9), uf)
+  else
+    local font = word:find('^[%w!]+$') and fNum('Bold') or fText('Bold')
+    textAt(word, fitSize(word, 15, font, 74), x1 + cw / 2, y1 + px(34), fade(cellColor, a), font, 0)
   end
-  for _, d in ipairs(toasts) do
-    index = index + 1
-    if index > S.toastMax then break end
-    local age = now - d.born
-    local inA = easeOut(age / S.fadeIn)
-    local outA = 1 - easeOut((age - S.toastLife) / S.fadeOut)
-    local a = math.min(inA, outA)
-    local targetY = y + (index - 1) * (h + px(S.toastGap))
-    d.y = d.y and d.y + (targetY - d.y) * math.min(1, ui.deltaTime and ui.deltaTime() * 14 or 0.25) or targetY
-    local dx = (1 - inA) * px(S.slide) + (1 - outA) * px(S.slide)
-    local p1 = vec2(x2 - w + dx, d.y)
-    local p2 = vec2(x2 + dx, d.y + h)
-    local tagText, fill, tagColor, title, sub = toastContent(d)
-    if tagText then
-      panel(p1, p2, a)
-      local tw = px(S.toastTag)
-      local tp1 = vec2(p1.x + px(10), p1.y + px(11))
-      ui.drawRectFilled(tp1, vec2(tp1.x + tw, p2.y - px(11)), fade(fill, a), px(S.radiusSmall))
-      local numeric = tagText:find('^[%+%d]') or tagText:sub(1, 3) == '−' or tagText:sub(1, 2) == '±'
-      local tagFont = numeric and fNum('Bold') or fText('Bold')
-      textIn(tagText, S.sizeBody, tp1, vec2(tp1.x + tw, p2.y - px(11)), 0, 0, fade(tagColor, a), tagFont)
-      local tx = tp1.x + tw + px(12)
-      if sub ~= '' then
-        textIn(title, S.sizeBody, vec2(tx, p1.y + px(5)), vec2(p2.x - px(10), p1.y + px(25)), -1, 0, fade(S.text, a), fText(S.weightTitle))
-        textIn(sub, S.sizeSmall, vec2(tx, p1.y + px(24)), vec2(p2.x - px(10), p1.y + px(41)), -1, 0, fade(S.label, a), fText())
-      else
-        textIn(title, S.sizeBody, p1 + vec2(tx - p1.x, 0), vec2(p2.x - px(10), p2.y), -1, 0, fade(S.text, a), fText(S.weightTitle))
-      end
-    end
+  local tx = x1 + cw + px(16)
+  local rx = x1 + w - px(16)
+  if amount then rx = rx - textAt(amount, 19, rx, y1 + px(35.5), fade(S.text, a), fNum('SemiBold'), 1) - px(12) end
+  if sub ~= '' then
+    textClip(title, 17, tx, y1 + px(25.5), rx, fade(S.text, a), fText('SemiBold'))
+    textClip(sub, 14, tx, y1 + px(45.5), rx, fade(S.label, a), fText())
+  else
+    textClip(title, 17, tx, y1 + px(35), rx, fade(S.text, a), fText('SemiBold'))
   end
 end
 
--- Police stop: banner (top centre) and arrow -----------------------------------------------------------------------------
+-- Police stop card (under the status) and the move-over cue on the screen edge ---------------------------------------
 
 local function stopTimeLeft(s)
   -- Counts down between the packets
   return math.max(0, s.timeLeft / 10 - (now - stopAt))
 end
 
-local function drawArrow(W, H, a, right, label)
-  local size = px(S.arrowSize)
-  local cx = right and W - px(S.margin * 4) - size / 2 or px(S.margin * 4) + size / 2
-  local cy = H * 0.42
-  local p1 = vec2(cx - size / 2, cy - size / 2)
-  local p2 = vec2(cx + size / 2, cy + size / 2)
-  panel(p1, p2, a, px(S.radius + 3))
-  local dir = right and 1 or -1
-  local nudge = (math.sin(now * 5) * 0.5 + 0.5) * px(5) * dir
-  local s = size * 0.2
-  ui.pathLineTo(vec2(cx - dir * s * 0.55 + nudge, cy - s))
-  ui.pathLineTo(vec2(cx + dir * s * 0.55 + nudge, cy))
-  ui.pathLineTo(vec2(cx - dir * s * 0.55 + nudge, cy + s))
-  ui.pathStroke(fade(S.text, a), false, px(7))
-  textIn(label, S.sizeBody, vec2(p1.x - px(20), p2.y + px(6)), vec2(p2.x + px(20), p2.y + px(28)), 0, 0, fade(S.text, a), fText('SemiBold'))
+local function stopInstruction(t, s, side)
+  if s.phase == 2 then return t.waitTitle, 3 end
+  if s.inPlace then return t.holdTitle, 2 end
+  if s.moveOver then return t.moveOverTitle(side), 1 end
+  return t.stopTitle(side), 1
 end
 
-local function drawStop(W, H, a, statusLeft)
+local function check(cx, cy, color)
+  polyline({ vec2(cx - px(4.5), cy), vec2(cx - px(1.2), cy + px(3.2)), vec2(cx + px(4.8), cy - px(3.4)) }, color, px(1.8))
+end
+
+local function drawStop(x1, y1, w, a)
   local t = tr()
   local s = stop
-  local side = t.side[s.slowRight and 'right' or 'left']
+  local sideKey = s.slowRight and 'right' or 'left'
+  local side = t.side[sideKey]
+  local title, current = stopInstruction(t, s, side)
+  local L, R = x1 + px(20), x1 + w - px(20)
+  local h = px(S.stopHeight)
+  rect(x1, y1, x1 + w, y1 + h, fade(S.surfaceStrong, a), px(S.radius))
+
+  -- Head: police tag (dims once when the stop comes), what it is, seconds left (red under 10 s, no blinking)
+  local age = now - (s.appearedAt or now)
+  local pulse = age < 0.6 and 1 - 0.45 * math.sin(age / 0.6 * math.pi) or 1
+  local tw = tag(t.tagPolice, L, y1 + px(15), px(22), S.red, S.text, a * pulse)
+  textAt(t.stopHead, labelSize(), L + tw + px(10), y1 + px(31), fade(S.label, a), fLabel())
   local left = stopTimeLeft(s)
-  local holdSeconds = string.format('%g', s.holdTotal / 10)
-  local stepTexts = t.steps(side, holdSeconds)
+  local warn = s.phase == 1 and left < 10
+  local tb = y1 + px(34.6)
+  local rx = R - textAt(t.seconds, 14, R, tb, fade(S.label, a), fText(), 1) - px(4)
+  rx = rx - textAt(tostring(math.ceil(left)), 24, rx, tb, fade(warn and S.warnNum or S.text, a), fNum('SemiBold'), 1) - px(4)
+  if t.timeLeft ~= '' then textAt(t.timeLeft, 14, rx, tb, fade(S.label, a), fText(), 1) end
 
-  local title, step
-  if s.phase == 2 then
-    title, step = t.waitTitle, 3
-  elseif s.inPlace then
-    title, step = t.holdTitle, 2
-  elseif s.moveOver then
-    title, step = t.moveOverTitle(side), 1
-  else
-    title, step = t.stopTitle(side), 1
-  end
-
-  local w = px(S.bannerWidth)
-  local h = px(150)
-  -- Centred, unless that runs into the status bar (narrow screens)
-  local x1 = math.max(px(S.margin), math.min((W - w) / 2, statusLeft - px(12) - w))
-  local y1 = px(S.margin) - (1 - a) * px(12)
-  panel(vec2(x1, y1), vec2(x1 + w, y1 + h), a)
-
-  -- Seconds left: big numeral
-  local secs = math.ceil(left)
-  local numColor = (s.phase == 1 and left < 10) and S.red or S.text
-  textIn(tostring(secs), S.sizeBig, vec2(x1, y1 + px(14)), vec2(x1 + px(104), y1 + px(68)), 0, 0, fade(numColor, a), fNum('SemiBold'))
-  textIn(t.seconds, S.sizeLabel, vec2(x1, y1 + px(66)), vec2(x1 + px(104), y1 + px(82)), 0, 0, fade(S.label, a), fLabel())
-  vline(x1 + px(104), y1 + px(16), y1 + px(84), a)
-
-  -- Tag, instruction, details
-  local cx = x1 + px(124)
-  tag(t.tagPolice, vec2(cx, y1 + px(13)), px(20), S.red, S.text, a)
-  textIn(title, S.sizeTitle, vec2(cx, y1 + px(34)), vec2(x1 + w - px(18), y1 + px(66)), -1, 0, fade(S.text, a), fText(S.weightTitle))
+  -- What to do, and where the police car is
+  local tf = fText('SemiBold')
+  textAt(title, fitSize(title, S.sizeTitle, tf, 500), L, y1 + px(74), fade(S.text, a), tf)
   local where = s.policeAhead and t.ahead or t.behind
   local car = s.policePlayer and t.policeCar or t.unmarked
-  textIn(t.stopSub(s.speed, s.cap, where, s.distance, car), S.sizeBody, vec2(cx, y1 + px(66)), vec2(x1 + w - px(18), y1 + px(86)), -1, 0,
-    fade(S.label, a), fText())
+  textAt(t.where(where, s.distance, car), 14, L, y1 + px(101.5), fade(S.label, a), fText())
 
-  -- Steps
-  local sx = x1 + px(18)
-  local sy = y1 + px(100)
-  local sw = (w - px(36) - px(12)) / 3
-  local sh = px(32)
-  for i = 1, 3 do
-    local p1 = vec2(sx + (i - 1) * (sw + px(6)), sy)
-    local p2 = vec2(p1.x + sw, sy + sh)
-    local active = i == step
-    local done = i < step
-    ui.drawRectFilled(p1, p2, fade(active and S.rowSelected or S.segment, a), px(S.radiusSmall))
-    local color = active and S.dark or done and S.green or S.dim
-    local label = (done and '✓ ' or (i .. '  ')) .. stepTexts[i]
-    textIn(label, S.sizeSmall + 0.5, vec2(p1.x + px(10), p1.y), vec2(p2.x - px(6), p2.y), -1, 0, fade(color, a), fText('SemiBold'))
-    if i == 2 and step == 2 and s.holdTotal > 0 then
-      bar(vec2(p1.x + px(6), p2.y - px(4)), vec2(p2.x - px(6), p2.y - px(2)), s.hold / s.holdTotal, S.green, a)
-    end
+  -- Measured speed, the limit, how much over
+  hline(L, R, y1 + px(121), S.hair, a)
+  local ls = labelSize()
+  local mw = textAt(t.measured, ls, L, y1 + px(146), fade(S.label, a), fLabel())
+  local bw = textAt(tostring(s.speed), S.sizeBig, L, y1 + px(186.5), fade(S.text, a), fNum('SemiBold'))
+  bw = bw + px(4) + textAt('km/h', S.sizeUnit, L + bw + px(4), y1 + px(186.5), fade(S.label, a), fNum('Medium'))
+  local fx = L + math.max(mw, bw) + px(22)
+  vline(fx, y1 + px(145), y1 + px(190), S.hair, a)
+  fx = fx + px(20)
+  textAt(t.cap, ls, fx, y1 + px(157), fade(S.label, a), fLabel())
+  local cw = textAt(tostring(s.cap), S.sizeValue, fx, y1 + px(186.5), fade(S.soft, a), fNum('SemiBold'))
+  textAt('km/h', S.sizeUnit, fx + cw + px(4), y1 + px(186.5), fade(S.label, a), fNum('Medium'))
+  if s.speed > s.cap then
+    local over = string.format('+%d km/h', s.speed - s.cap)
+    local ow = measure(over, 17, fNum('Bold')) + px(20)
+    tag(over, R - ow, y1 + px(147), px(30), S.red, S.text, a, 17, fNum('Bold'))
   end
 
-  -- Time left: thin bar under the panel
-  local frac = s.timeTotal > 0 and left / (s.timeTotal / 10) or 0
-  bar(vec2(x1 + px(2), y1 + h + px(5)), vec2(x1 + w - px(2), y1 + h + px(8)), frac, s.phase == 1 and S.red or S.label, a)
+  -- What the stop will cost
+  hline(L, R, y1 + px(204), S.hair, a)
+  local pb = y1 + px(234)
+  local px1 = L + textAt(t.afterStop, ls, L, pb, fade(S.label, a), fLabel()) + px(14)
+  px1 = px1 + textAt(fmtYen(s.fine), 18, px1, pb + px(1), fade(S.text, a), fNum('SemiBold')) + px(14)
+  textAt(fmtSigned(-s.ticketPoints) .. ' pt', 18, px1, pb + px(1), fade(S.negText, a), fNum('SemiBold'))
+  local lx = R
+  lx = lx - badge(t.license[s.licenseAfter] or '', lx, y1 + px(217), px(24), licenseColor(s.licenseAfter), a, 14, 1)
+  if s.licenseAfter ~= s.license then
+    lx = lx - px(8) - textAt('→', 15, lx - px(8), pb, fade(S.label, a), fNum('Regular'), 1) - px(8)
+    badge(t.license[s.license] or '', lx, y1 + px(217), px(24), licenseColor(s.license), a, 14, 1)
+  end
 
-  if s.phase == 1 and not s.inPlace then
-    drawArrow(W, H, a, s.slowRight, t.arrow(side))
+  -- Steps (GT7's pit menu tabs): ① slow side ｜ ② stop N s ｜ ③ fine
+  hline(L, R, y1 + px(253), S.hair, a)
+  local steps = t.steps(side, string.format('%g', s.holdTotal / 10))
+  local free = R - L - px(28)
+  local widths = { free * 1.55 / 3.55, free / 3.55 + px(14), free / 3.55 + px(14) }
+  local sx = L
+  local cy = y1 + px(277)
+  for i = 1, 3 do
+    local sw = widths[i]
+    local cx = sx + (i > 1 and px(14) or 0)
+    if i > 1 then vline(sx, y1 + px(268), y1 + px(288), S.hair, a) end
+    local done, active = i < current, i == current
+    local color = active and S.text or done and S.label or S.dim
+    if active or done then
+      circle(cx + px(10), cy, px(10), fade(color, a))
+    else
+      frame(cx, cy - px(10), cx + px(20), cy + px(10), fade(color, a), px(10), px(1.5))
+    end
+    if done then
+      check(cx + px(10), cy, fade(S.onLight, a))
+    else
+      textAt(tostring(i), 12, cx + px(10), cy + px(4.3), fade(active and S.onLight or color, a), fNum('Bold'), 0)
+    end
+    textClip(steps[i], 15, cx + px(28), cy + px(5.4), sx + sw - px(4), fade(color, a), fText(active and 'Bold' or 'Medium'))
+    if i == 2 and current == 2 and s.holdTotal > 0 then
+      bar(cx, y1 + px(295), sx + sw - px(10), y1 + px(298), s.hold / s.holdTotal, S.text, S.track, a)
+    end
+    sx = sx + sw
+  end
+
+  -- Time left: a thin bar on the bottom edge
+  local frac = s.timeTotal > 0 and left / (s.timeTotal / 10) or 0
+  rect(x1, y1 + h - px(3), x1 + w, y1 + h, fade(S.timeTrack, a), px(S.radius), CF.Bottom)
+  if frac > 0.001 then
+    rect(x1, y1 + h - px(3), x1 + w * math.min(frac, 1), y1 + h, fade(warn and S.red or S.timeFill, a), px(S.radius), CF.BottomLeft)
   end
 end
 
--- Ticket card (bottom right) -------------------------------------------------------------------------------------------
+-- The side to move to: a tab on that edge of the screen with a chevron (the only thing that keeps moving)
+local function drawEdgeCue(W, y, a, rightSide, label)
+  local w, h = px(S.edgeWidth), px(S.edgeHeight)
+  local x1 = rightSide and W - w or 0
+  rect(x1, y, x1 + w, y + h, fade(S.surfaceStrong, a), px(S.radius), rightSide and CF.Left or CF.Right)
+  local bx = rightSide and W - px(3) or 0
+  rect(bx, y, bx + px(3), y + h, fade(S.red, a))
+  local dir = rightSide and 1 or -1
+  local nudge = (math.sin(now * 2 * math.pi / 1.2) * 0.5 + 0.5) * px(3) * dir
+  local ox, oy = x1 + (w - px(40)) / 2 + nudge, y + px(32)
+  local pts = rightSide and { 14, 8, 28, 20, 14, 32 } or { 26, 8, 12, 20, 26, 32 }
+  polyline({ vec2(ox + px(pts[1]), oy + px(pts[2])), vec2(ox + px(pts[3]), oy + px(pts[4])), vec2(ox + px(pts[5]), oy + px(pts[6])) },
+    fade(S.text, a), px(4.5))
+  textAt(label, 15, x1 + w / 2, y + px(96), fade(S.text, a), fText('SemiBold'), 0)
+end
 
-local function drawTicket(W, H, a)
+-- Ticket card: in the place of the stop card ---------------------------------------------------------------------------
+
+local function drawTicket(x1, y1, w, a)
   local t = tr()
   local k = ticket
-  local rows = {}
-  table.insert(rows, { t.violation, k.escaped and t.escape or t.speeding })
-  -- The measured speed and the limit the ticket is for
-  if not k.escaped then table.insert(rows, { t.measured, t.measuredValue(k.speed, k.cap) }) end
-  table.insert(rows, { t.points, fmtSigned(-k.points) .. ' pt' })
-  local before, after = k.before, k.final and k.license or k.after
-  local licenseText = before ~= after and ((t.license[before] or '') .. ' → ' .. (t.license[after] or '')) or t.unchanged(t.license[after] or '')
-  table.insert(rows, { t.licenseLabel, licenseText })
+  local L, R = x1 + px(20), x1 + w - px(20)
+  local h = px(S.ticketHeight)
+  rect(x1, y1, x1 + w, y1 + h, fade(S.surfaceStrong, a), px(S.radius))
+  rect(x1, y1, x1 + w, y1 + px(3), fade(S.red, a), px(S.radius), CF.Top)
 
-  local w = px(S.ticketWidth)
-  local rowH = px(28)
-  local h = px(44) + #rows * rowH + px(56)
-  local x1 = W - px(S.margin) - w
-  local y1 = H - px(S.margin * 2) - h + (1 - a) * px(16)
-  panel(vec2(x1, y1), vec2(x1 + w, y1 + h), a)
-  ui.drawRectFilled(vec2(x1 + px(S.radius), y1), vec2(x1 + w - px(S.radius), y1 + px(3)), fade(S.red, a))
-  local head = k.escaped and t.escapedHead or k.final and t.ticketFinal or t.ticketPreview
-  textIn(head, S.sizeBody, vec2(x1 + px(16), y1 + px(12)), vec2(x1 + w - px(16), y1 + px(34)), -1, 0, fade(S.text, a), fText('SemiBold'))
-  hline(x1 + px(1), x1 + w - px(1), y1 + px(42), S.divider, a)
-  local y = y1 + px(44)
-  for _, r in ipairs(rows) do
-    textIn(r[1], S.sizeBody - 1, vec2(x1 + px(16), y), vec2(x1 + w - px(16), y + rowH), -1, 0, fade(S.label, a), fText())
-    textIn(r[2], S.sizeBody, vec2(x1 + px(16), y), vec2(x1 + w - px(16), y + rowH), 1, 0, fade(S.text, a), fText('SemiBold'))
-    y = y + rowH
-    hline(x1 + px(16), x1 + w - px(16), y, rgbm(1, 1, 1, 0.07), a)
+  local tw = tag(t.tagPolice, L, y1 + px(17), px(22), S.red, S.text, a)
+  textAt(k.escaped and t.escapedHead or t.ticketFinal, 17, L + tw + px(10), y1 + px(34.5), fade(S.text, a), fText('SemiBold'))
+
+  -- The violation: the measured speed and the limit
+  local vb = y1 + px(73.5)
+  if k.escaped then
+    textAt(t.escape, 21, L, vb, fade(S.text, a), fText('SemiBold'))
+  else
+    local vx = L + textAt(t.speeding, 21, L, vb, fade(S.text, a), fText('SemiBold')) + px(8)
+    vx = vx + textAt(k.speed .. ' km/h', 21, vx, vb, fade(S.text, a), fNum('SemiBold')) + px(6)
+    textAt(t.capNote(k.cap), 15, vx, vb, fade(S.label, a), fText('Medium'))
   end
-  textIn(t.fine, S.sizeLabel, vec2(x1 + px(16), y + px(10)), vec2(x1 + w - px(16), y + px(48)), -1, 1, fade(S.label, a), fLabel())
-  textIn(fmtYen(k.fine), S.sizeTicketFine, vec2(x1 + px(16), y + px(6)), vec2(x1 + w - px(16), y + px(50)), 1, 0, fade(S.text, a), fNum('SemiBold'))
+
+  -- Points, licence, clean streak
+  hline(L, R, y1 + px(95), S.hair, a)
+  local rows = { t.points, t.licenseLabel, t.clean }
+  for i, label in ipairs(rows) do
+    local ry = y1 + px(96) + px(46) * (i - 1)
+    local center = ry + px(23)
+    textAt(label, 15, L, center + px(5.4), fade(S.label, a), fText('Medium'))
+    if i == 1 then
+      textAt(fmtSigned(-k.points) .. ' pt', 19, R, center + px(6.8), fade(S.negText, a), fNum('SemiBold'), 1)
+    elseif i == 2 then
+      if k.before ~= k.license then
+        local lx = R - badge(t.license[k.license] or '', R, center - px(13), px(26), licenseColor(k.license), a, 15, 1)
+        lx = lx - px(10) - textAt('→', 16, lx - px(10), center + px(5.8), fade(S.label, a), fNum('Regular'), 1) - px(10)
+        badge(t.license[k.before] or '', lx, center - px(13), px(26), licenseColor(k.before), a, 15, 1)
+      else
+        textAt(t.unchanged(t.license[k.license] or ''), 16, R, center + px(5.8), fade(S.label, a), fText('Medium'), 1)
+      end
+    else
+      textAt(t.cleanReset, 16, R, center + px(5.8), fade(S.label, a), fText('Medium'), 1)
+    end
+    hline(L, R, ry + px(45), S.hairSoft, a)
+  end
+
+  -- The fine, and the money left
+  textAt(t.fine, 15, L, y1 + px(302), fade(S.label, a), fText('Medium'))
+  textAt(fmtYen(k.fine), S.sizeBig, R, y1 + px(282.5), fade(S.text, a), fNum('SemiBold'), 1)
+  if status then
+    local mw = textAt(fmtYen(status.money), 13.5, R, y1 + px(309), fade(S.label, a), fNum('Medium'), 1)
+    textAt(t.money, 13.5, R - mw - px(4), y1 + px(309), fade(S.label, a), fText('Medium'), 1)
+  end
 end
 
--- Police radio (top left) and the target frame ---------------------------------------------------------------------------
+-- Police radio (top corner opposite the column) and the target frame ---------------------------------------------------
 
 local sideSign = -1 -- car.side points left in AC; checked with the projection when possible
 
@@ -796,88 +1136,83 @@ local function dirText(angle)
   return tr().dirs[i]
 end
 
-local function drawRadio(a)
+-- GT7's navigation arrow, turned towards the car
+local function arrow(cx, cy, angle, color)
+  local rad = math.rad(angle)
+  local cs, sn = math.cos(rad), math.sin(rad)
+  local function rot(x, y) return vec2(cx + px(x * cs - y * sn), cy + px(x * sn + y * cs)) end
+  local top, notch = rot(0, -7.5), rot(0, 2.5)
+  triangle(top, rot(6, 5.5), notch, color)
+  triangle(top, notch, rot(-6, 5.5), color)
+end
+
+local function drawRadio(x1, y1, a)
   local t = tr()
   local r = radio
   local w = px(S.radioWidth)
-  local x1, y1 = px(S.margin), px(S.margin)
-  local suspended = status and status.suspended > 0
-  local rows = r and not suspended and #r.targets or 0
-  local own = r and r.stopId ~= 255
-  local h = px(40) + (own and px(44) or 0) + math.max(rows, 1) * px(S.radioRow) + px(66)
-  panel(vec2(x1, y1), vec2(x1 + w, y1 + h), a)
 
-  -- Header: title and duty
-  textIn(t.radio, S.sizeBody + 0.5, vec2(x1 + px(16), y1), vec2(x1 + w - px(16), y1 + px(40)), -1, 0, fade(S.text, a), fText('SemiBold'))
+  -- Header: police tag, radio, on duty
+  rect(x1, y1, x1 + w, y1 + px(40), fade(S.surfaceStrong, a), px(S.radius), CF.Top)
+  local tw = tag(t.tagPolice, x1 + px(14), y1 + px(9), px(22), S.red, S.text, a)
+  textAt(t.radio, 16, x1 + px(14) + tw + px(10), y1 + px(25.8), fade(S.text, a), fText('SemiBold'))
   local dutyLeft = r and math.max(0, r.duty - math.floor(now - radioAt)) or 0
+  local own = r and r.stopId ~= 255
   local onDuty = dutyLeft > 0 or own
   local dutyText = dutyLeft > 0 and t.onDuty(dutyLeft) or own and t.onDutyStop or t.standby
-  local dutyColor = onDuty and S.green or S.label
-  local dw = measure(dutyText, S.sizeSmall, fText('SemiBold')).x
-  textIn(dutyText, S.sizeSmall, vec2(x1, y1), vec2(x1 + w - px(16), y1 + px(40)), 1, 0, fade(dutyColor, a), fText('SemiBold'))
-  if onDuty and ui.drawCircleFilled then
-    ui.drawCircleFilled(vec2(x1 + w - px(16) - dw - px(9), y1 + px(20)), px(3.5), fade(S.green, a), 12)
-  end
-  hline(x1 + px(1), x1 + w - px(1), y1 + px(40), S.divider, a)
+  local dw = textAt(dutyText, 14, x1 + w - px(14), y1 + px(25), fade(onDuty and S.dutyText or S.label, a), fText('SemiBold'), 1)
+  circle(x1 + w - px(14) - dw - px(11), y1 + px(20), px(4), fade(onDuty and S.duty or S.dim, a))
   local y = y1 + px(40)
 
+  -- Own stop
   if own then
-    local tw = tag(t.ownStop, vec2(x1 + px(16), y + px(13)), px(18), S.red, S.text, a)
+    rect(x1, y, x1 + w, y + px(48), fade(S.surfaceStrong, a))
+    hline(x1, x1 + w, y, S.hair, a)
+    local ow = tag(t.ownStop, x1 + px(14), y + px(13), px(22), S.red, S.text, a)
     local phase = r.stopPhase == 2 and t.ownStopped or t.ownRequested
-    textIn(nameOf(r.stopId), S.sizeBody, vec2(x1 + px(16) + tw + px(10), y + px(4)), vec2(x1 + w - px(16), y + px(24)), -1, 0, fade(S.text, a), fText('SemiBold'))
-    textIn(phase, S.sizeSmall, vec2(x1 + px(16) + tw + px(10), y + px(23)), vec2(x1 + w - px(16), y + px(40)), -1, 0, fade(S.label, a), fText())
-    y = y + px(44)
-    hline(x1 + px(1), x1 + w - px(1), y, S.divider, a)
+    textClip(nameOf(r.stopId), 16, x1 + px(24) + ow, y + px(21), x1 + w - px(14), fade(S.text, a), fText('SemiBold'))
+    textClip(phase, 13.5, x1 + px(24) + ow, y + px(39), x1 + w - px(14), fade(S.label, a), fText())
+    y = y + px(48)
   end
 
-  if suspended then
-    local min = math.ceil(math.max(0, status.suspended - (now - statusAt)) / 60)
-    textIn(t.suspended(min), S.sizeBody, vec2(x1 + px(16), y), vec2(x1 + w - px(16), y + px(S.radioRow)), -1, 0, fade(S.red, a), fText('SemiBold'))
-    y = y + px(S.radioRow)
-  elseif rows == 0 then
-    textIn(t.noTargets, S.sizeBody, vec2(x1 + px(16), y), vec2(x1 + w - px(16), y + px(S.radioRow)), -1, 0, fade(S.label, a), fText())
-    y = y + px(S.radioRow)
+  -- Flagged cars (GT7's leaderboard rows): the next one to stop is the light row
+  local suspended = status and status.suspended > 0
+  if suspended or #r.targets == 0 then
+    y = y + px(4)
+    rect(x1, y, x1 + w, y + px(46), fade(S.surface, a), px(S.radiusCell))
+    local msg = suspended and t.suspended(minutesLeft(status.suspended, statusAt)) or t.noTargets
+    textClip(msg, 15, x1 + px(14), y + px(28.5), x1 + w - px(14), fade(suspended and S.negText or S.label, a), fText(suspended and 'SemiBold' or nil))
+    y = y + px(46)
   else
     for _, target in ipairs(r.targets) do
-      local rh = px(S.radioRow)
+      y = y + px(4)
       local sel = target.next
-      if sel then ui.drawRectFilled(vec2(x1 + px(1), y), vec2(x1 + w - px(1), y + rh), fade(S.rowSelected, a)) end
       local _, c = carOf(target.id)
       local dist, angle = relative(c)
-      -- Direction icon
-      local ib1 = vec2(x1 + px(14), y + (rh - px(30)) / 2)
-      ui.drawRectFilled(ib1, ib1 + vec2(px(30), px(30)), fade(sel and rgbm(0, 0, 0, 0.08) or S.iconBox, a), px(6))
-      if angle then
-        local ccx, ccy = ib1.x + px(15), ib1.y + px(15)
-        local rad = math.rad(angle)
-        local cs, sn = math.cos(rad), math.sin(rad)
-        local function rot(x, yy) return vec2(ccx + px(x * cs - yy * sn), ccy + px(x * sn + yy * cs)) end
-        triangle(rot(0, -7), rot(5.5, 6), rot(-5.5, 6), fade(sel and S.red or S.label, a))
-      end
-      local nameColor = sel and S.dark or S.text
-      local subColor = sel and S.darkLabel or S.label
-      textIn(nameOf(target.id), S.sizeBody + 0.5, vec2(x1 + px(56), y + px(6)), vec2(x1 + w - px(84), y + px(27)), -1, 0, fade(nameColor, a), fText('SemiBold'))
+      rect(x1, y, x1 + px(46), y + px(46), fade(sel and S.cellLight or S.cellDark, a), px(S.radiusCell))
+      if angle then arrow(x1 + px(23), y + px(23), angle, fade(sel and S.red or S.label, a)) end
+      rect(x1 + px(50), y, x1 + w - px(78), y + px(46), fade(sel and S.cellLight or S.surface, a), px(S.radiusCell))
+      textClip(nameOf(target.id), 16, x1 + px(62), y + px(20), x1 + w - px(84), fade(sel and S.onLight or S.text, a), fText('SemiBold'))
       local meta = dist and string.format('%s %d m', dirText(angle), math.floor(dist + 0.5)) or ''
-      textIn(meta, S.sizeSmall, vec2(x1 + px(56), y + px(26)), vec2(x1 + w - px(84), y + px(43)), -1, 0, fade(subColor, a), fText())
-      textIn(tostring(target.kph), 20, vec2(x1, y + px(4)), vec2(x1 + w - px(16), y + px(30)), 1, 0, fade(S.red, a), fNum('SemiBold'))
-      textIn('km/h', S.sizeSmall - 1, vec2(x1, y + px(28)), vec2(x1 + w - px(16), y + px(42)), 1, 0, fade(subColor, a), fNum('Regular'))
-      y = y + rh
-      hline(x1 + px(1), x1 + w - px(1), y, S.divider, a)
+      if sel then meta = meta ~= '' and meta .. t.sep .. t.nextTarget or t.nextTarget end
+      textClip(meta, 13.5, x1 + px(62), y + px(38.5), x1 + w - px(84), fade(sel and S.onLightLabel or S.label, a), fText())
+      rect(x1 + w - px(74), y, x1 + w, y + px(46), fade(sel and S.red or S.cellDark, a), px(S.radiusCell))
+      textAt(tostring(target.kph), 19, x1 + w - px(37), y + px(24), fade(S.text, a), fNum('Bold'), 0)
+      textAt('km/h', 13, x1 + w - px(37), y + px(39), fade(S.text, a * 0.9), fNum('Medium'), 0)
+      y = y + px(46)
     end
   end
 
-  -- Keys and hint
-  local kx = x1 + px(16)
-  local ky = y + px(12)
+  -- Keys and what they do
+  local kx, ky = x1, y + px(10)
   for _, key in ipairs(t.keys) do
     local f = fText('SemiBold')
-    local kw = measure(key, S.sizeSmall, f).x + px(14)
-    ui.drawRect(vec2(kx, ky), vec2(kx + kw, ky + px(20)), fade(S.keyBorder, a), px(S.radiusSmall), ui.CornerFlags.All, px(1))
-    textIn(key, S.sizeSmall, vec2(kx, ky), vec2(kx + kw, ky + px(20)), 0, 0, fade(S.text, a), f)
+    local kw = measure(key, 13, f) + px(16)
+    rect(kx, ky, kx + kw, ky + px(24), fade(S.keyFill, a), px(S.radiusTag))
+    frame(kx, ky, kx + kw, ky + px(24), fade(S.cellBorder, a), px(S.radiusTag))
+    textAt(key, 13, kx + kw / 2, ky + px(16.7), fade(S.text, a), f, 0)
     kx = kx + kw + px(6)
   end
-  textIn(t.hint(r and r.requestMeters or 120), S.sizeSmall, vec2(x1 + px(16), ky + px(26)), vec2(x1 + w - px(16), ky + px(44)), -1, 0,
-    fade(S.label, a), fText())
+  textAt(t.hint(r.requestMeters), 13.5, x1 + px(4), ky + px(45), fade(S.hint, a), fText())
 end
 
 local function boxCorners(c)
@@ -921,15 +1256,15 @@ local function drawTargetFrame(W, H, a)
   local grow = math.max(0, px(S.frameMinSize) - (maxX - minX)) / 2 + px(4)
   local growY = math.max(0, px(S.frameMinSize * 0.7) - (maxY - minY)) / 2 + px(4)
   local p1, p2 = vec2(minX - grow, minY - growY), vec2(maxX + grow, maxY + growY)
-  ui.drawRect(p1, p2, fade(S.red, a), px(6), ui.CornerFlags.All, px(2))
+  ui.drawRect(p1, p2, fade(S.red, a), px(6), CF.All, px(2))
   local me = ac.getCar(0)
   local meters = me and (c.position - me.position):length() or dist
   local label = string.format('%d km/h · %d m', target.kph, math.floor(meters + 0.5))
   local f = fNum('SemiBold')
-  local lw = measure(label, S.sizeSmall + 0.5, f).x + px(14)
-  local lp = vec2((p1.x + p2.x) / 2 - lw / 2, p2.y + px(5))
-  ui.drawRectFilled(lp, lp + vec2(lw, px(20)), fade(S.red, a), px(S.radiusSmall))
-  textIn(label, S.sizeSmall + 0.5, lp, lp + vec2(lw, px(20)), 0, 0, fade(S.text, a), f)
+  local lw = measure(label, 13.5, f) + px(14)
+  local lx, ly = (p1.x + p2.x) / 2 - lw / 2, p2.y + px(5)
+  rect(lx, ly, lx + lw, ly + px(22), fade(S.red, a), px(S.radiusTag))
+  textAt(label, 13.5, lx + lw / 2, ly + px(15.9), fade(S.text, a), f, 0)
 end
 
 -- Which way car.side points, from the projection of the own car (when the camera looks along it)
@@ -943,6 +1278,180 @@ local function calibrateSide()
   local b = ui.projectPoint(me.position + me.side * 2)
   local dx = (b.x - a.x) * (camFwd:dot(me.look) > 0 and 1 or -1)
   if math.abs(dx) > 2 then sideSign = dx > 0 and 1 or -1 end
+end
+
+-- Options window (CSP's online extras menu) ------------------------------------------------------------------------------
+
+local optionsHover = nil -- the option under the mouse: its row gets the white frame and its help line
+
+local function drawOptionsWindow()
+  local t = tr()
+  local o = ui.getCursor()
+  local W0 = S.optWidth
+  local hover = nil
+  local close = false
+  local saved, savedShadows = sc, shadows
+  sc, shadows = 1, false
+
+  local function at(x, y) return vec2(o.x + x, o.y + y) end
+  local function box(x, y, w, h, color, radius, flags) ui.drawRectFilled(at(x, y), at(x + w, y + h), color, radius or 0, flags) end
+  local function txt(str, size, x, baseline, color, font, align) return textAt(str, size, o.x + x, o.y + baseline, color, font, align) end
+  local function hit(id, x, y, w, h)
+    ui.setCursor(at(x, y))
+    local clicked = ui.invisibleButton(id, vec2(w, h))
+    local over = ui.itemHovered and ui.itemHovered()
+    return clicked, over
+  end
+  local function section(label, y)
+    box(0, y, W0, 30, rgbm(1, 1, 1, 0.08), 4)
+    txt(label, 15, W0 / 2, y + 20, hex('#DDE2E9'), fText('SemiBold'), 0)
+    return y + 38
+  end
+  local function row(key, y, h)
+    box(0, y, W0, h, rgbm(1, 1, 1, 0.025), 4)
+    local selected = optionsHover == key
+    ui.drawRect(at(0, y), at(W0, y + h), selected and S.text or rgbm(1, 1, 1, 0.07), 4, CF.All, selected and 2 or 1)
+  end
+  local function head(label, value, y)
+    txt(label, 15, 16, y + 24, hex('#E9ECF1'), fText('SemiBold'))
+    if value then txt(value, 16, 16, y + 47, S.text, fText()) end
+  end
+  -- A light (selected) or dark choice; returns clicked, hovered
+  local function choice(id, label, x, y, w, h, on, size)
+    local clicked, over = hit(id, x, y, w, h)
+    box(x, y, w, h, on and S.cellLight or rgbm(1, 1, 1, over and 0.14 or 0.08), 2)
+    txt(label, size or 14, x + w / 2, y + h / 2 + (size or 14) * 0.36, on and S.onLight or hex('#C9CFD8'), fText('SemiBold'), 0)
+    return clicked, over
+  end
+
+  local y = section(t.optDisplay, 0)
+
+  -- Show the HUD: a switch, and the key
+  row('visible', y, 64)
+  head(t.optShow, opts.visible and t.optOn or t.optOff, y)
+  local swx, swy = W0 - 16 - 52, y + 18
+  local clicked, over = hit('##acgHudVisible', swx, swy, 52, 28)
+  box(swx, swy, 52, 28, opts.visible and S.cellLight or rgbm(1, 1, 1, 0.18), 14)
+  local knob = opts.visible and swx + 52 - 17 or swx + 17
+  ui.drawRectFilled(at(knob - 11, swy + 3), at(knob + 11, swy + 25), opts.visible and S.onLight or S.label, 11)
+  if clicked then setOption('visible', not opts.visible) end
+  if over then hover = 'visible' end
+  local kx = swx - 14 - 120
+  local bound = false
+  if toggleKey then
+    -- AC's binding button: click, then press the new key
+    ui.setCursor(at(kx, y + 17))
+    bound = pcall(function() toggleKey:control(vec2(120, 30)) end)
+    if bound and ui.itemHovered and ui.itemHovered() then hover = 'visible' end
+  end
+  if not bound and (toggleKey or toggleShortcut) then
+    ui.drawRect(at(kx, y + 17), at(kx + 120, y + 47), S.cellBorder, 4, CF.All, 1)
+    txt('Alt + H', 15, kx + 60, y + 37.5, S.text, fNum('SemiBold'), 0)
+  end
+  if toggleKey or toggleShortcut then txt(t.optKey, 12.5, kx - 8, y + 37, S.label, fText(), 1) end
+  y = y + 72
+
+  -- Mode: full, compact, toasts only
+  row('mode', y, 64)
+  head(t.optMode, t.modes[opts.mode], y)
+  local sx = W0 - 16
+  for i = 3, 1, -1 do
+    local key = ({ 'full', 'compact', 'notify' })[i]
+    local label = t.modes[key]
+    local w = measure(label, 14, fText('SemiBold')) + 28
+    sx = sx - w
+    local c, ov = choice('##acgHudMode' .. key, label, sx, y + 15, w, 34, opts.mode == key)
+    if c then setOption('mode', key) end
+    if ov then hover = 'mode' end
+    sx = sx - 2
+  end
+  y = y + 72
+
+  -- Size: 75 to 150 %
+  row('size', y, 70)
+  head(t.optSize, string.format('%d%%', math.floor(opts.scale * 100 + 0.5)), y)
+  local slx, slw = 130, W0 - 130 - 20
+  local styled = ui.pushStyleColor and ui.StyleColor and ui.StyleColor.FrameBg
+  if styled then
+    ui.pushStyleColor(ui.StyleColor.FrameBg, rgbm(1, 1, 1, 0.10))
+    ui.pushStyleColor(ui.StyleColor.FrameBgHovered, rgbm(1, 1, 1, 0.14))
+    ui.pushStyleColor(ui.StyleColor.FrameBgActive, rgbm(1, 1, 1, 0.18))
+    ui.pushStyleColor(ui.StyleColor.SliderGrab, S.cellLight)
+    ui.pushStyleColor(ui.StyleColor.SliderGrabActive, S.text)
+  end
+  ui.setCursor(at(slx, y + 14))
+  if ui.setNextItemWidth then ui.setNextItemWidth(slw) end
+  local value, changed = ui.slider('##acgHudSize', opts.scale * 100, 75, 150, '%.0f%%')
+  if ui.itemHovered and ui.itemHovered() then hover = 'size' end
+  if styled then ui.popStyleColor(5) end
+  if changed and tonumber(value) then setOption('scale', math.floor(value / 5 + 0.5) * 5 / 100) end
+  for _, mark in ipairs({ 75, 100, 125, 150 }) do
+    txt(tostring(mark), 12, slx + slw * (mark - 75) / 75, y + 58, S.dim, fNum('Medium'), mark == 75 and -1 or mark == 150 and 1 or 0)
+  end
+  y = y + 78
+
+  -- Corner: 2 × 2
+  row('corner', y, 84)
+  head(t.optCorner, t.corners[opts.corner], y)
+  local gw, gh = 64, 30
+  local gx, gy = W0 - 16 - gw * 2 - 6, y + 10
+  for i, key in ipairs({ 'tl', 'tr', 'bl', 'br' }) do
+    local cx = gx + ((i - 1) % 2) * (gw + 6)
+    local cy = gy + math.floor((i - 1) / 2) * (gh + 4)
+    local c, ov = choice('##acgHudCorner' .. key, t.corners[key], cx, cy, gw, gh, opts.corner == key, 12.5)
+    if c then setOption('corner', key) end
+    if ov then hover = 'corner' end
+  end
+  y = y + 92
+
+  -- The police always show
+  y = section(t.optNotice, y)
+  box(0, y, W0, 44, rgbm(1, 1, 1, 0.025), 4)
+  local tw = tag(t.tagPolice, o.x + 16, o.y + y + 11, 22, S.red, S.text, 1)
+  textClip(t.optAlways, 14, o.x + 16 + tw + 10, o.y + y + 27, o.x + W0 - 10, hex('#D7DCE3'), fText())
+  y = y + 56
+
+  -- Defaults, close
+  local bw, bh = 150, 38
+  local bx = W0 / 2 - bw - 6
+  local c1 = hit('##acgHudReset', bx, y, bw, bh)
+  box(bx, y, bw, bh, rgbm(1, 1, 1, 0.10), bh / 2)
+  txt(t.optReset, 15, bx + bw / 2, y + bh / 2 + 5.4, S.text, fText('SemiBold'), 0)
+  if c1 then
+    for k, v in pairs(OPTION_DEFAULTS) do setOption(k, v) end
+  end
+  local c2 = hit('##acgHudClose', W0 / 2 + 6, y, bw, bh)
+  box(W0 / 2 + 6, y, bw, bh, S.cellLight, bh / 2)
+  txt(t.optClose, 15, W0 / 2 + 6 + bw / 2, y + bh / 2 + 5.4, S.onLight, fText('SemiBold'), 0)
+  if c2 then close = true end
+  y = y + bh + 12
+
+  -- One line about the option under the mouse
+  txt(t.help[hover or optionsHover or 'none'] or t.help.none, 13.5, W0 / 2, y + 14, hex('#D7DCE3'), fText(), 0)
+  y = y + 24
+  ui.setCursor(at(0, y))
+  if ui.dummy then ui.dummy(vec2(W0, 1)) end
+
+  optionsHover = hover
+  sc, shadows = saved, savedShadows
+  return close
+end
+
+local removeOptions = nil
+local function registerOptions()
+  if not ui.registerOnlineExtra or not ui.getCursor or not ui.setCursor or not ui.invisibleButton or not ui.slider then return end
+  local t = tr()
+  local flags = ui.OnlineExtraFlags and ui.OnlineExtraFlags.Tool or nil
+  local icon = ui.Icons and ui.Icons.Settings or nil
+  local ok, remove = pcall(ui.registerOnlineExtra, icon, { title = t.optTitle, tooltip = t.optTooltip }, nil, function()
+    local okDraw, result = pcall(drawOptionsWindow)
+    if okDraw then return result == true end
+    if ac.log then ac.log('ACG HUD options: ' .. tostring(result)) end
+    sc, shadows = 1, true
+    if ui.text then ui.text(tostring(result)) end
+    return false
+  end, nil, flags)
+  if ok and type(remove) == 'function' then removeOptions = remove end
 end
 
 -- Script -----------------------------------------------------------------------------------------------------------------
@@ -961,6 +1470,7 @@ function script.update(dt)
   if not supported or broken then return end
   -- Hello until the server answers with the status (it only sends it to clients that said hello)
   if status == nil and helloTries < 6 and now - helloSent > 4 then sayHello(1) end
+  if togglePressed() then setOption('visible', not opts.visible) end
 
   if status then
     local k = 1 - math.exp(-(dt or 0) * 8)
@@ -971,7 +1481,7 @@ function script.update(dt)
     if frac < shown.bonus - 0.5 then shown.bonus = frac end -- the bonus was reached: start again from the left
     shown.bonus = shown.bonus + (frac - shown.bonus) * k
   end
-  -- No update for 3 s (the end was missed): the banner goes
+  -- No update for 3 s (the end was missed): the card goes
   if stop and (now - stopAt > 3) then stop.ended = true end
   if now - calibrated > 1 then
     calibrated = now
@@ -979,45 +1489,113 @@ function script.update(dt)
   end
 end
 
-local function step(alpha, visible, dt)
-  local target = visible and 1 or 0
-  local speed = (visible and 1 / S.fadeIn or 1 / S.fadeOut) * dt
-  if alpha < target then return math.min(target, alpha + speed) end
-  return math.max(target, alpha - speed)
-end
-
 local function draw()
   local uiState = ac.getUI()
   local W, H = uiState.windowSize.x, uiState.windowSize.y
-  sc = math.min(math.max(H / 1080, 0.7), 2.5)
   local dt = uiState.dt or 0.016
 
   local sim = ac.getSim()
   if sim and (sim.isReplayActive or sim.isInMainMenu) then return end
 
-  local top, statusLeft = px(S.margin), W
-  if status then
-    shown.alpha = step(shown.alpha, true, dt)
-    top, statusLeft = drawStatus(W, easeOut(shown.alpha))
-  end
-  drawToasts(W, top)
+  scr = math.min(math.max(H / 1080, 0.7), 2.5)
+  sc = scr * opts.scale
+  -- The column takes at most 45 % of the width (4:3, narrow windows; 16:9 gets the full 150 %)
+  if S.column * sc > W * 0.45 then sc = W * 0.45 / S.column end
 
-  stopAlpha = step(stopAlpha, stop ~= nil and not stop.ended, dt)
-  if stop and stopAlpha > 0 then drawStop(W, H, easeOut(stopAlpha), statusLeft) end
+  -- One column in a corner: status, police card, toasts (from the bottom up in the bottom corners)
+  local right = opts.corner == 'tr' or opts.corner == 'br'
+  local bottom = opts.corner == 'br' or opts.corner == 'bl'
+  local m = S.margin * scr
+  local colW = px(S.column)
+  local edgeX = right and W - m or m
+  local colX = right and edgeX - colW or edgeX
+  local out = right and 1 or -1 -- slides come from the screen edge
+  local dir = bottom and -1 or 1
+  local cursor = bottom and H - m or m
+  local relayout = easeOut((now - optionsChangedAt) / S.relayout)
+  local function place(h) return bottom and cursor - h or cursor end
+
+  hudAlpha = step(hudAlpha, opts.visible, dt)
+
+  -- Status (hidden with the HUD and in toasts only mode)
+  shown.alpha = step(shown.alpha, status ~= nil and opts.visible and opts.mode ~= 'notify', dt)
+  if status and shown.alpha > 0 then
+    local a = easeOut(shown.alpha) * relayout
+    local compact = opts.mode == 'compact'
+    local h = compact and px(S.compactHeight) or statusHeight()
+    local y1 = place(h)
+    if compact then drawCompactBox(edgeX, right, y1, a) else drawStatus(colX, y1, colW, a) end
+    cursor = cursor + dir * (h + px(S.gap)) * easeOut(shown.alpha)
+  end
+
+  -- Police: the stop card, then the ticket in the same place. Always shown (hidden HUD, compact, toasts only)
+  stopAlpha = step(stopAlpha, stop ~= nil and not stop.ended, dt, S.cardIn)
   if stop and stop.ended and stopAlpha <= 0 then stop = nil end
-
   if ticket then
-    -- The real ticket stays ticketLife seconds; the expected one as long as the stop
-    local visible = ticket.final and now - ticket.born < S.ticketLife or not ticket.final and stop ~= nil and not stop.ended
-    ticket.alpha = step(ticket.alpha or 0, visible, dt)
-    if ticket.alpha > 0 then drawTicket(W, H, easeOut(ticket.alpha)) elseif not visible then ticket = nil end
+    local visible = now - ticket.born < S.ticketLife
+    ticket.alpha = step(ticket.alpha or 0, visible, dt, S.cardIn)
+    if ticket.alpha <= 0 and not visible then ticket = nil end
+  end
+  local slot = 0
+  if stop and stopAlpha > 0 then
+    local a = easeOut(stopAlpha)
+    local h = px(S.stopHeight)
+    drawStop(colX + (1 - a) * px(S.slide) * out, place(h), colW, a * relayout)
+    slot = math.max(slot, (h + px(S.gap)) * a)
+  end
+  if ticket and ticket.alpha > 0 then
+    local a = easeOut(ticket.alpha)
+    local h = px(S.ticketHeight)
+    drawTicket(colX + (1 - a) * px(S.slide) * out, place(h), colW, a * relayout)
+    slot = math.max(slot, (h + px(S.gap)) * a)
+  end
+  cursor = cursor + dir * slot
+
+  -- Toasts (hidden with the HUD; they still age)
+  for i = #toasts, 1, -1 do
+    local d = toasts[i]
+    if now - d.born > d.life + S.fadeOut then table.remove(toasts, i) end
+  end
+  local tw, th = px(S.toastWidth), px(S.toastHeight)
+  local tx = right and edgeX - tw or edgeX
+  local k = math.min(1, dt * 14)
+  for _, d in ipairs(toasts) do
+    if now >= d.born and hudAlpha > 0 then
+      local age = now - d.born
+      local inA = easeOut(age / S.fadeIn)
+      local outA = 1 - easeIn((age - d.life) / S.fadeOut)
+      local a = math.min(inA, outA) * easeOut(hudAlpha) * relayout
+      local target = place(th)
+      d.y = d.y and d.y + (target - d.y) * k or target
+      local dx = ((1 - inA) * px(S.slide) + (1 - outA) * px(S.slideOut)) * out
+      if a > 0 then drawToast(d, tx + dx, d.y, a) end
+      cursor = cursor + dir * (th + px(S.toastGap))
+    else
+      d.y = nil
+    end
   end
 
-  radioAlpha = step(radioAlpha, status ~= nil and status.police and radio ~= nil and now - radioAt < 4, dt)
+  -- Move-over cue on the edge of the side to move to, while the player hasn't moved there; away from the column
+  if stop and stopAlpha > 0 and stop.phase == 1 and not stop.inPlace then
+    local eh = px(S.edgeHeight)
+    local ey = H * S.edgeTop / 1080
+    if stop.slowRight == right then
+      -- The column spans from its corner to the cursor
+      local top, low = m, cursor
+      if bottom then top, low = cursor, H - m end
+      if ey < low and ey + eh > top then ey = bottom and top - px(16) - eh or low + px(16) end
+      ey = math.min(math.max(ey, 0), H - eh)
+    end
+    drawEdgeCue(W, ey, easeOut(stopAlpha), stop.slowRight, tr().arrow(tr().side[stop.slowRight and 'right' or 'left']))
+  end
+
+  -- Police players: the radio in the top corner opposite the column (hidden with the HUD)
+  radioAlpha = step(radioAlpha, opts.visible and status ~= nil and status.police and radio ~= nil and now - radioAt < 4, dt)
   if radioAlpha > 0 and radio then
-    drawRadio(easeOut(radioAlpha))
+    local a = easeOut(radioAlpha)
+    drawRadio(right and m or W - m - px(S.radioWidth), m, a)
     -- The frame is extra: if it fails (projection), the rest still draws
-    local ok, err = pcall(drawTargetFrame, W, H, easeOut(radioAlpha))
+    local ok, err = pcall(drawTargetFrame, W, H, a)
     if not ok and ac.log then ac.log('ACG HUD frame: ' .. tostring(err)) end
   end
 end
@@ -1035,7 +1613,11 @@ function script.drawUI()
     -- Can't draw here: back to the chat messages
     broken = true
     sayHello(0)
+    if removeOptions then pcall(removeOptions) end
   end
 end
 
-if supported then sayHello(1) end
+if supported then
+  sayHello(1)
+  registerOptions()
+end

@@ -495,6 +495,8 @@ public class DrivingTests
         Assert.That(TierRules.HasAccess(r, tiers, "c"), Is.True, "free class, any case");
         Assert.That(TierRules.HasAccess(r, tiers, "B"), Is.False);
         Assert.That(TierRules.HasAccess(null, tiers, "B"), Is.False, "first visit");
+        Assert.That((TierRules.Name(tiers, " a "), TierRules.Name(tiers, "x"), TierRules.Name(tiers, null)), Is.EqualTo(("A", (string?)null, (string?)null)),
+            "the HUD's class box: the list's spelling, none for a class not in the list");
 
         Assert.That(TierRules.Buy(r, tiers, "a", out _), Is.EqualTo(BuyResult.NotEnoughMoney));
         Assert.That(TierRules.Buy(r, tiers, "z", out _), Is.EqualTo(BuyResult.UnknownTier));
