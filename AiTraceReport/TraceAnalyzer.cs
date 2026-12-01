@@ -6,8 +6,9 @@ namespace AiTraceReport;
 /// <summary>
 /// Reads an AI trace (server option --ai-trace, one JSON object per line) and collects what is needed to check
 /// yielding to players (AiParams.YieldToPlayers): yield episodes and the lane changes they lead to, lane changes back
-/// towards the passing lane soon after moving over, lane changes in front of players, and AI cars driving above their
-/// normal speed while not yielding (the speed boost must end with the yielding).
+/// towards the passing lane soon after moving over, lane changes in front of players, AI cars driving above their
+/// normal speed while not yielding (the speed boost must end with the yielding), and what each driver type
+/// (AiParams.DriverTypes) did.
 /// </summary>
 public sealed class TraceAnalyzer
 {
@@ -24,6 +25,10 @@ public sealed class TraceAnalyzer
         public long Start { get; init; }
         public int Point { get; init; }
         public int Player { get; init; }
+        /// <summary>AI car pressing (a Fast or Jerk driver), -1 for a player</summary>
+        public int Ai { get; init; } = -1;
+        /// <summary>Driver type of the pressed car, "" from a server without driver types</summary>
+        public string DriverType { get; init; } = "";
         public float Gap { get; init; }
         public float Speed { get; init; }
         public float PlayerSpeed { get; init; }
@@ -44,6 +49,8 @@ public sealed class TraceAnalyzer
         /// <summary>Lane changes started away from the slow lane while yielding</summary>
         public int MovesAway { get; set; }
         public bool BoostSeen { get; set; }
+        /// <summary>yield_signal: a Sunday driver saw the horn or the headlights of the car behind</summary>
+        public bool Signalled { get; set; }
 
         public double? Seconds => End is { } end ? (end - Start) / 1000.0 : null;
         public double? SecondsToMove => FirstMoveStart is { } move ? (move - Start) / 1000.0 : null;
@@ -65,10 +72,12 @@ public sealed class TraceAnalyzer
         NoLaneChange
     }
 
+    /// <param name="HeldSeconds">How long the car was held up by a slower car ahead when it started (overtaking), 0 if not</param>
+    /// <param name="CutIn">A Jerk driver cutting in on the car it harasses</param>
     public sealed record LaneChange(int CarId, int Slot, long Time, int Point, int Direction, bool Yielding, bool GoAround,
-        int FollowerPlayer, float FollowerGap, float FollowerAcceleration);
+        int FollowerPlayer, float FollowerGap, float FollowerAcceleration, string DriverType = "", float HeldSeconds = 0, bool CutIn = false);
 
-    public sealed record BackToPassingLane(int CarId, int Slot, long Time, int Point, double SecondsAfterMoveOver, bool Yielding);
+    public sealed record BackToPassingLane(int CarId, int Slot, long Time, int Point, double SecondsAfterMoveOver, bool Yielding, string DriverType = "");
 
     public sealed record BoostOutsideYielding(int CarId, int Slot, long Time, int Point, float MaxSpeed, float NormalSpeed);
 
@@ -76,6 +85,7 @@ public sealed class TraceAnalyzer
     {
         public int Slot = -1;
         public float? NormalSpeed;
+        public string DriverType = "";
         public Episode? Open;
         /// <summary>Episode of the lane change towards the slow lane in progress</summary>
         public Episode? Moving;
@@ -107,6 +117,23 @@ public sealed class TraceAnalyzer
     public bool YieldFeaturePresent { get; private set; } = true;
     public bool YieldEnabled { get; private set; } = true;
     public float SpeedBoostPercent { get; private set; } = 0.08f;
+    /// <summary>Gradual speed boost while pressed (YieldToPlayers.BoostKph ...), null from a server with SpeedBoostPercent only</summary>
+    public float? BoostKph { get; private set; }
+    public float BoostKphPerSecond { get; private set; }
+    public float MaxSpeedKph { get; private set; }
+    public bool BoostEnabled => BoostKph is { } kph ? kph > 0 : SpeedBoostPercent > 0;
+    /// <summary>AiParams.DriverTypes in the header</summary>
+    public bool DriverTypesPresent { get; private set; }
+    public bool DriverTypesEnabled { get; private set; }
+
+    /// <summary>Spawns per driver type ("dt" of the spawn event); empty from a server without driver types</summary>
+    public Dictionary<string, int> SpawnsByType { get; } = new();
+    /// <summary>jerk_signal: a Jerk driver started flashing or honking at the car ahead</summary>
+    public int JerkSignals { get; private set; }
+    /// <summary>harass_plan by kind (squeeze, cutin, none)</summary>
+    public Dictionary<string, int> HarassPlans { get; } = new();
+    /// <summary>harass by kind (squeeze, brake)</summary>
+    public Dictionary<string, int> Harassments { get; } = new();
 
     public long StartTime { get; private set; } = -1;
     public long EndTime { get; private set; } = -1;
@@ -213,11 +240,23 @@ public sealed class TraceAnalyzer
             YieldFeaturePresent = true;
             if (TryGetBool(yield, "Enabled", out bool yieldEnabled)) YieldEnabled = yieldEnabled;
             if (TryGetFloat(yield, "SpeedBoostPercent", out float boost)) SpeedBoostPercent = boost;
+            if (TryGetFloat(yield, "BoostKph", out float boostKph))
+            {
+                BoostKph = boostKph;
+                BoostKphPerSecond = TryGetFloat(yield, "BoostKphPerSecond", out float rate) ? rate : 0;
+                MaxSpeedKph = TryGetFloat(yield, "MaxSpeedKph", out float max) ? max : 0;
+            }
         }
         else
         {
             YieldFeaturePresent = false;
             YieldEnabled = false;
+        }
+
+        if (aiParams.TryGetProperty("DriverTypes", out var driverTypes) && driverTypes.ValueKind == JsonValueKind.Object)
+        {
+            DriverTypesPresent = true;
+            DriverTypesEnabled = !TryGetBool(driverTypes, "Enabled", out bool enabled) || enabled;
         }
     }
 
@@ -239,6 +278,8 @@ public sealed class TraceAnalyzer
                 CloseEpisode(car, time, "respawn");
                 _spawnedCars.Add(id);
                 car.NormalSpeed = TryGetFloat(root, "v0", out float normalSpeed) ? normalSpeed : null;
+                car.DriverType = GetString(root, "dt");
+                if (car.DriverType.Length > 0) SpawnsByType[car.DriverType] = SpawnsByType.GetValueOrDefault(car.DriverType) + 1;
                 car.Moving = null;
                 car.LastMoveOverEnd = -1;
                 car.BoostReported = false;
@@ -258,6 +299,8 @@ public sealed class TraceAnalyzer
                     Start = time,
                     Point = GetInt(root, "pt", -1),
                     Player = GetInt(root, "pl", -1),
+                    Ai = GetInt(root, "ai", -1),
+                    DriverType = car.DriverType,
                     Gap = GetFloat(root, "gap"),
                     Speed = GetFloat(root, "v"),
                     PlayerSpeed = GetFloat(root, "pv")
@@ -267,6 +310,18 @@ public sealed class TraceAnalyzer
                 break;
             case "yield_end":
                 CloseEpisode(car, time, "yield_end");
+                break;
+            case "yield_signal":
+                if (car.Open != null) car.Open.Signalled = true;
+                break;
+            case "jerk_signal":
+                JerkSignals++;
+                break;
+            case "harass_plan":
+                Count(HarassPlans, GetString(root, "kind"));
+                break;
+            case "harass":
+                Count(Harassments, GetString(root, "kind"));
                 break;
             case "lc_signal":
                 if (car.Open != null && GetInt(root, "dir", 0) == SlowLaneDirection) car.Open.Signals++;
@@ -290,14 +345,17 @@ public sealed class TraceAnalyzer
         bool goAround = GetInt(root, "ga", 0) == 1;
         bool yielding = car.Open != null;
 
+        string driverType = GetString(root, "dt");
+        if (driverType.Length == 0) driverType = car.DriverType;
+        float held = TryGetFloat(root, "held", out float heldSeconds) ? heldSeconds : 0;
         LaneChanges.Add(new LaneChange(id, car.Slot, time, point, direction, yielding, goAround,
-            GetInt(root, "fpl", -1), GetFloat(root, "fgap"), GetFloat(root, "fa")));
+            GetInt(root, "fpl", -1), GetFloat(root, "fgap"), GetFloat(root, "fa"), driverType, held, GetInt(root, "cut", 0) == 1));
 
         // The first lane change after moving over: back towards the passing lane soon after?
         if (car.LastMoveOverEnd >= 0 && !goAround && direction == -SlowLaneDirection
             && time - car.LastMoveOverEnd <= _backWindowSeconds * 1000)
         {
-            BackToPassingLanes.Add(new BackToPassingLane(id, car.Slot, time, point, (time - car.LastMoveOverEnd) / 1000.0, yielding));
+            BackToPassingLanes.Add(new BackToPassingLane(id, car.Slot, time, point, (time - car.LastMoveOverEnd) / 1000.0, yielding, driverType));
         }
         car.LastMoveOverEnd = -1;
 
@@ -381,6 +439,12 @@ public sealed class TraceAnalyzer
         episode.End = time;
         episode.EndReason = reason;
         car.Open = null;
+    }
+
+    private static void Count(Dictionary<string, int> counts, string key)
+    {
+        if (key.Length == 0) key = "?";
+        counts[key] = counts.GetValueOrDefault(key) + 1;
     }
 
     private static string GetString(JsonElement element, string name) =>

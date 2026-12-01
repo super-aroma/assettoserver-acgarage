@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Numerics;
 using System.Reflection;
+using AssettoServer.Server.Ai;
 using AssettoServer.Server.Plugin;
 using Autofac;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -323,6 +324,8 @@ public partial class AiParams : ObservableObject
     public LaneChangeParams LaneChanges { get; set; } = new();
     [YamlMember(Description = "AI cars yield to players (ACGarage): a car in a passing lane with a player close behind speeds up a little and moves over to the slow lane once there is a safe gap, indicating first (LaneChanges.MinIndicatorSeconds). Requires LaneChanges")]
     public YieldParams YieldToPlayers { get; set; } = new();
+    [YamlMember(Description = "AI driver types (ACGarage). Each AI car gets one of the types its entry list slot allows (AI_DRIVER_TYPES), by Share; none = Normal. Requires LaneChanges")]
+    public DriverTypeParams DriverTypes { get; set; } = new();
     [YamlMember(Description = "AI merges (fork): cars of lanes that run into each other (on-ramps, exits, overlapping lanes) see each other and merge in turns, plus spawning on on-ramps near players. Requires FollowingModel: Acc. Enabled by default (fork), also by the --ai-merges command line option, --ai-vanilla turns it off")]
     public MergeParams Merges { get; set; } = new();
     [YamlMember(Description = "AI incidents (fork): reaction to collisions by impact speed, going around stopped obstacles (needs LaneChanges). Requires FollowingModel: Acc. Enabled by default (fork), also by the --ai-incidents command line option, --ai-vanilla turns it off")]
@@ -668,14 +671,127 @@ public class YieldParams
     public float MinSecondsBehind { get; set; } = 1.0f;
     [YamlMember(Description = "The car keeps yielding for this long after the player is no longer pressing (s), so a lane change that has started is finished")]
     public float HoldSeconds { get; set; } = 4.0f;
-    [YamlMember(Description = "While yielding the desired speed is higher by this share. 0.08 = 8% faster. 0 = no speeding up")]
+    [YamlMember(Description = "Not used any more (BoostKph, BoostKphPerSecond, MaxSpeedKph)")]
     public float SpeedBoostPercent { get; set; } = 0.08f;
+    [YamlMember(Description = "While pressed the desired speed rises by up to this much (km/h), unless the driver type sets its own")]
+    public float BoostKph { get; set; } = 40.0f;
+    [YamlMember(Description = "How fast the desired speed rises while pressed (km/h per second)")]
+    public float BoostKphPerSecond { get; set; } = 2.0f;
+    [YamlMember(Description = "The boost never takes the desired speed above this (km/h); a car already faster keeps its speed")]
+    public float MaxSpeedKph { get; set; } = 140.0f;
     [YamlMember(Description = "While yielding a lane change towards the slow lane gets this much extra advantage, away from it this much less (m/s^2). The safety checks of LaneChanges still apply")]
     public float IncentiveMs2 { get; set; } = 1.0f;
     [YamlMember(Description = "Slow drivers (Acc.SlowDriverShare) yield too. false = they keep their lane and queues form behind them")]
     public bool IncludeSlowDrivers { get; set; } = false;
     [YamlMember(Description = "Aggressive drivers (LaneChanges.AggressiveDriverShare) yield too")]
     public bool IncludeAggressiveDrivers { get; set; } = true;
+}
+
+[UsedImplicitly(ImplicitUseKindFlags.Assign, ImplicitUseTargetFlags.WithMembers)]
+public class DriverTypeParams
+{
+    [YamlMember(Description = "false = every AI car is Normal")]
+    public bool Enabled { get; set; } = true;
+    public DriverTypeSettings Reserved { get; set; } = new()
+    {
+        Share = 0.35f, SpeedOffsetKph = -5, LaneBiasMs2 = 0.8f, TimeGapFactor = 1.2f, AggressiveShare = 0, YieldBoostKph = 20,
+        OvertakeAfterSeconds = 5, ReturnClearSeconds = 1.5f, LeavesPassingLaneAnyTime = true
+    };
+    public DriverTypeSettings Normal { get; set; } = new()
+    {
+        Share = 0.40f, OvertakeAfterSeconds = 4
+    };
+    public DriverTypeSettings Fast { get; set; } = new()
+    {
+        Share = 0.12f, SpeedOffsetKph = 10, LaneBiasMs2 = -0.4f, TimeGapFactor = 0.8f, AggressiveShare = 0.5f, AllowSlowDriver = false,
+        YieldBoostKph = 40, OvertakeAfterSeconds = 2, ReturnClearSeconds = 2.0f, PressesAi = true
+    };
+    public DriverTypeSettings Sunday { get; set; } = new()
+    {
+        Share = 0.10f, SpeedOffsetKph = -5, LaneBiasMs2 = -0.6f, TimeGapFactor = 1.1f, AggressiveShare = 0.2f, YieldOnlyWhenSignalled = true,
+        YieldBoostKph = 8, OvertakeAfterSeconds = 3
+    };
+    public DriverTypeSettings Jerk { get; set; } = new()
+    {
+        Share = 0.03f, SpeedOffsetKph = 20, LaneBiasMs2 = -0.6f, TimeGapFactor = 0.35f, AggressiveShare = 1, AllowSlowDriver = false,
+        Yields = false, YieldBoostKph = 0, OvertakeAfterSeconds = 1, PressesAi = true
+    };
+    [YamlMember(Description = "A leader this much slower than the desired speed holds the car up (km/h)")]
+    public float HeldUpMarginKph { get; set; } = 5.0f;
+    [YamlMember(Description = "Held up for OvertakeAfterSeconds: extra advantage of a lane change away from the slow lane (m/s^2)")]
+    public float OvertakeIncentiveMs2 { get; set; } = 0.8f;
+    [YamlMember(Description = "A horn or headlight flash from the car behind counts this long (s)")]
+    public float SignalMemorySeconds { get; set; } = 10.0f;
+    public TailgatingParams Tailgating { get; set; } = new();
+
+    public DriverTypeSettings Get(AiDriverType type) => type switch
+    {
+        AiDriverType.Reserved => Reserved,
+        AiDriverType.Fast => Fast,
+        AiDriverType.Sunday => Sunday,
+        AiDriverType.Jerk => Jerk,
+        _ => Normal
+    };
+}
+
+[UsedImplicitly(ImplicitUseKindFlags.Assign, ImplicitUseTargetFlags.WithMembers)]
+public class DriverTypeSettings
+{
+    [YamlMember(Description = "Weight among the types a slot allows")]
+    public float Share { get; set; }
+    [YamlMember(Description = "Added to the desired speed (km/h)")]
+    public float SpeedOffsetKph { get; set; }
+    [YamlMember(Description = "Lane preference (m/s^2): + towards the slow lane, - towards the passing lane. Unset = LaneChanges.SlowLaneBiasMs2")]
+    public float? LaneBiasMs2 { get; set; }
+    [YamlMember(Description = "Multiplies the Acc time gap")]
+    public float TimeGapFactor { get; set; } = 1.0f;
+    [YamlMember(Description = "Share of aggressive lane changers. Unset = LaneChanges.AggressiveDriverShare")]
+    public float? AggressiveShare { get; set; }
+    [YamlMember(Description = "Can be a slow driver (Acc.SlowDriverShare)")]
+    public bool AllowSlowDriver { get; set; } = true;
+    [YamlMember(Description = "Moves over when pressed (YieldToPlayers)")]
+    public bool Yields { get; set; } = true;
+    [YamlMember(Description = "Moves over only after a horn or headlight flash from the car behind; until then only speeds up")]
+    public bool YieldOnlyWhenSignalled { get; set; }
+    [YamlMember(Description = "Speed up while pressed (km/h). Unset = YieldToPlayers.BoostKph")]
+    public float? YieldBoostKph { get; set; }
+    [YamlMember(Description = "Held up by a slower car this long: wants to overtake (s)")]
+    public float OvertakeAfterSeconds { get; set; } = 4.0f;
+    [YamlMember(Description = "Moving towards the passing lane needs this time gap to the car coming from behind there (s). 0 = the normal safety check only")]
+    public float ReturnClearSeconds { get; set; }
+    [YamlMember(Description = "May move back towards the slow lane right after a lane change")]
+    public bool LeavesPassingLaneAnyTime { get; set; }
+    [YamlMember(Description = "Presses AI cars ahead like a player (they move over)")]
+    public bool PressesAi { get; set; }
+}
+
+[UsedImplicitly(ImplicitUseKindFlags.Assign, ImplicitUseTargetFlags.WithMembers)]
+public class TailgatingParams
+{
+    [YamlMember(Description = "Moves this far to the passing side of its lane while held up (m)")]
+    public float DriftMeters { get; set; } = 0.6f;
+    [YamlMember(Description = "Flashes the headlights after being held up this long (s), then every FlashRepeatSeconds")]
+    public float FlashAfterSeconds { get; set; } = 2.5f;
+    public float FlashRepeatSeconds { get; set; } = 4.0f;
+    [YamlMember(Description = "Honks after being held up this long (s), then every HornRepeatSeconds")]
+    public float HornAfterSeconds { get; set; } = 6.0f;
+    public float HornRepeatSeconds { get; set; } = 5.0f;
+    [YamlMember(Description = "Passes on the slow lane side after being held up this long (s)")]
+    public float UndertakeAfterSeconds { get; set; } = 8.0f;
+    [YamlMember(Description = "Extra advantage of the lane change for passing on the slow lane side, or for cutting in front of the passed car (m/s^2)")]
+    public float PassIncentiveMs2 { get; set; } = 1.2f;
+    [YamlMember(Description = "Chance to harass the car that held it up, after passing it")]
+    public float HarassChance { get; set; } = 0.6f;
+    [YamlMember(Description = "Harassing: how long it remembers the car (s)")]
+    public float HarassMemorySeconds { get; set; } = 20.0f;
+    [YamlMember(Description = "Squeeze: moves this far towards the car beside it (m), for SqueezeSeconds")]
+    public float SqueezeMeters { get; set; } = 0.7f;
+    public float SqueezeSeconds { get; set; } = 1.5f;
+    [YamlMember(Description = "Brake check after cutting in: deceleration (m/s^2) for BrakeCheckSeconds")]
+    public float BrakeCheckMs2 { get; set; } = 2.5f;
+    public float BrakeCheckSeconds { get; set; } = 1.0f;
+    [YamlMember(Description = "Brake check only with at least this time gap to the car behind (s)")]
+    public float BrakeCheckMinGapSeconds { get; set; } = 0.6f;
 }
 
 [UsedImplicitly(ImplicitUseKindFlags.Assign, ImplicitUseTargetFlags.WithMembers)]

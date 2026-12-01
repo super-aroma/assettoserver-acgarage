@@ -11,8 +11,10 @@ public static class Report
         string track = trace.Layout.Length > 0 ? $"{trace.Track} ({trace.Layout})" : trace.Track;
         string duration = trace.EndTime >= 0 ? trace.FormatTime(trace.EndTime) : "00:00";
         w.WriteLine($"Track {(track.Length > 0 ? track : "?")}, {duration} recorded, {trace.SpawnedCars} AI cars spawned, {trace.Players} players seen");
-        string boost = F0(trace.SpeedBoostPercent * 100);
-        w.WriteLine($"Yielding to players: {(trace.YieldEnabled ? "on" : "off")}, speed boost {boost}%, slow lane on the {(trace.SlowLaneDirection < 0 ? "left" : "right")}");
+        string boost = trace.BoostKph is { } kph
+            ? $"+{F0(kph)} km/h at most ({F1(trace.BoostKphPerSecond)} km/h per s, up to {F0(trace.MaxSpeedKph)} km/h)"
+            : $"{F0(trace.SpeedBoostPercent * 100)}%";
+        w.WriteLine($"Yielding to players: {(trace.YieldEnabled ? "on" : "off")}, speed boost {boost}, slow lane on the {(trace.SlowLaneDirection < 0 ? "left" : "right")}");
 
         if (!trace.HeaderSeen) w.WriteLine("! No header line: is this an AI trace written with --ai-trace?");
         if (!trace.YieldFeaturePresent) w.WriteLine("! This trace comes from a server without yielding to players");
@@ -30,6 +32,8 @@ public static class Report
         WriteCutIns(trace, w, listCount);
         w.WriteLine();
         WriteBoost(trace, w, listCount);
+        w.WriteLine();
+        WriteDriverTypes(trace, w);
         w.WriteLine();
         w.WriteLine("pt = AI spline point: an admin can go there with /tppt <pt> [km/h]. slot = car slot (session id) of the entry list");
     }
@@ -68,7 +72,7 @@ public static class Report
         int away = episodes.Sum(e => e.MovesAway);
         w.WriteLine($"   lane changes away from the slow lane while yielding: {away}{(away > 0 ? "  (should be rare)" : "")}");
 
-        if (trace.AccModel && trace.SpeedBoostPercent > 0)
+        if (trace.AccModel && trace.BoostEnabled)
         {
             // Snapshots come at 5 Hz: a short episode can fall between two of them
             var longer = episodes.Where(e => Length(trace, e) >= 1).ToList();
@@ -107,8 +111,9 @@ public static class Report
             TraceAnalyzer.EpisodeOutcome.SignalOnly => e.Cancels.Count > 0 ? $"indicated, cancelled: {string.Join(",", e.Cancels.Distinct())}" : "indicated",
             _ => "no lane change"
         };
-        return $"{trace.FormatTime(e.Start)}  car {e.CarId} slot {e.Slot}  {F1(Length(trace, e))} s{(e.End == null ? " (open)" : "")}  pt {e.Point}"
-               + $"  player {e.Player} {F1(e.Gap)} m behind at {Kmh(e.PlayerSpeed)} km/h, AI {Kmh(e.Speed)} km/h  {result}";
+        string behind = e.Player < 0 && e.Ai >= 0 ? $"AI car {e.Ai}" : $"player {e.Player}";
+        return $"{trace.FormatTime(e.Start)}  car {e.CarId} slot {e.Slot}{TypeLabel(e.DriverType)}  {F1(Length(trace, e))} s{(e.End == null ? " (open)" : "")}  pt {e.Point}"
+               + $"  {behind} {F1(e.Gap)} m behind at {Kmh(e.PlayerSpeed)} km/h, AI {Kmh(e.Speed)} km/h  {result}";
     }
 
     private static void WriteBackToPassingLane(TraceAnalyzer trace, TextWriter w, int listCount)
@@ -117,7 +122,7 @@ public static class Report
         var back = trace.BackToPassingLanes;
         w.WriteLine($"2. Back towards the passing lane within {F0(trace.BackWindowSeconds)} s after moving over: {back.Count} of {movedOver} lane changes {Percent(back.Count, movedOver)}");
         foreach (var b in back.OrderBy(b => b.SecondsAfterMoveOver).Take(listCount))
-            w.WriteLine($"     {trace.FormatTime(b.Time)}  car {b.CarId} slot {b.Slot}  {F1(b.SecondsAfterMoveOver)} s after moving over  pt {b.Point}{(b.Yielding ? "  (still yielding)" : "")}");
+            w.WriteLine($"     {trace.FormatTime(b.Time)}  car {b.CarId} slot {b.Slot}{TypeLabel(b.DriverType)}  {F1(b.SecondsAfterMoveOver)} s after moving over  pt {b.Point}{(b.Yielding ? "  (still yielding)" : "")}");
     }
 
     private static void WriteCutIns(TraceAnalyzer trace, TextWriter w, int listCount)
@@ -159,6 +164,55 @@ public static class Report
         foreach (var b in boosts.Take(listCount))
             w.WriteLine($"     {trace.FormatTime(b.Time)}  car {b.CarId} slot {b.Slot}  {Kmh(b.MaxSpeed)} km/h instead of {Kmh(b.NormalSpeed)} km/h  pt {b.Point}");
     }
+
+    private static readonly string[] TypeOrder = ["reserved", "normal", "fast", "sunday", "jerk"];
+
+    private static void WriteDriverTypes(TraceAnalyzer trace, TextWriter w)
+    {
+        if (trace.SpawnsByType.Count == 0)
+        {
+            w.WriteLine(trace.DriverTypesPresent && !trace.DriverTypesEnabled
+                ? "5. Driver types: off (AiParams.DriverTypes.Enabled is false)"
+                : "5. Driver types: none in this trace (server without driver types, or no AI car spawned)");
+            return;
+        }
+
+        w.WriteLine($"5. Driver types{(trace.DriverTypesPresent && !trace.DriverTypesEnabled ? ": off, every car is normal" : "")}");
+        w.WriteLine($"   {"type",-9} {"cars",-11} {"pressed",7}  {"moved over",-11}  {"to passing lane",-15}  to slow lane");
+        var types = TypeOrder.Where(trace.SpawnsByType.ContainsKey).Concat(trace.SpawnsByType.Keys.Except(TypeOrder).Order());
+        int spawned = trace.SpawnsByType.Values.Sum();
+        foreach (var type in types)
+        {
+            var episodes = trace.Episodes.Where(e => e.DriverType == type).ToList();
+            int moved = episodes.Count(e => e.Outcome == TraceAnalyzer.EpisodeOutcome.MovedOver);
+            var changes = trace.LaneChanges.Where(l => l.DriverType == type && !l.GoAround).ToList();
+            var toPassing = changes.Where(l => l.Direction == -trace.SlowLaneDirection).ToList();
+            var toSlow = changes.Where(l => l.Direction == trace.SlowLaneDirection).ToList();
+            int cars = trace.SpawnsByType[type];
+            string passing = $"{toPassing.Count} ({toPassing.Count(l => l.HeldSeconds > 0)})", slow = $"{toSlow.Count} ({toSlow.Count(l => l.HeldSeconds > 0)})";
+            w.WriteLine($"   {type,-9} {cars,4} {Percent(cars, spawned),-6} {episodes.Count,7}  {moved,4} {Percent(moved, episodes.Count),-6}  {passing,-15}  {slow}");
+        }
+        w.WriteLine("   pressed = a car behind pressed it to move over; (n) = lane changes started while held up by a slower car");
+
+        int aiPressed = trace.Episodes.Count(e => e.Player < 0 && e.Ai >= 0);
+        if (aiPressed > 0) w.WriteLine($"   pressed by an AI car (fast or jerk) instead of a player: {aiPressed}");
+
+        var sunday = trace.Episodes.Where(e => e.DriverType == "sunday").ToList();
+        if (sunday.Count > 0)
+            w.WriteLine($"   sunday: horn or flash from behind in {sunday.Count(e => e.Signalled)} of {sunday.Count} pressed, moved over after one {sunday.Count(e => e.Signalled && e.Outcome == TraceAnalyzer.EpisodeOutcome.MovedOver)}");
+
+        if (trace.SpawnsByType.ContainsKey("jerk"))
+        {
+            var jerk = trace.LaneChanges.Where(l => l.DriverType == "jerk").ToList();
+            w.WriteLine($"   jerk: flashed or honked {trace.JerkSignals} times, passed on the slow lane side {jerk.Count(l => l.Direction == trace.SlowLaneDirection && l.HeldSeconds > 0)}, cut in {jerk.Count(l => l.CutIn)}");
+            w.WriteLine($"         harassment planned: {Counts(trace.HarassPlans)}; done: {Counts(trace.Harassments)}");
+        }
+    }
+
+    private static string Counts(Dictionary<string, int> counts) =>
+        counts.Count == 0 ? "none" : string.Join(", ", counts.OrderByDescending(c => c.Value).Select(c => $"{c.Key} {c.Value}"));
+
+    private static string TypeLabel(string driverType) => driverType.Length > 0 ? $" ({driverType})" : "";
 
     private static double Length(TraceAnalyzer trace, TraceAnalyzer.Episode e) => e.Seconds ?? Math.Max(0, (trace.EndTime - e.Start) / 1000.0);
 

@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using AssettoServer.Network.Tcp;
 using AssettoServer.Server.Admin;
+using AssettoServer.Server.Ai;
 using AssettoServer.Server.Blacklist;
 using AssettoServer.Server.Configuration;
 using AssettoServer.Server.OpenSlotFilters;
@@ -234,6 +235,7 @@ public class EntryCarManager
             EntryCars[i].AiMode = aiMode;
             EntryCars[i].AiEnableColorChanges = driverOptions.HasFlag(DriverOptionsFlags.AllowColorChange);
             EntryCars[i].AiControlled = aiMode != AiMode.None;
+            EntryCars[i].DriverTypes = AiDriverTypes.Parse(entry.AiDriverTypes);
             EntryCars[i].NetworkDistanceSquared = MathF.Pow(_configuration.Extra.NetworkBubbleDistance, 2);
             EntryCars[i].OutsideNetworkBubbleUpdateRateMs = 1000 / _configuration.Extra.OutsideNetworkBubbleRefreshRateHz;
             if (!string.IsNullOrWhiteSpace(entry.Guid))

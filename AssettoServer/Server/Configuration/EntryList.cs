@@ -23,6 +23,8 @@ public class EntryList
         [IniField("TEAM")] public string? Team { get; init; }
         [IniField("GUID")] public string Guid { get; init; } = "";
         [IniField("AI")] public AiMode AiMode { get; init; } = AiMode.None;
+        /// <summary>ACGarage: driver types this AI slot may get, e.g. "reserved,normal" (AiParams.DriverTypes)</summary>
+        [IniField("AI_DRIVER_TYPES")] public string? AiDriverTypes { get; init; }
     }
     
     public static EntryList FromFile(string path)
