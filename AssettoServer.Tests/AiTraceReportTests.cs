@@ -265,6 +265,29 @@ public class AiTraceReportTests
     }
 
     [Test]
+    public void JerkPasses_AndShows_AreCounted()
+    {
+        var trace = Analyze(
+            Header(),
+            Event(0, "spawn", 3, "\"pt\":100,\"v\":20,\"v0\":30,\"dt\":\"jerk\""),
+            Event(1000, "jerk_signal", 3, "\"pt\":105,\"ai\":-1,\"pl\":0,\"held\":2"),
+            Event(5000, "jerk_pass", 3, "\"pt\":120,\"show\":\"brake\",\"ai\":-1,\"pl\":0,\"tv\":25,\"held\":6"),
+            Event(12000, "jerk_show", 3, "\"pt\":160,\"kind\":\"brake\",\"ai\":-1,\"pl\":0,\"gap\":16,\"tv\":25"),
+            Event(12100, "jerk_pass_end", 3, "\"pt\":161,\"why\":\"done\",\"cut\":1"),
+            Event(40000, "jerk_pass", 3, "\"pt\":300,\"show\":\"none\",\"ai\":-1,\"pl\":0,\"tv\":25,\"held\":6"),
+            Event(52000, "jerk_pass_end", 3, "\"pt\":380,\"why\":\"back\",\"cut\":0"));
+
+        Assert.That(trace.JerkPasses, Is.EqualTo(new Dictionary<string, int> { ["brake"] = 1, ["none"] = 1 }));
+        Assert.That(trace.JerkShows["brake"], Is.EqualTo(1));
+        Assert.That(trace.JerkPassEnds, Is.EqualTo(new Dictionary<string, int> { ["done"] = 1, ["back"] = 1 }));
+
+        string report = ReportText(trace);
+        Assert.That(report, Does.Contain("passes 2, show picked: brake 1, none 1"));
+        Assert.That(report, Does.Contain("shows done: brake 1"));
+        Assert.That(report, Does.Not.Contain("harassment planned"), "only for traces of older servers");
+    }
+
+    [Test]
     public void TraceWithoutDriverTypes_SaysSo()
     {
         Assert.That(ReportText(Analyze(Header(), Spawn(0, 1))), Does.Contain("5. Driver types: none in this trace"));

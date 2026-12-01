@@ -149,19 +149,23 @@ public class AiState
     private bool _pressSignalled;
     // Driver types (DriverTypeParams)
     private AiDriverType _driverType;
-    // The car ahead that holds this one up (overtaking; Jerk: flashing, honking, passing on the slow side)
+    // The car ahead that holds this one up (overtaking; Jerk: flashing, honking, passing on the slow side), and its speed
     private AiTailgate _heldUp;
-    // Jerk: harassing the car that held it up, after passing it
-    private object? _victim;
-    private int _victimSpawn;
-    private long _victimUntil;
-    private HarassKind _harassKind;
+    private float _heldUpSpeed;
+    // Jerk: passing the car it tailgated on the slow side, cutting back in front of it, maybe a show (AiJerkPass)
+    private AiJerkPass _pass;
+    private int _passTargetSpawn;
+    // Jerk: braking late for this car ahead (CloseInAcceleration); catching up with a slower player in its lane
+    private object? _closeInBrakingFor;
+    private bool _approachingPlayer;
     private bool _lcCutIn;
-    // Set by the movement update when a cut-in ends; the brake check runs in the next obstacle detection, where lane scans are safe
-    private volatile bool _brakeCheckPending;
+    // Jerk: passing on the slow side or cutting back in, with short gaps and a quick lane change (TailgatingParams)
+    private bool _lcForceful;
     private long _brakeCheckUntil;
-    private long _squeezeUntil;
+    // Jerk squeezing: side (along LateralNormal), offset from the lane centre, speed that keeps it alongside (0 = none)
     private float _squeezeSign;
+    private float _squeezeOffset;
+    private float _squeezePace;
     // Jerk: sideways position in the own lane (m, along LateralNormal), eased towards the target
     private float _drift;
     private float _driftTarget;
@@ -289,6 +293,7 @@ public class AiState
         _lcPhase = LaneChangePhase.None;
         _lcAborted = false;
         _lcCutIn = false;
+        _lcForceful = false;
         _lateralOffset = 0;
         _lateralSlope = 0;
         _lateralCurvature = 0;
@@ -339,10 +344,15 @@ public class AiState
     public long SignalAt { get; private set; }
     public AiState? SignalTarget { get; private set; }
 
-    private enum HarassKind { None, Squeeze, CutIn }
-
-    // Jerk: sideways speed of the drift in the lane (m/s)
+    // Jerk: sideways speed of the drift in the lane (m/s), faster back towards the lane centre (a squeezed car moving closer)
     private const float DriftSpeed = 0.6f;
+    private const float DriftBackSpeed = 1.5f;
+    // Jerk passing: lane change decisions this often, so it cuts back in right after passing (ms)
+    private const int PassDecisionIntervalMilliseconds = 200;
+    // Jerk squeezing: starts with the target centre this far ahead of its own centre down to this far behind, stops beyond (m)
+    private const float SqueezeStartAheadMeters = 8.0f;
+    private const float SqueezeStartBehindMeters = 2.5f;
+    private const float SqueezeMaxLongitudinalMeters = 8.0f;
 
     private DriverTypeParams DriverTypeParams => _configuration.Extra.AiParams.DriverTypes;
     private DriverTypeSettings DriverSettings => DriverTypeParams.Get(_driverType);
@@ -407,6 +417,9 @@ public class AiState
         _accStandstillGap = RandomRange(accParams.MinStandstillGapMeters, accParams.MaxStandstillGapMeters);
         _accMaxAcceleration = EntryCar.AiAcceleration * RandomRange(accParams.MinAccelerationFactor, accParams.MaxAccelerationFactor);
         _accComfortableDeceleration = MathF.Min(RandomRange(accParams.MinComfortableDecelerationMs2, accParams.MaxComfortableDecelerationMs2), EntryCar.AiDeceleration);
+        // Jerk: closes in fast and brakes late, instead of slowing down gently from far behind
+        if (_driverType == AiDriverType.Jerk)
+            _accComfortableDeceleration = MathF.Min(MathF.Max(_accComfortableDeceleration, Tailgating.CloseInDecelerationMs2), EntryCar.AiDeceleration);
         _accIntegrate = false;
         _accBrakeLightsOn = false;
 
@@ -493,14 +506,18 @@ public class AiState
         _pressedSince = 0;
         _pressSignalled = false;
         _heldUp = default;
+        _heldUpSpeed = 0;
         _onDuty = false;
         _duty = default;
-        _victim = null;
-        _harassKind = HarassKind.None;
+        // A new driver: no target, no show cooldowns
+        _pass = default;
+        _closeInBrakingFor = null;
+        _approachingPlayer = false;
         _lcCutIn = false;
-        _brakeCheckPending = false;
+        _lcForceful = false;
         _brakeCheckUntil = 0;
-        _squeezeUntil = 0;
+        _squeezeOffset = 0;
+        _squeezePace = 0;
         _drift = 0;
         _driftTarget = 0;
         SignalAt = 0;
@@ -1124,6 +1141,44 @@ public class AiState
             accParams.Coolness, speed, gap, leaderSpeed, leaderAcceleration, freeAcceleration, accParams.ImprovedIdm);
     }
 
+    // Jerk closing in: a leader braking harder than this is followed with the normal model (m/s^2); below this closing
+    // speed (m/s) the normal model follows; braking never more than this times CloseInDecelerationMs2
+    private const float CloseInLeaderBrakingMs2 = 1.0f;
+    private const float CloseInMinClosingSpeed = 0.3f;
+    // Jerk closing in: further than this behind its following gap it drives as on a free road (m, s at its speed)
+    private const float CloseInFreeMeters = 5.0f;
+    private const float CloseInFreeSeconds = 0.5f;
+    private const float CloseInMaxOvershoot = 1.5f;
+
+    /// <summary>
+    /// Jerk closing in on a slower car ahead (TailgatingParams.CloseInDecelerationMs2): keeps going until it has to brake that
+    /// hard to arrive at its following gap at the leader's speed, then brakes just as hard as it takes to get there, instead
+    /// of the early, gentle braking of the IDM that looks like braking all the time. At the following gap, or behind a braking
+    /// leader, the normal model.
+    /// </summary>
+    private float CloseInAcceleration(object leader, float speed, float gap, float leaderSpeed, float leaderAcceleration, float freeAcceleration)
+    {
+        float acc = AccAcceleration(speed, gap, leaderSpeed, leaderAcceleration, freeAcceleration);
+        float closing = speed - leaderSpeed;
+        float room = gap - (_accStandstillGap + speed * _accTimeHeadway);
+        if (closing <= CloseInMinClosingSpeed || room <= 0 || leaderAcceleration < -CloseInLeaderBrakingMs2)
+        {
+            if (ReferenceEquals(leader, _closeInBrakingFor)) _closeInBrakingFor = null;
+            return acc;
+        }
+
+        float deceleration = Tailgating.CloseInDecelerationMs2;
+        float needed = closing * closing / (2 * room);
+        if (needed >= deceleration) _closeInBrakingFor = leader;
+        if (!ReferenceEquals(leader, _closeInBrakingFor))
+        {
+            // Not yet: full speed while far behind, close to its gap no braking (it may still slow down to its own desired speed)
+            return room > MathF.Max(CloseInFreeMeters, speed * CloseInFreeSeconds) ? freeAcceleration : MathF.Max(acc, MathF.Min(freeAcceleration, 0));
+        }
+        // Braking: just as hard as it takes, at most a little harder than planned (the normal model takes over at the gap)
+        return -MathF.Min(needed, deceleration * CloseInMaxOvershoot);
+    }
+
     /// <param name="improved">
     /// Improved IDM (chapter 11.3.4): the equilibrium gap is the desired gap s* at any speed below the desired speed. In the
     /// plain IDM it is s* / sqrt(1 - (v/v0)^4), 2.3 times s* at 95% of v0. Written with the free road acceleration, which is
@@ -1357,9 +1412,11 @@ public class AiState
         float targetSpeed = desiredSpeed;
         var reason = AiTraceReason.Free;
 
-        void Follow(float gap, float leaderSpeed, float leaderAcceleration, AiTraceReason followReason)
+        void Follow(float gap, float leaderSpeed, float leaderAcceleration, AiTraceReason followReason, object? closeIn = null)
         {
-            float followAcceleration = AccAcceleration(speed, gap, leaderSpeed, leaderAcceleration, freeAcceleration);
+            float followAcceleration = closeIn != null
+                ? CloseInAcceleration(closeIn, speed, gap, leaderSpeed, leaderAcceleration, freeAcceleration)
+                : AccAcceleration(speed, gap, leaderSpeed, leaderAcceleration, freeAcceleration);
             if (followAcceleration < acceleration)
             {
                 acceleration = followAcceleration;
@@ -1371,15 +1428,20 @@ public class AiState
             }
         }
 
+        // Jerk: closes in fast on the car ahead, brakes late
+        bool jerk = _driverType == AiDriverType.Jerk;
         if (lookahead.Ai is { } leader)
         {
-            Follow(ObstacleGap(lookahead.AiGap, leader), leader.CurrentSpeed, leader.Acceleration, AiTraceReason.FollowAi);
+            Follow(ObstacleGap(lookahead.AiGap, leader), leader.CurrentSpeed, leader.Acceleration, AiTraceReason.FollowAi, jerk ? leader : null);
         }
 
         if (lookahead.Player is { } player)
         {
-            Follow(ObstacleGap(lookahead.PlayerGap, player.Car), player.Speed, player.Acceleration, AiTraceReason.FollowPlayer);
+            Follow(ObstacleGap(lookahead.PlayerGap, player.Car), player.Speed, player.Acceleration, AiTraceReason.FollowPlayer, jerk ? player.Car : null);
         }
+        // Jerk: catching up with a slower player ahead in its lane, it stays behind it to tailgate (JerkHoldsLane)
+        _approachingPlayer = jerk && lookahead.Player is { } playerAhead && lookahead.PlayerGap <= lookahead.AiGap
+                             && playerAhead.Speed < InitialMaxSpeed - DriverTypeParams.HeldUpMarginKph / 3.6f;
 
         // Police: stays behind the player it asked to stop, then stops behind it
         bool policeStopping = false;
@@ -1403,15 +1465,16 @@ public class AiState
 
         // Held up by the car ahead in the own lane: it is clearly slower than this driver wants to go
         object? heldUpBy = null;
+        float heldUpSpeed = 0;
         if (_obstacleAhead == null && !crashed)
         {
             float slowerThan = InitialMaxSpeed - DriverTypeParams.HeldUpMarginKph / 3.6f;
             if (reason == AiTraceReason.FollowAi && lookahead.Ai is { } slowAi && slowAi.CurrentSpeed < slowerThan)
-                heldUpBy = slowAi;
+                (heldUpBy, heldUpSpeed) = (slowAi, slowAi.CurrentSpeed);
             else if (reason == AiTraceReason.FollowPlayer && lookahead.Player is { } slowPlayer && slowPlayer.Speed < slowerThan)
-                heldUpBy = slowPlayer.Car;
+                (heldUpBy, heldUpSpeed) = (slowPlayer.Car, slowPlayer.Speed);
         }
-        UpdateHeldUp(now, heldUpBy);
+        UpdateHeldUp(now, heldUpBy, heldUpSpeed);
 
         UpdateGoAroundYield(in lookahead, speed, freeAcceleration);
         if (_yieldingTo is { } requester)
@@ -1475,12 +1538,8 @@ public class AiState
             acceleration = MathF.Min(acceleration, -_configuration.Extra.AiParams.Incidents.TouchBrakeDecelerationMs2);
         }
 
-        // Jerk: a light brake check in front of the car it cut in on
-        if (_brakeCheckPending)
-        {
-            _brakeCheckPending = false;
-            TryBrakeCheck(now);
-        }
+        // Jerk: passing its target, the squeeze, a brake check in front of it after cutting back in
+        if (_driverType == AiDriverType.Jerk) UpdateJerkPass(now);
         if (!crashed && now < _brakeCheckUntil)
         {
             acceleration = MathF.Min(acceleration, -Tailgating.BrakeCheckMs2);
@@ -1528,7 +1587,6 @@ public class AiState
         Acceleration = acceleration;
         _accIntegrate = true;
 
-        if (_driverType == AiDriverType.Jerk) UpdateHarass(now);
         _driftTarget = DriftTarget(now);
 
         if (_configuration.Extra.AiParams.LaneChanges.Enabled)
@@ -1971,8 +2029,12 @@ public class AiState
         public int FollowerPlayer;
         public float FollowerGap;
         public float FollowerAcceleration;
-        // Jerk: cutting in in front of its victim (brake check after the lane change)
+        // Jerk: cutting back in right in front of the car it passed
         public bool CutIn;
+        // Jerk: moving out to the slow side to pass the car it tailgated (starts the pass, AiJerkPass)
+        public bool Undertake;
+        // Jerk passing: short gaps, quick lane change (TailgatingParams)
+        public bool Forceful;
     }
 
     /// <summary>
@@ -1980,16 +2042,21 @@ public class AiState
     /// Safe: the new car behind doesn't have to brake too hard and all gaps are long enough.
     /// Margin: own advantage plus politeness times the advantage of the old and new cars behind, minus the threshold,
     /// the threshold is lower towards the slow lane.
+    /// <paramref name="indicatorSeconds"/>: deciding to indicate, the gaps are checked as they will be when the car starts
+    /// moving (cars keeping their speeds), so a car closing in from behind doesn't make it cancel right away.
     /// </summary>
-    private bool TryEvaluateLaneChange(int direction, out LaneChangeEvaluation eval)
+    private bool TryEvaluateLaneChange(int direction, out LaneChangeEvaluation eval, float indicatorSeconds = 0)
     {
         var lcParams = _configuration.Extra.AiParams.LaneChanges;
         var accParams = _configuration.Extra.AiParams.Acc;
         eval = new LaneChangeEvaluation { Safe = true, Why = "", LeaderId = -1, LeaderGap = -1, FollowerId = -1, FollowerPlayer = -1, FollowerGap = -1 };
+        long now = _sessionManager.ServerTimeMilliseconds;
 
         int currentPointId = CurrentSplinePointId;
         int targetPointId = GetNeighbor(currentPointId, direction);
         if (targetPointId < 0 || !IsAllowedLane(in _spline.Points[targetPointId]))
+            return false;
+        if (_driverType == AiDriverType.Jerk && JerkHoldsLane(direction, now))
             return false;
         // Don't change into an on-ramp or a lane that ends soon
         if (_merges.HasYieldAhead(_spline, targetPointId, _configuration.Extra.AiParams.Merges.NoLaneChangeIntoMergeMeters))
@@ -2010,6 +2077,13 @@ public class AiState
 
         float changedAcceleration = AccBehind(target, freeAcceleration);
         float ownAcceleration = AccBehind(own, freeAcceleration);
+        var leader = NearestLeader(target);
+        var pass = EvaluatePass(direction, targetPointId, in own, in target, in leader, lookahead, now);
+        if (pass.Hold) return false;
+        bool yielding = _obstacleAhead == null && IsYieldingToPlayer(now);
+        // Overtaking a slow car or yielding to a player: slip in behind a faster car, in front of a slower one
+        float opening = pass.Overtake || yielding ? lcParams.OpeningGapSeconds : 0;
+        var tailgating = Tailgating;
         // Going around: the own lane is blocked, whatever the gap to the obstacle
         if (_obstacleAhead != null) ownAcceleration = MathF.Min(ownAcceleration, -_accComfortableDeceleration);
         eval.Gain = changedAcceleration - ownAcceleration;
@@ -2029,12 +2103,18 @@ public class AiState
         if (target.Blocked) Unsafe("blocked");
         if (changedAcceleration < -lcParams.SafeDecelerationMs2) Unsafe("own_decel");
 
-        var leader = NearestLeader(target);
         if (leader.Found)
         {
             eval.LeaderId = leader.Id;
             eval.LeaderGap = leader.Gap;
-            if (leader.Gap < _accStandstillGap + speed * lcParams.MinGapSeconds) Unsafe("leader_gap");
+            float leaderGapSeconds = pass.Forceful ? tailgating.CutInGapSeconds : lcParams.MinGapSeconds;
+            // Checked for when the car starts moving (cars keeping their speeds)
+            float leaderGapAtMove = leader.Gap + (leader.Speed - speed) * indicatorSeconds;
+            if (leaderGapAtMove < AiOvertaking.MinLaneChangeGap(_accStandstillGap, speed, leader.Speed, leaderGapSeconds, opening)) Unsafe("leader_gap");
+            // Keeping to the slow lane, not pressed: not behind a slower car it would soon have to overtake again
+            if (direction == SlowLaneDirection && _obstacleAhead == null && !yielding && !pass.Overtake && !pass.Forceful
+                && AiOvertaking.WouldSoonBeHeldUp(leader.Gap, leader.Speed, InitialMaxSpeed, lcParams.KeepSlowLaneMinSeconds, DriverTypeParams))
+                Unsafe("slower_ahead");
         }
 
         float incentive = eval.Gain;
@@ -2055,18 +2135,22 @@ public class AiState
             if (isPlayer)
             {
                 float playerSpeed = target.FollowerPlayer!.Value.Speed;
-                safeDeceleration = _lcAggressive ? lcParams.AggressivePlayerSafeDecelerationMs2 : lcParams.PlayerSafeDecelerationMs2;
-                minGap = PlayerModelStandstillGap + playerSpeed * (_lcAggressive ? lcParams.AggressivePlayerMinGapSeconds : lcParams.PlayerMinGapSeconds);
+                safeDeceleration = pass.Forceful ? tailgating.CutInSafeDecelerationMs2
+                    : _lcAggressive ? lcParams.AggressivePlayerSafeDecelerationMs2 : lcParams.PlayerSafeDecelerationMs2;
+                float gapSeconds = pass.Forceful ? tailgating.CutInGapSeconds : _lcAggressive ? lcParams.AggressivePlayerMinGapSeconds : lcParams.PlayerMinGapSeconds;
+                minGap = AiOvertaking.MinLaneChangeGap(PlayerModelStandstillGap, playerSpeed, speed, gapSeconds, opening);
             }
             else
             {
                 var followerAi = target.FollowerAi!;
-                safeDeceleration = lcParams.SafeDecelerationMs2;
-                minGap = followerAi._accStandstillGap + followerAi.CurrentSpeed * lcParams.MinGapSeconds;
+                safeDeceleration = pass.Forceful ? MathF.Max(lcParams.SafeDecelerationMs2, tailgating.CutInSafeDecelerationMs2) : lcParams.SafeDecelerationMs2;
+                float gapSeconds = pass.Forceful ? tailgating.CutInGapSeconds : lcParams.MinGapSeconds;
+                minGap = AiOvertaking.MinLaneChangeGap(followerAi._accStandstillGap, followerAi.CurrentSpeed, speed, gapSeconds, opening);
             }
 
             if (after < -safeDeceleration) Unsafe("follower_decel");
-            if (target.FollowerGap < minGap) Unsafe("follower_gap");
+            float followerSpeedNow = isPlayer ? target.FollowerPlayer!.Value.Speed : target.FollowerAi!.CurrentSpeed;
+            if (target.FollowerGap - MathF.Max(0, followerSpeedNow - speed) * indicatorSeconds < minGap) Unsafe("follower_gap");
             // Towards the passing lane: some driver types want the lane clear behind for a while
             float returnClear = DriverSettings.ReturnClearSeconds;
             if (_obstacleAhead == null && direction != SlowLaneDirection && returnClear > 0)
@@ -2103,10 +2187,8 @@ public class AiState
             : lcParams.ThresholdMs2 + (direction == SlowLaneDirection ? -laneBias : laneBias);
         if (_obstacleAhead == null)
         {
-            long now = _sessionManager.ServerTimeMilliseconds;
-            // Held up by a slower car long enough: overtake
-            if (direction != SlowLaneDirection && _heldUp.Leader != null && _heldUp.Seconds(now) >= DriverSettings.OvertakeAfterSeconds)
-                incentive += DriverTypeParams.OvertakeIncentiveMs2;
+            // Held up by a slower car long enough: overtake. Jerk: pass on the slow side, cut back in
+            incentive += pass.Incentive;
 
             if (_onDuty)
             {
@@ -2126,22 +2208,12 @@ public class AiState
                         incentive += police.LaneIncentiveMs2;
                 }
             }
-
-            if (_driverType == AiDriverType.Jerk)
-            {
-                // Still held up after flashing and honking: pass on the slow lane side
-                if (direction == SlowLaneDirection && _heldUp.WantsUndertake(now, Tailgating))
-                    incentive += Tailgating.PassIncentiveMs2;
-                // Past the car that held it up: cut in right in front of it
-                if (_harassKind == HarassKind.CutIn && IsVictimFollower(in target))
-                {
-                    incentive += Tailgating.PassIncentiveMs2;
-                    eval.CutIn = true;
-                }
-            }
         }
+        eval.CutIn = pass.CutIn;
+        eval.Undertake = pass.Undertake;
+        eval.Forceful = pass.Forceful;
         // Yielding to a player behind: move over to the slow lane, don't move further away from it
-        if (_obstacleAhead == null && IsYieldingToPlayer(_sessionManager.ServerTimeMilliseconds))
+        if (yielding)
         {
             float yieldIncentive = _configuration.Extra.AiParams.YieldToPlayers.IncentiveMs2;
             incentive += direction == SlowLaneDirection ? yieldIncentive : -yieldIncentive;
@@ -2151,6 +2223,265 @@ public class AiState
         eval.Safe = safe;
         eval.Why = why;
         return true;
+    }
+
+    /// <summary>Why this car wants a lane change to get past a slower car, see EvaluatePass</summary>
+    private struct PassIntent
+    {
+        // Added to the MOBIL incentive (m/s^2)
+        public float Incentive;
+        // Overtaking a car that holds this one up: gaps that open up count (LaneChanges.OpeningGapSeconds)
+        public bool Overtake;
+        // Jerk: moving out to the slow side to pass its target / cutting back in right in front of it / short gaps, quick lane change
+        public bool Undertake;
+        public bool CutIn;
+        public bool Forceful;
+        // Jerk: no lane change this way, it keeps tailgating (no room to pass on the slow side)
+        public bool Hold;
+    }
+
+    private float NearestLeaderLength(in LaneScan scan) =>
+        scan.LeaderAi is { } ai && scan.LeaderAiGap <= scan.LeaderPlayerGap ? LengthPre(ai.EntryCar) + LengthPost(ai.EntryCar)
+        : scan.LeaderPlayer is { } player ? LengthPre(player.Car) + LengthPost(player.Car) : 0;
+
+    /// <summary>
+    /// Overtaking (DriverTypeParams): held up long enough by a slower car, a lane change into a lane that lets the car past it
+    /// gets OvertakeIncentiveMs2. Towards the passing side after OvertakeAfterSeconds of the type, behind a markedly slower car
+    /// sooner, and then also towards the slow side (a Sunday driver in the passing lane). Jerk: see EvaluateJerkPass.
+    /// </summary>
+    private PassIntent EvaluatePass(int direction, int targetPointId, in LaneScan own, in LaneScan target,
+        in (bool Found, float Gap, float Speed, float Acceleration, int Id) leader, float lookahead, long now)
+    {
+        var intent = new PassIntent();
+        if (_obstacleAhead != null) return intent;
+
+        var p = DriverTypeParams;
+        var holder = NearestLeader(own);
+        float holderFront = holder.Gap + NearestLeaderLength(in own);
+        if (_heldUp.Leader != null && holder.Found)
+        {
+            bool markedlySlower = AiOvertaking.IsMarkedlySlower(InitialMaxSpeed, _heldUpSpeed, p);
+            if (_heldUp.Seconds(now) >= AiOvertaking.OvertakeAfterSeconds(DriverSettings.OvertakeAfterSeconds, markedlySlower, p)
+                && (direction != SlowLaneDirection || AiOvertaking.MayPassOnSlowSide(_driverType, markedlySlower, p))
+                && AiOvertaking.LaneLetsPass(leader.Found, leader.Gap, leader.Speed, holderFront, _heldUpSpeed, InitialMaxSpeed, _lcDurationSeconds / 2, p))
+            {
+                intent.Incentive += p.OvertakeIncentiveMs2;
+                intent.Overtake = true;
+            }
+        }
+
+        if (_driverType == AiDriverType.Jerk)
+            EvaluateJerkPass(direction, targetPointId, in target, in leader, holder.Found, holderFront, lookahead, now, ref intent);
+        return intent;
+    }
+
+    /// <summary>
+    /// Jerk (TailgatingParams). Tailgated long enough (UndertakeAfterSeconds): out to the slow side into a lane with room to
+    /// get past, or into a lane whose next slower lane has room. Passing: on through the next slower lane if held up there,
+    /// and back towards the passing side once past its target, right in front of it. All with short gaps and quick.
+    /// </summary>
+    private void EvaluateJerkPass(int direction, int targetPointId, in LaneScan target, in (bool Found, float Gap, float Speed, float Acceleration, int Id) leader,
+        bool holderFound, float holderFront, float lookahead, long now, ref PassIntent intent)
+    {
+        var tailgating = Tailgating;
+        var p = DriverTypeParams;
+        bool towardsSlow = direction == SlowLaneDirection;
+        if (_pass.IsActive(now) && !_pass.HasCutIn)
+        {
+            if (!towardsSlow)
+            {
+                // Past the target: right back in front of it. Not past it, but stuck (JerkHoldsLane): a normal lane change
+                if (!IsPastPassTarget()) return;
+                intent.Incentive += tailgating.PassIncentiveMs2;
+                intent.Forceful = true;
+                intent.CutIn = IsPassTargetFollower(in target);
+            }
+            else if (_heldUp.Leader != null && !ReferenceEquals(_heldUp.Leader, _pass.Target) && holderFound
+                     && AiOvertaking.LaneLetsPass(leader.Found, leader.Gap, leader.Speed, holderFront, _heldUpSpeed, JerkPassSpeed(_heldUpSpeed), tailgating.LaneChangeSeconds, p))
+            {
+                intent.Incentive += tailgating.PassIncentiveMs2;
+                intent.Forceful = true;
+            }
+            return;
+        }
+
+        if (!towardsSlow || !holderFound || !_heldUp.WantsUndertake(now, tailgating)) return;
+        // A player it tailgates: only a real pass on the slow side, not just a lane change
+        bool tailgatingPlayer = _heldUp.Leader is EntryCar;
+
+        float passSpeed = JerkPassSpeed(_heldUpSpeed);
+        bool room = !target.Blocked && AiOvertaking.LaneLetsPass(leader.Found, leader.Gap, leader.Speed, holderFront, _heldUpSpeed, passSpeed, tailgating.LaneChangeSeconds, p);
+        if (!room && GetNeighbor(targetPointId, SlowLaneDirection) is var beyondId and >= 0 && IsAllowedLane(in _spline.Points[beyondId]))
+        {
+            // Three or more lanes: through this lane into the next slower one
+            var beyond = ScanLane(beyondId, lookahead);
+            var beyondLeader = NearestLeader(beyond);
+            room = !beyond.Blocked && AiOvertaking.LaneLetsPass(beyondLeader.Found, beyondLeader.Gap, beyondLeader.Speed, holderFront, _heldUpSpeed, passSpeed, 2 * tailgating.LaneChangeSeconds, p);
+        }
+
+        if (!room)
+        {
+            intent.Hold = tailgatingPlayer;
+            return;
+        }
+
+        intent.Incentive += tailgating.PassIncentiveMs2;
+        intent.Forceful = true;
+        intent.Undertake = true;
+    }
+
+    /// <summary>
+    /// Jerk: no lane change in this direction. Tailgating a player it stays behind it until it is time to pass on the slow side
+    /// (only then, and only with room, see EvaluateJerkPass); while passing it doesn't go back towards the passing side before
+    /// it is past its target, unless it is stuck in the slower lane.
+    /// </summary>
+    private bool JerkHoldsLane(int direction, long now)
+    {
+        if (_obstacleAhead != null) return false;
+        var tailgating = Tailgating;
+        bool towardsSlow = direction == SlowLaneDirection;
+        if (_pass.IsActive(now) && !_pass.HasCutIn)
+        {
+            if (towardsSlow) return false;
+            bool stuck = _heldUp.Leader != null && !ReferenceEquals(_heldUp.Leader, _pass.Target) && _heldUp.Seconds(now) >= tailgating.UndertakeAfterSeconds;
+            return !stuck && !IsPastPassTarget();
+        }
+
+        return towardsSlow && (_heldUp.Leader is EntryCar || _approachingPlayer) && !_heldUp.WantsUndertake(now, tailgating);
+    }
+
+    /// <summary>Jerk passing: the front of its target is behind the rear of this car</summary>
+    private bool IsPastPassTarget()
+    {
+        if (!TryGetPassTarget(out var target, out _)) return false;
+        var forward = Vector3.Normalize(_spline.Operations.GetForwardVector(CurrentSplinePointId));
+        var car = target as EntryCar ?? ((AiState)target).EntryCar;
+        float longitudinal = Vector3.Dot(PositionOf(target) - Status.Position, forward);
+        return longitudinal < -(LengthPost(EntryCar) + LengthPre(car));
+    }
+
+    private static Vector3 PositionOf(object car) => car is AiState ai ? ai.Status.Position : ((EntryCar)car).Status.Position;
+
+    /// <summary>The car the Jerk passes, if it is still there (not despawned or respawned, not disconnected)</summary>
+    private bool TryGetPassTarget(out object target, out AiJerkTarget info)
+    {
+        target = _pass.Target!;
+        bool present = _pass.Target switch
+        {
+            AiState ai => ai.Initialized && ai.SpawnCounter == _passTargetSpawn,
+            EntryCar car => !car.AiControlled && car.Client?.HasSentFirstUpdate == true,
+            _ => false
+        };
+        info = present ? JerkTargetInfo(target) : default;
+        return present;
+    }
+
+    /// <summary>Jerk: desired speed while passing a car on the slow side, at least PassSpeedKph faster than that car</summary>
+    private float JerkPassSpeed(float targetSpeed) => MathF.Max(InitialMaxSpeed, targetSpeed + Tailgating.PassSpeedKph / 3.6f);
+
+    private static AiJerkTarget JerkTargetInfo(object car) => car is AiState ai
+        ? new AiJerkTarget(false, ai.DriverType == AiDriverType.Police, ai.CurrentSpeed)
+        : new AiJerkTarget(true, ((EntryCar)car).IsPoliceSlot, ((EntryCar)car).Status.Velocity.Length());
+
+    /// <summary>Is the car behind in the scanned lane the car the Jerk passes (cutting back in right in front of it)</summary>
+    private bool IsPassTargetFollower(in LaneScan scan) => _pass.Target != null
+        && ((scan.FollowerAi != null && ReferenceEquals(scan.FollowerAi, _pass.Target)) || (scan.FollowerPlayer is { } follower && ReferenceEquals(follower.Car, _pass.Target)));
+
+    /// <summary>Jerk: starts passing the car it tailgated (lane change to the slow side, EvaluateJerkPass) and picks the show</summary>
+    private void BeginJerkPass(long now)
+    {
+        if (_heldUp.Leader is not { } target) return;
+        var info = JerkTargetInfo(target);
+        _passTargetSpawn = target is AiState ai ? ai.SpawnCounter : 0;
+        _pass.Begin(now, target, info, Tailgating, Random.Shared.NextSingle(), Random.Shared.NextSingle());
+        if (_trace.Enabled)
+            _trace.Event("jerk_pass", this, $"\"pt\":{CurrentSplinePointId},\"show\":\"{ShowName(_pass.Show)}\",\"ai\":{(target as AiState)?.TraceId ?? -1},\"pl\":{(target as EntryCar)?.SessionId ?? -1},\"tv\":{AiTrace.F(info.Speed)},\"held\":{AiTrace.F(_heldUp.Seconds(now))}");
+    }
+
+    private static string ShowName(AiJerkShow show) => show switch
+    {
+        AiJerkShow.Squeeze => "squeeze",
+        AiJerkShow.BrakeCheck => "brake",
+        _ => "none"
+    };
+
+    /// <summary>
+    /// Jerk passing its target (AiJerkPass), every obstacle detection: forgets a target that is gone, notices that it is back
+    /// in the target's lane in front of it, runs the squeeze (towards the target while alongside, keeping the clearance,
+    /// at its speed) and the brake check. Only from obstacle detection: ScanLane reads AiPlayerLanes.
+    /// </summary>
+    private void UpdateJerkPass(long now)
+    {
+        if (_pass.Target == null) return;
+
+        bool present = TryGetPassTarget(out var target, out var info);
+        if (!present || _pass.IsDone(now))
+        {
+            if (_trace.Enabled)
+                _trace.Event("jerk_pass_end", this, $"\"pt\":{CurrentSplinePointId},\"why\":\"{(!present ? "gone" : _pass.HasCutIn ? "done" : "timeout")}\",\"cut\":{(_pass.HasCutIn ? 1 : 0)}");
+            _pass.End();
+            _squeezeOffset = 0;
+            _squeezePace = 0;
+            return;
+        }
+
+        var tailgating = Tailgating;
+        var forward = Vector3.Normalize(_spline.Operations.GetForwardVector(CurrentSplinePointId));
+        var normal = LateralNormal(forward);
+        var offset = PositionOf(target) - Status.Position;
+        float longitudinal = Vector3.Dot(offset, forward);
+        // From the own lane centre: the drift is part of the own position
+        float lateral = Vector3.Dot(offset, normal) + _drift;
+        bool level = MathF.Abs(offset.Y) < 1.5f;
+        float laneWidth = _configuration.Extra.AiParams.LaneWidthMeters;
+
+        // Back in the target's lane: in front of it (cut in), or behind it again (gave up, stuck in the slower lane)
+        if (!_pass.HasCutIn && _lcPhase == LaneChangePhase.None && level && MathF.Abs(lateral) < laneWidth / 2)
+        {
+            if (IsPastPassTarget())
+            {
+                _pass.OnCutIn(now);
+            }
+            else if (longitudinal > 0)
+            {
+                if (_trace.Enabled)
+                    _trace.Event("jerk_pass_end", this, $"\"pt\":{CurrentSplinePointId},\"why\":\"back\",\"cut\":0");
+                _pass.End();
+                _squeezeOffset = 0;
+                _squeezePace = 0;
+                return;
+            }
+        }
+
+        // Squeeze: from just behind level with it (it slows down to its speed, PaceSpeed) until it is clearly past or behind
+        bool beside = level && _lcPhase == LaneChangePhase.None && MathF.Abs(lateral) > laneWidth / 2 && MathF.Abs(lateral) < laneWidth * 1.6f;
+        if (_pass.TryStartSqueeze(now, beside && longitudinal > -SqueezeStartBehindMeters && longitudinal < SqueezeStartAheadMeters, in info, tailgating) && _trace.Enabled)
+            _trace.Event("jerk_show", this, $"\"pt\":{CurrentSplinePointId},\"kind\":\"squeeze\",\"ai\":{(target as AiState)?.TraceId ?? -1},\"pl\":{(target as EntryCar)?.SessionId ?? -1},\"lat\":{AiTrace.F(lateral)},\"tv\":{AiTrace.F(info.Speed)}");
+
+        if (_pass.IsSqueezing(now) && (!beside || MathF.Abs(longitudinal) > SqueezeMaxLongitudinalMeters || !AiJerkPass.CanShow(in info, tailgating)))
+            _pass.StopSqueeze();
+        if (_pass.IsSqueezing(now))
+        {
+            _squeezeSign = MathF.Sign(lateral);
+            _squeezeOffset = AiJerkPass.SqueezeOffset(lateral, 2 * _configuration.Extra.AiParams.Acc.PlayerHalfWidthMeters, tailgating);
+            _squeezePace = AiJerkPass.PaceSpeed(info.Speed, longitudinal);
+        }
+        else
+        {
+            _squeezeOffset = 0;
+            _squeezePace = 0;
+        }
+
+        if (_pass.Show == AiJerkShow.BrakeCheck && _pass.HasCutIn)
+        {
+            var scan = ScanLane(CurrentSplinePointId, 0);
+            if (_pass.TryStartBrakeCheck(now, IsPassTargetFollower(in scan), scan.FollowerGap, in info, tailgating))
+            {
+                _brakeCheckUntil = now + (long)(tailgating.BrakeCheckSeconds * 1000);
+                if (_trace.Enabled)
+                    _trace.Event("jerk_show", this, $"\"pt\":{CurrentSplinePointId},\"kind\":\"brake\",\"ai\":{(target as AiState)?.TraceId ?? -1},\"pl\":{(target as EntryCar)?.SessionId ?? -1},\"gap\":{AiTrace.F(scan.FollowerGap)},\"tv\":{AiTrace.F(info.Speed)}");
+            }
+        }
     }
 
     /// <summary>Lane change state machine, called from DetectObstaclesAcc: decide, indicate, wait for a gap, check for an abort</summary>
@@ -2175,21 +2506,23 @@ public class AiState
             case LaneChangePhase.None:
             {
                 if (now < _lcNextDecision) return;
-                _lcNextDecision = now + lcParams.DecisionIntervalMilliseconds;
+                // Jerk passing its target: no pause after the last lane change, so it cuts back in right after passing
+                bool passing = _driverType == AiDriverType.Jerk && _pass.IsActive(now) && !_pass.HasCutIn;
+                _lcNextDecision = now + (passing ? PassDecisionIntervalMilliseconds : lcParams.DecisionIntervalMilliseconds);
                 if (JunctionIndicatorActive) return;
                 // Yielding to a car behind, and drivers that leave the passing lane any time (Reserved), don't wait for the
                 // pause after the last lane change to move towards the slow lane
                 bool towardsSlowAnyTime = yielding || DriverSettings.LeavesPassingLaneAnyTime;
-                if (!goAround && ((now < _lcCooldownUntil && !towardsSlowAnyTime) || CurrentSpeed < LaneChangeMinSpeed || !IsNearPlayer(lcParams.MaxPlayerDistanceMeters))) return;
+                if (!goAround && ((now < _lcCooldownUntil && !towardsSlowAnyTime && !passing) || CurrentSpeed < LaneChangeMinSpeed || !IsNearPlayer(lcParams.MaxPlayerDistanceMeters))) return;
 
                 LaneChangeEvaluation best = default;
                 int bestDirection = 0;
                 for (int direction = -1; direction <= 1; direction += 2)
                 {
                     // During the pause after a lane change a yielding car may only move towards the slow lane
-                    if (!goAround && now < _lcCooldownUntil && direction != SlowLaneDirection) continue;
+                    if (!goAround && !passing && now < _lcCooldownUntil && direction != SlowLaneDirection) continue;
 
-                    if (TryEvaluateLaneChange(direction, out var eval) && (eval.Safe || goAround) && eval.Margin > 0
+                    if (TryEvaluateLaneChange(direction, out var eval, goAround ? 0 : _lcIndicatorSeconds) && (eval.Safe || goAround) && eval.Margin > 0
                         && (bestDirection == 0 || (eval.Safe && !best.Safe) || (eval.Safe == best.Safe && eval.Margin > best.Margin)))
                     {
                         best = eval;
@@ -2201,7 +2534,7 @@ public class AiState
 
                 _lcPhase = LaneChangePhase.Indicating;
                 _lcDirection = bestDirection;
-                _lcMoveAt = now + (long)(_lcIndicatorSeconds * 1000);
+                _lcMoveAt = now + (long)((best.Forceful ? Tailgating.IndicatorSeconds : _lcIndicatorSeconds) * 1000);
                 if (_trace.Enabled)
                     _trace.Event("lc_signal", this, $"\"dir\":{bestDirection},\"pt\":{CurrentSplinePointId},\"margin\":{AiTrace.F(best.Margin)},\"gain\":{AiTrace.F(best.Gain)},\"aggr\":{(_lcAggressive ? 1 : 0)}");
                 break;
@@ -2271,6 +2604,9 @@ public class AiState
 
     private float DesiredSpeed(long now)
     {
+        // Jerk squeezing: stays alongside the car it squeezes; passing: floors it
+        if (_squeezePace > 0 && _pass.IsSqueezing(now)) return _squeezePace;
+        if (_pass.IsActive(now) && !_pass.HasCutIn && TryGetPassTarget(out _, out var passed)) return JerkPassSpeed(passed.Speed);
         if (_pressedSince == 0 || !IsPressed(now)) return InitialMaxSpeed;
 
         var yieldParams = _configuration.Extra.AiParams.YieldToPlayers;
@@ -2422,111 +2758,37 @@ public class AiState
     }
 
     /// <summary>
-    /// Tracks the car holding this one up (overtaking, DriverTypeSettings.OvertakeAfterSeconds). Jerk: while held up it
-    /// flashes and honks at that car; when it gets past a car it signalled at, it may harass it (HarassChance).
+    /// Tracks the car holding this one up and its speed (overtaking, EvaluatePass). Jerk: while held up it flashes and honks
+    /// at that car, then passes it on the slow side (EvaluateJerkPass).
     /// </summary>
-    private void UpdateHeldUp(long now, object? heldUpBy)
+    private void UpdateHeldUp(long now, object? heldUpBy, float heldUpSpeed)
     {
         var tailgating = Tailgating;
         bool jerk = _driverType == AiDriverType.Jerk;
-        if (jerk && _heldUp.Leader is { } previous && !ReferenceEquals(previous, heldUpBy) && _heldUp.HasSignalled(now, tailgating))
-            PlanHarass(now, previous);
-
         _heldUp.Update(now, heldUpBy);
+        if (heldUpBy != null) _heldUpSpeed = heldUpSpeed;
 
         if (jerk && (_heldUp.HighBeam(now, tailgating) || _heldUp.Horn(now, tailgating)))
         {
             bool first = SignalAt == 0 || now - SignalAt > 1000;
             SignalAt = now;
-            SignalTarget = heldUpBy as AiState;
+            SignalTarget = _heldUp.Leader as AiState;
             if (first && _trace.Enabled)
-                _trace.Event("jerk_signal", this, $"\"pt\":{CurrentSplinePointId},\"ai\":{SignalTarget?.TraceId ?? -1},\"pl\":{(heldUpBy as EntryCar)?.SessionId ?? -1},\"held\":{AiTrace.F(_heldUp.Seconds(now))}");
-        }
-    }
-
-    private void PlanHarass(long now, object victim)
-    {
-        var tailgating = Tailgating;
-        _victim = victim;
-        _victimSpawn = victim is AiState ai ? ai.SpawnCounter : 0;
-        _victimUntil = now + (long)(tailgating.HarassMemorySeconds * 1000);
-        _harassKind = Random.Shared.NextSingle() >= tailgating.HarassChance ? HarassKind.None
-            : Random.Shared.NextSingle() < 0.5f ? HarassKind.Squeeze : HarassKind.CutIn;
-        if (_trace.Enabled)
-            _trace.Event("harass_plan", this, $"\"pt\":{CurrentSplinePointId},\"kind\":\"{_harassKind.ToString().ToLowerInvariant()}\",\"ai\":{(victim as AiState)?.TraceId ?? -1},\"pl\":{(victim as EntryCar)?.SessionId ?? -1}");
-    }
-
-    private Vector3? VictimPosition() => _victim switch
-    {
-        AiState ai => ai.Status.Position,
-        EntryCar car => car.Status.Position,
-        _ => null
-    };
-
-    /// <summary>Jerk: forgets an old or despawned victim, starts squeezing a victim that is right beside it</summary>
-    private void UpdateHarass(long now)
-    {
-        if (_victim == null) return;
-        if (now > _victimUntil || (_victim is AiState ai && (!ai.Initialized || ai.SpawnCounter != _victimSpawn))
-            || (_victim is EntryCar car && car.Client == null))
-        {
-            _victim = null;
-            _harassKind = HarassKind.None;
-            return;
-        }
-
-        if (_harassKind != HarassKind.Squeeze || _lcPhase != LaneChangePhase.None || VictimPosition() is not { } position) return;
-
-        var forward = Vector3.Normalize(_spline.Operations.GetForwardVector(CurrentSplinePointId));
-        var normal = LateralNormal(forward);
-        var offset = position - Status.Position;
-        float longitudinal = Vector3.Dot(offset, forward), lateral = Vector3.Dot(offset, normal);
-        // beside it in the next lane
-        if (MathF.Abs(longitudinal) < 2.5f && MathF.Abs(lateral) > 2.0f && MathF.Abs(lateral) < 5.0f && MathF.Abs(offset.Y) < 1.5f)
-        {
-            _squeezeSign = MathF.Sign(lateral);
-            _squeezeUntil = now + (long)(Tailgating.SqueezeSeconds * 1000);
-            _harassKind = HarassKind.None;
-            if (_trace.Enabled)
-                _trace.Event("harass", this, $"\"pt\":{CurrentSplinePointId},\"kind\":\"squeeze\",\"ai\":{(_victim as AiState)?.TraceId ?? -1},\"pl\":{(_victim as EntryCar)?.SessionId ?? -1}");
+                _trace.Event("jerk_signal", this, $"\"pt\":{CurrentSplinePointId},\"ai\":{SignalTarget?.TraceId ?? -1},\"pl\":{(_heldUp.Leader as EntryCar)?.SessionId ?? -1},\"held\":{AiTrace.F(_heldUp.Seconds(now))}");
         }
     }
 
     /// <summary>
-    /// Jerk, after cutting in on its victim: a light brake check, if the victim has a time gap to react. Only from obstacle
-    /// detection: ScanLane reads AiPlayerLanes, which obstacle detection rebuilds.
-    /// </summary>
-    private void TryBrakeCheck(long now)
-    {
-        if (_victim == null) return;
-
-        var scan = ScanLane(CurrentSplinePointId, 0);
-        bool isVictim = (scan.FollowerAi != null && ReferenceEquals(scan.FollowerAi, _victim))
-                        || (scan.FollowerPlayer is { } follower && ReferenceEquals(follower.Car, _victim));
-        float victimSpeed = scan.FollowerAi?.CurrentSpeed ?? scan.FollowerPlayer?.Speed ?? 0;
-        if (!isVictim || scan.FollowerGap < victimSpeed * Tailgating.BrakeCheckMinGapSeconds) return;
-
-        _brakeCheckUntil = now + (long)(Tailgating.BrakeCheckSeconds * 1000);
-        _harassKind = HarassKind.None;
-        if (_trace.Enabled)
-            _trace.Event("harass", this, $"\"pt\":{CurrentSplinePointId},\"kind\":\"brake\",\"ai\":{(_victim as AiState)?.TraceId ?? -1},\"pl\":{(_victim as EntryCar)?.SessionId ?? -1},\"gap\":{AiTrace.F(scan.FollowerGap)}");
-    }
-
-    /// <summary>Is the car behind in the scanned lane the victim (Jerk cutting in)</summary>
-    private bool IsVictimFollower(in LaneScan scan) => _victim != null
-        && ((scan.FollowerAi != null && ReferenceEquals(scan.FollowerAi, _victim)) || (scan.FollowerPlayer is { } follower && ReferenceEquals(follower.Car, _victim)));
-
-    /// <summary>
-    /// Sideways target in the own lane (m, along LateralNormal): Jerk squeezing its victim, or held up and moving to the
-    /// passing side of its lane to be seen in the mirror of the car ahead. 0 during lane changes.
+    /// Sideways target in the own lane (m, along LateralNormal): Jerk squeezing the car it passes, or held up and moving to
+    /// the passing side of its lane to be seen in the mirror of the car ahead (not while passing). 0 during lane changes.
     /// </summary>
     private float DriftTarget(long now)
     {
         if (_lcPhase != LaneChangePhase.None) return 0;
-        if (now < _squeezeUntil) return _squeezeSign * Tailgating.SqueezeMeters;
+        if (_pass.IsSqueezing(now)) return _squeezeSign * _squeezeOffset;
         // Police standing behind the player it stopped: towards the shoulder
         if (_onDuty && _duty.Phase == PursuitPhase.Stopped && CurrentSpeed < 5) return -PassingSideSign() * _policeService.Params.ShoulderMeters;
-        if (_driverType == AiDriverType.Jerk && _heldUp.Leader != null) return PassingSideSign() * Tailgating.DriftMeters;
+        if (_driverType == AiDriverType.Jerk && _heldUp.Leader != null && !_pass.IsActive(now)) return PassingSideSign() * Tailgating.DriftMeters;
         return 0;
     }
 
@@ -2628,9 +2890,12 @@ public class AiState
             _lcPhase = LaneChangePhase.Moving;
             _lcStartedAt = now;
             _lcCutIn = eval.CutIn;
+            _lcForceful = eval.Forceful;
             _lcStartOffset = offset;
             _lcLaneDistance = MathF.Abs(offset);
-            _lcLength = LaneChangeLength(CurrentSpeed);
+            _lcLength = eval.Forceful
+                ? MathF.Max(_configuration.Extra.AiParams.LaneChanges.MinLengthMeters, CurrentSpeed * Tailgating.LaneChangeSeconds)
+                : LaneChangeLength(CurrentSpeed);
             _lcTravelled = 0;
             _lcAborted = false;
             _lateralOffset = offset;
@@ -2642,7 +2907,9 @@ public class AiState
         }
 
         if (_trace.Enabled)
-            _trace.Event("lc_start", this, $"\"dir\":{_lcDirection},\"pt\":{fromPointId},\"to\":{CurrentSplinePointId},\"margin\":{AiTrace.F(eval.Margin)},\"gain\":{AiTrace.F(eval.Gain)},\"lead\":{eval.LeaderId},\"lgap\":{AiTrace.F(eval.LeaderGap)},\"fol\":{eval.FollowerId},\"fpl\":{eval.FollowerPlayer},\"fgap\":{AiTrace.F(eval.FollowerGap)},\"fa\":{AiTrace.F(eval.FollowerAcceleration)},\"len\":{AiTrace.F(_lcLength)},\"off\":{AiTrace.F(offset)},\"aggr\":{(_lcAggressive ? 1 : 0)},\"ga\":{(_lcGoAroundObstacle != null ? 1 : 0)},\"dt\":\"{AiDriverTypes.Name(_driverType)}\",\"held\":{AiTrace.F(_heldUp.Seconds(now))},\"cut\":{(_lcCutIn ? 1 : 0)}");
+            _trace.Event("lc_start", this, $"\"dir\":{_lcDirection},\"pt\":{fromPointId},\"to\":{CurrentSplinePointId},\"margin\":{AiTrace.F(eval.Margin)},\"gain\":{AiTrace.F(eval.Gain)},\"lead\":{eval.LeaderId},\"lgap\":{AiTrace.F(eval.LeaderGap)},\"fol\":{eval.FollowerId},\"fpl\":{eval.FollowerPlayer},\"fgap\":{AiTrace.F(eval.FollowerGap)},\"fa\":{AiTrace.F(eval.FollowerAcceleration)},\"len\":{AiTrace.F(_lcLength)},\"off\":{AiTrace.F(offset)},\"aggr\":{(_lcAggressive ? 1 : 0)},\"ga\":{(_lcGoAroundObstacle != null ? 1 : 0)},\"dt\":\"{AiDriverTypes.Name(_driverType)}\",\"held\":{AiTrace.F(_heldUp.Seconds(now))},\"cut\":{(_lcCutIn ? 1 : 0)},\"force\":{(_lcForceful ? 1 : 0)}");
+
+        if (eval.Undertake) BeginJerkPass(now);
     }
 
     // The car body is in a lane while its centre is closer than this to the lane centre
@@ -2788,10 +3055,7 @@ public class AiState
                 _trace.Event("lc_end", this, $"\"pt\":{CurrentSplinePointId},\"ms\":{now - _lcStartedAt},\"aborted\":{(_lcAborted ? 1 : 0)}");
 
             var lcParams = _configuration.Extra.AiParams.LaneChanges;
-            bool cutIn = _lcCutIn && !_lcAborted;
-            _lcCutIn = false;
             ResetLaneChange();
-            if (cutIn) _brakeCheckPending = true;
             _lcCooldownUntil = now + (long)(RandomRange(lcParams.MinCooldownSeconds, lcParams.MaxCooldownSeconds) * 1000);
             _lcNextDecision = now;
             return;
@@ -3006,8 +3270,8 @@ public class AiState
 
         Vector3 position = smoothPos.Position;
         Vector3 tangent = smoothPos.Tangent;
-        // Jerk: sideways in the own lane, eased at DriftSpeed so the car doesn't jump
-        float driftStep = DriftSpeed * dt / 1000.0f;
+        // Jerk: sideways in the own lane, eased at DriftSpeed so the car doesn't jump, back towards the lane centre faster
+        float driftStep = (MathF.Abs(_driftTarget) < MathF.Abs(_drift) ? DriftBackSpeed : DriftSpeed) * dt / 1000.0f;
         _drift += Math.Clamp(_driftTarget - _drift, -driftStep, driftStep);
         if (_lateralOffset != 0 || _lateralSlope != 0 || _drift != 0)
         {

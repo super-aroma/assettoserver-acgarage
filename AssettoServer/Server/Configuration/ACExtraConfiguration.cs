@@ -652,6 +652,10 @@ public class LaneChangeParams
     public float CancelCooldownSeconds { get; set; } = 1.0f;
     [YamlMember(Description = "Both lanes must continue without junctions and lane count changes for the lane change length plus this (m)")]
     public float ClearanceMeters { get; set; } = 30.0f;
+    [YamlMember(Description = "Yielding to a player or overtaking a slow car: a car ahead in the target lane that is faster, or a car behind there that is slower, needs the minimum gap (MinGapSeconds, PlayerMinGapSeconds) only after this time; the gap it opens up until then counts (s). Lets a car stuck in a queue slip in right behind a car passing it. 0 = the gap is needed at once")]
+    public float OpeningGapSeconds { get; set; } = 2.0f;
+    [YamlMember(Description = "Keeping to the slow lane without being pressed: not behind a car there that is slower than the desired speed and that the car would catch up with within this time (s): it would only have to overtake again, back and forth. 0 = off")]
+    public float KeepSlowLaneMinSeconds { get; set; } = 12.0f;
 }
 
 [UsedImplicitly(ImplicitUseKindFlags.Assign, ImplicitUseTargetFlags.WithMembers)]
@@ -725,8 +729,16 @@ public class DriverTypeParams
     };
     [YamlMember(Description = "A leader this much slower than the desired speed holds the car up (km/h)")]
     public float HeldUpMarginKph { get; set; } = 5.0f;
-    [YamlMember(Description = "Held up for OvertakeAfterSeconds: extra advantage of a lane change away from the slow lane (m/s^2)")]
+    [YamlMember(Description = "Held up for OvertakeAfterSeconds: extra advantage of a lane change away from the slow lane (m/s^2). Only into a lane that lets the car pass (PassAheadMeters)")]
     public float OvertakeIncentiveMs2 { get; set; } = 0.8f;
+    [YamlMember(Description = "A leader this much slower than the desired speed is markedly slower (km/h): the car overtakes it after SlowLeaderOvertakeAfterSeconds and, with PassOnSlowSide, also on the slow lane side")]
+    public float SlowLeaderMarginKph { get; set; } = 15.0f;
+    [YamlMember(Description = "Held up by a markedly slower car (SlowLeaderMarginKph): wants to overtake after this time at the latest (s)")]
+    public float SlowLeaderOvertakeAfterSeconds { get; set; } = 1.5f;
+    [YamlMember(Description = "Held up in a lane with a slower lane beside it (a Sunday driver in the passing lane) by a markedly slower car: also overtake on the slow lane side. Not Jerk (see Tailgating) and not Police")]
+    public bool PassOnSlowSide { get; set; } = true;
+    [YamlMember(Description = "Overtaking: a lane is worth moving into if the car can get this far ahead of the front of the car holding it up (m) before it catches up with the car ahead in that lane, passing at about its desired speed")]
+    public float PassAheadMeters { get; set; } = 15.0f;
     [YamlMember(Description = "A horn or headlight flash from the car behind counts this long (s)")]
     public float SignalMemorySeconds { get; set; } = 10.0f;
     public TailgatingParams Tailgating { get; set; } = new();
@@ -776,30 +788,54 @@ public class DriverTypeSettings
 [UsedImplicitly(ImplicitUseKindFlags.Assign, ImplicitUseTargetFlags.WithMembers)]
 public class TailgatingParams
 {
+    [YamlMember(Description = "Closing in on the car ahead: comfortable deceleration of the following model, so it brakes late and firmly instead of slowing down gently from far behind (m/s^2, at most the car's deceleration)")]
+    public float CloseInDecelerationMs2 { get; set; } = 3.5f;
     [YamlMember(Description = "Moves this far to the passing side of its lane while held up (m)")]
     public float DriftMeters { get; set; } = 0.6f;
     [YamlMember(Description = "Flashes the headlights after being held up this long (s), then every FlashRepeatSeconds")]
-    public float FlashAfterSeconds { get; set; } = 2.5f;
+    public float FlashAfterSeconds { get; set; } = 2.0f;
     public float FlashRepeatSeconds { get; set; } = 4.0f;
     [YamlMember(Description = "Honks after being held up this long (s), then every HornRepeatSeconds")]
-    public float HornAfterSeconds { get; set; } = 6.0f;
+    public float HornAfterSeconds { get; set; } = 4.5f;
     public float HornRepeatSeconds { get; set; } = 5.0f;
-    [YamlMember(Description = "Passes on the slow lane side after being held up this long (s)")]
-    public float UndertakeAfterSeconds { get; set; } = 8.0f;
-    [YamlMember(Description = "Extra advantage of the lane change for passing on the slow lane side, or for cutting in front of the passed car (m/s^2)")]
+    [YamlMember(Description = "Passes on the slow lane side after being held up this long (s): into a slower lane with room to get past (DriverTypes.PassAheadMeters), on three or more lanes also through the lane beyond it. Until then it stays behind a player it tailgates")]
+    public float UndertakeAfterSeconds { get; set; } = 6.0f;
+    [YamlMember(Description = "Passing on the slow side it drives at least this much faster than the car it passes (km/h), until it has cut back in")]
+    public float PassSpeedKph { get; set; } = 25.0f;
+    [YamlMember(Description = "Extra advantage of the lane change for passing on the slow lane side, and for cutting back in front of the passed car (m/s^2)")]
     public float PassIncentiveMs2 { get; set; } = 1.2f;
-    [YamlMember(Description = "Chance to harass the car that held it up, after passing it")]
-    public float HarassChance { get; set; } = 0.6f;
-    [YamlMember(Description = "Harassing: how long it remembers the car (s)")]
-    public float HarassMemorySeconds { get; set; } = 20.0f;
-    [YamlMember(Description = "Squeeze: moves this far towards the car beside it (m), for SqueezeSeconds")]
+    [YamlMember(Description = "Passing on the slow side and cutting back in: lane change duration at the current speed (s), shorter than LaneChanges.MinDurationSeconds")]
+    public float LaneChangeSeconds { get; set; } = 1.8f;
+    [YamlMember(Description = "Passing on the slow side and cutting back in: indicator time before moving (s)")]
+    public float IndicatorSeconds { get; set; } = 0.3f;
+    [YamlMember(Description = "Passing on the slow side and cutting back in: minimum gap to the cars ahead and behind in the target lane, in seconds at the speed of the rear car, plus 2 m. Shorter than LaneChanges.MinGapSeconds; a lane overlapping the car is never entered")]
+    public float CutInGapSeconds { get; set; } = 0.3f;
+    [YamlMember(Description = "Passing on the slow side and cutting back in: the car behind in the target lane must not have to brake harder than this (m/s^2)")]
+    public float CutInSafeDecelerationMs2 { get; set; } = 4.0f;
+    [YamlMember(Description = "After moving out to pass, it remembers the passed car this long (s): cutting back in front of it and the show")]
+    public float PassMemorySeconds { get; set; } = 20.0f;
+    [YamlMember(Description = "Chance of a show against the passed car: a squeeze while alongside or a brake check after cutting back in (SqueezeShare). Only against players, not police, not below ShowMinSpeedKph")]
+    public float ShowChance { get; set; } = 0.35f;
+    [YamlMember(Description = "Share of squeezes among the shows, the others are brake checks")]
+    public float SqueezeShare { get; set; } = 0.5f;
+    [YamlMember(Description = "No show against a car slower than this (km/h): stopped or in a jam")]
+    public float ShowMinSpeedKph { get; set; } = 40.0f;
+    [YamlMember(Description = "Squeeze: moves at most this far towards the car beside it (m), for SqueezeSeconds, matching its speed")]
     public float SqueezeMeters { get; set; } = 0.7f;
     public float SqueezeSeconds { get; set; } = 1.5f;
-    [YamlMember(Description = "Brake check after cutting in: deceleration (m/s^2) for BrakeCheckSeconds")]
+    [YamlMember(Description = "Squeeze: keeps at least this much space to the side of the other car (m), also if that car moves closer")]
+    public float SqueezeMinClearanceMeters { get; set; } = 0.6f;
+    [YamlMember(Description = "No new squeeze by the same car for this long (s)")]
+    public float SqueezeCooldownSeconds { get; set; } = 60.0f;
+    [YamlMember(Description = "Brake check after cutting in: deceleration (m/s^2) for BrakeCheckSeconds. A contact from behind during it is the brake checker's fault")]
     public float BrakeCheckMs2 { get; set; } = 2.5f;
     public float BrakeCheckSeconds { get; set; } = 1.0f;
     [YamlMember(Description = "Brake check only with at least this time gap to the car behind (s)")]
     public float BrakeCheckMinGapSeconds { get; set; } = 0.6f;
+    [YamlMember(Description = "After cutting in, the brake check waits this long at most for that gap (s)")]
+    public float BrakeCheckWindowSeconds { get; set; } = 5.0f;
+    [YamlMember(Description = "No new brake check by the same car for this long (s)")]
+    public float BrakeCheckCooldownSeconds { get; set; } = 90.0f;
 }
 
 [UsedImplicitly(ImplicitUseKindFlags.Assign, ImplicitUseTargetFlags.WithMembers)]

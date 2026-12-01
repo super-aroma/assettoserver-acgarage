@@ -138,7 +138,7 @@ public class AiDriverTypesTests
     [Test]
     public void Tailgate_FlashesThenHonksThenPasses()
     {
-        var p = new TailgatingParams();
+        var p = new TailgatingParams { FlashAfterSeconds = 2.5f, HornAfterSeconds = 6, UndertakeAfterSeconds = 8 };
         var leader = new object();
         var t = new AiTailgate();
         t.Update(1000, leader);
@@ -170,7 +170,7 @@ public class AiDriverTypesTests
         Assert.That(t.Seconds(9500), Is.EqualTo(8.5f).Within(0.001));
         t.Update(9600, new object());
         Assert.That(t.Seconds(9600), Is.EqualTo(0));
-        t.Update(9700, null);
+        t.Update(9600 + AiTailgate.GraceMilliseconds + 1, null);
         Assert.That(t.Leader, Is.Null);
         Assert.That(t.HighBeam(20000, p), Is.False);
         Assert.That(t.WantsUndertake(20000, p), Is.False);
@@ -188,5 +188,10 @@ public class AiDriverTypesTests
         Assert.That(Params.Fast.LaneBiasMs2, Is.LessThan(0), "keeps to the passing lane");
         Assert.That(Params.Sunday.LaneBiasMs2, Is.LessThan(0), "stays in the passing lane");
         Assert.That(new YieldParams().MaxSpeedKph, Is.EqualTo(140));
+        // the jerk: flashes, honks and then passes on the slow side within a few seconds
+        var tailgating = new TailgatingParams();
+        Assert.That(tailgating.FlashAfterSeconds, Is.LessThan(tailgating.HornAfterSeconds));
+        Assert.That(tailgating.HornAfterSeconds, Is.LessThan(tailgating.UndertakeAfterSeconds));
+        Assert.That(tailgating.UndertakeAfterSeconds, Is.EqualTo(6));
     }
 }

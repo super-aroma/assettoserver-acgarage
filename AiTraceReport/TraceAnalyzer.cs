@@ -73,7 +73,7 @@ public sealed class TraceAnalyzer
     }
 
     /// <param name="HeldSeconds">How long the car was held up by a slower car ahead when it started (overtaking), 0 if not</param>
-    /// <param name="CutIn">A Jerk driver cutting in on the car it harasses</param>
+    /// <param name="CutIn">A Jerk driver cutting back in right in front of the car it passed</param>
     public sealed record LaneChange(int CarId, int Slot, long Time, int Point, int Direction, bool Yielding, bool GoAround,
         int FollowerPlayer, float FollowerGap, float FollowerAcceleration, string DriverType = "", float HeldSeconds = 0, bool CutIn = false);
 
@@ -130,10 +130,16 @@ public sealed class TraceAnalyzer
     public Dictionary<string, int> SpawnsByType { get; } = new();
     /// <summary>jerk_signal: a Jerk driver started flashing or honking at the car ahead</summary>
     public int JerkSignals { get; private set; }
-    /// <summary>harass_plan by kind (squeeze, cutin, none)</summary>
+    /// <summary>harass_plan by kind (squeeze, cutin, none), from servers before jerk_pass</summary>
     public Dictionary<string, int> HarassPlans { get; } = new();
-    /// <summary>harass by kind (squeeze, brake)</summary>
+    /// <summary>harass by kind (squeeze, brake), from servers before jerk_show</summary>
     public Dictionary<string, int> Harassments { get; } = new();
+    /// <summary>jerk_pass: a Jerk driver moved out to pass the car it tailgated on the slow side, by the show it picked (squeeze, brake, none)</summary>
+    public Dictionary<string, int> JerkPasses { get; } = new();
+    /// <summary>jerk_pass_end by why (done = cut back in front of it, back = behind it again, timeout, gone)</summary>
+    public Dictionary<string, int> JerkPassEnds { get; } = new();
+    /// <summary>jerk_show by kind (squeeze, brake)</summary>
+    public Dictionary<string, int> JerkShows { get; } = new();
 
     public long StartTime { get; private set; } = -1;
     public long EndTime { get; private set; } = -1;
@@ -322,6 +328,15 @@ public sealed class TraceAnalyzer
                 break;
             case "harass":
                 Count(Harassments, GetString(root, "kind"));
+                break;
+            case "jerk_pass":
+                Count(JerkPasses, GetString(root, "show"));
+                break;
+            case "jerk_pass_end":
+                Count(JerkPassEnds, GetString(root, "why"));
+                break;
+            case "jerk_show":
+                Count(JerkShows, GetString(root, "kind"));
                 break;
             case "lc_signal":
                 if (car.Open != null && GetInt(root, "dir", 0) == SlowLaneDirection) car.Open.Signals++;
