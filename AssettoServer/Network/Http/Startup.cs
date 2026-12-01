@@ -88,6 +88,7 @@ public class Startup
         builder.RegisterType<OpenSlotFilterChain>().AsSelf().SingleInstance();
         builder.RegisterType<WhitelistSlotFilter>().As<IOpenSlotFilter>();
         builder.RegisterType<GuidSlotFilter>().As<IOpenSlotFilter>();
+        // Runs the rest of the chain (SteamSlotFilter below among it) before its own checks: the wallet needs a verified Steam ID
         builder.RegisterType<DrivingSlotFilter>().As<IOpenSlotFilter>();
         builder.RegisterType<SignalHandler>().AsSelf().As<IHostedService>().SingleInstance();
         builder.RegisterType<UpnpService>().AsSelf().As<IAssettoServerAutostart>().SingleInstance();

@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -14,6 +16,19 @@ public class OnlineTests
     private const string Hanako = "76561198000000002";
     // The ranking server's TX_ID
     private static readonly Regex TxId = new("^[A-Za-z0-9_.:-]{1,64}$");
+
+    private static RankingParams OfficialRanking() => new()
+    {
+        Url = "https://acg.example.com", ServerId = "shutoko-1", Key = "server-key-0123456789abcdef", Salt = "official-salt-0123456789"
+    };
+
+    /// <summary>A configuration with only these extra settings: the constructor would read server_cfg.ini and entry_list.ini</summary>
+    private static ACServerConfiguration Configuration(ACExtraConfiguration extra)
+    {
+        var configuration = (ACServerConfiguration)RuntimeHelpers.GetUninitializedObject(typeof(ACServerConfiguration));
+        typeof(ACServerConfiguration).GetProperty(nameof(ACServerConfiguration.Extra))!.SetValue(configuration, extra);
+        return configuration;
+    }
 
     [Test]
     public void MoneyLedger_SmallAmountsAddUpPerDriverAndReason()
@@ -283,7 +298,7 @@ public class OnlineTests
     public void Official_NeedsTheServerIdKeyAndSalt_TheUrlAloneIsForTheServerBrowser()
     {
         Assert.That(new RankingParams { Url = "https://acg.example.com" }.IsOfficial, Is.False);
-        var official = new RankingParams { Url = "https://acg.example.com", ServerId = "shutoko-1", Key = "server-key-0123456789abcdef", Salt = "official-salt-0123456789" };
+        var official = OfficialRanking();
         Assert.That(official.IsOfficial, Is.True);
         Assert.That(new RankingParams { ServerId = "s", Key = official.Key, Salt = official.Salt }.IsOfficial, Is.False, "no Url");
 
@@ -300,5 +315,203 @@ public class OnlineTests
         Assert.That(new DrivingMessages("ja").TierLocked("B", 50000, 1200, inApp: true),
             Is.EqualTo("B クラスは未購入です（50,000 円、所持金 1,200 円）。クラスは AC Garage アプリで購入してください"));
         Assert.That(new DrivingMessages("en").TierLocked("B", 50000, 1200), Does.EndWith("type /buy B in the chat"));
+    }
+
+    [Test]
+    public void Driving_RunsOnOfficialServersOnly()
+    {
+        Assert.That(new DrivingParams().IsActive, Is.False, "off by default");
+        Assert.That(new DrivingParams { Enabled = true }.IsActive, Is.False, "a community server: AI driver types only");
+        Assert.That(new DrivingParams { Enabled = true, Ranking = { Url = "https://acg.example.com" } }.IsActive, Is.False, "listed in the server browser, not official");
+        Assert.That(new DrivingParams { Enabled = true, Ranking = { Url = "https://acg.example.com", ServerId = "shutoko-1", Key = "server-key-0123456789abcdef" } }.IsActive,
+            Is.False, "no Salt");
+        Assert.That(new DrivingParams { Enabled = false, Ranking = OfficialRanking() }.IsActive, Is.False, "an official server with driving off");
+        Assert.That(new DrivingParams { Enabled = true, Ranking = OfficialRanking() }.IsActive, Is.True);
+    }
+
+    private static bool SteamAuthRefused(bool enabled, RankingParams ranking, bool useSteamAuth)
+    {
+        var extra = new ACExtraConfiguration { UseSteamAuth = useSteamAuth, Driving = new DrivingParams { Enabled = enabled, Ranking = ranking } };
+        var result = new ACServerConfigurationValidator().Validate(Configuration(extra));
+        return result.Errors.Any(e => e.PropertyName.EndsWith(nameof(ACExtraConfiguration.UseSteamAuth)));
+    }
+
+    [Test]
+    public void Validator_AnOfficialServerNeedsSteamAuth()
+    {
+        Assert.That(SteamAuthRefused(true, OfficialRanking(), useSteamAuth: false), Is.True, "anyone could claim another player's Steam ID and wallet");
+        Assert.That(SteamAuthRefused(true, OfficialRanking(), useSteamAuth: true), Is.False);
+        Assert.That(SteamAuthRefused(true, new RankingParams { Url = "https://acg.example.com" }, useSteamAuth: false), Is.False, "not official");
+        Assert.That(SteamAuthRefused(true, new RankingParams(), useSteamAuth: false), Is.False);
+        Assert.That(SteamAuthRefused(false, OfficialRanking(), useSteamAuth: false), Is.False, "driving off: not an official server");
+    }
+
+    [Test]
+    public void Cars_OnAServerThatIsNotOfficial_EverySlotIsAnOrdinaryOpenOne()
+    {
+        CarSlot[] slots =
+        [
+            new("ks_toyota_gt86", null, false),
+            new("ks_toyota_gt86", "B", false),
+            new("crown_police", null, true),
+            new("ks_toyota_gt86", "b", false)
+        ];
+
+        var community = CarSlots.Info(new DrivingParams { Enabled = true, Online = { Kind = "timeattack" }, Ranking = { Url = "https://acg.example.com" } }, slots);
+        Assert.That(community.Tiers, Is.Empty, "no classes on sale");
+        Assert.That(community.Cars, Is.EqualTo(new[] { new CarRow("ks_toyota_gt86", null, false, 3), new CarRow("crown_police", null, false, 1) }),
+            "no class and no police: anyone takes any slot");
+        Assert.That((community.Kind, community.Online), Is.EqualTo(("timeattack", (OnlineServer?)null)));
+        var web = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        Assert.That(JsonSerializer.Serialize(community, web), Is.EqualTo(
+            "{\"kind\":\"timeattack\",\"tiers\":[],\"cars\":[{\"model\":\"ks_toyota_gt86\",\"tier\":null,\"police\":false,\"slots\":3}," +
+            "{\"model\":\"crown_police\",\"tier\":null,\"police\":false,\"slots\":1}],\"online\":null}"));
+
+        var official = CarSlots.Info(new DrivingParams { Enabled = true, Ranking = OfficialRanking() }, slots);
+        Assert.That(official.Tiers.Select(t => t.Id), Is.EqualTo(new[] { "C", "B", "A", "S" }));
+        Assert.That(official.Cars, Is.EqualTo(new[]
+        {
+            new CarRow("ks_toyota_gt86", null, false, 1), new CarRow("ks_toyota_gt86", "B", false, 2), new CarRow("crown_police", null, true, 1)
+        }));
+        Assert.That(official.Online, Is.EqualTo(new OnlineServer(true, "shutoko-1")));
+    }
+
+    [Test]
+    public void EntitlementCache_DropsTheAnswersOfDriversGoneForTenMinutes()
+    {
+        const long minute = 60_000;
+        var cache = new EntitlementCache();
+        cache.Set(Taro, new Entitlement { Money = 1 }, 0);
+        cache.Set(Hanako, new Entitlement { Money = 2 }, 0);
+        cache.Seen(Taro, 9 * minute);
+        cache.Seen(Taro, 5 * minute);
+        cache.Evict(10 * minute);
+        Assert.That((cache.Get(Taro)?.Money, cache.Get(Hanako)), Is.EqualTo(((long?)1, (Entitlement?)null)), "still here or seen lately: kept as the fallback");
+        Assert.That(cache.IsFresh(Taro, 10 * minute), Is.False, "seen is not answered: asked again at the next join");
+        cache.Evict(19 * minute - 1);
+        Assert.That(cache.Count, Is.EqualTo(1));
+        cache.Evict(19 * minute);
+        Assert.That(cache.Count, Is.EqualTo(0));
+
+        // Many joins in a short time: never more than MaxAnswers, the ones seen longest ago go first
+        for (int i = 0; i <= EntitlementCache.MaxAnswers; i++) cache.Set($"7656119900{i:D7}", new Entitlement(), i);
+        Assert.That(cache.Count, Is.LessThanOrEqualTo(EntitlementCache.MaxAnswers));
+        Assert.That(cache.Get($"7656119900{EntitlementCache.MaxAnswers:D7}"), Is.Not.Null);
+        Assert.That(cache.Get($"7656119900{0:D7}"), Is.Null);
+    }
+
+    [Test]
+    public async Task WalletLookups_OneCallPerDriver_AndOnlyAFewAtOnce()
+    {
+        var calls = new ConcurrentDictionary<string, int>();
+        var release = new TaskCompletionSource();
+        int running = 0, mostAtOnce = 0;
+        async Task<Entitlement?> Fetch(string id)
+        {
+            calls.AddOrUpdate(id, 1, (_, n) => n + 1);
+            int now = Interlocked.Increment(ref running);
+            InterlockedMax(ref mostAtOnce, now);
+            await release.Task;
+            Interlocked.Decrement(ref running);
+            return new Entitlement { Money = id.Length };
+        }
+
+        var lookups = new WalletLookups(Fetch, maxConcurrent: 2, wait: TimeSpan.FromMilliseconds(200));
+        var taro = lookups.LookupAsync(Taro);
+        var taroAgain = lookups.LookupAsync(Taro);
+        var hanako = lookups.LookupAsync(Hanako);
+        for (int i = 0; i < 500 && Volatile.Read(ref running) < 2; i++) await Task.Delay(10);
+        Assert.That(Volatile.Read(ref running), Is.EqualTo(2));
+
+        Assert.That(await lookups.LookupAsync("76561198000000003"), Is.Null, "both lookups busy: no answer, the last known counts");
+        release.SetResult();
+        var answers = await Task.WhenAll(taro, taroAgain, hanako);
+        Assert.That(answers.Select(a => a?.Money), Is.EqualTo(new long?[] { Taro.Length, Taro.Length, Hanako.Length }));
+        Assert.That(calls, Is.EquivalentTo(new Dictionary<string, int> { [Taro] = 1, [Hanako] = 1 }), "the second join of Taro waited for the same answer");
+        Assert.That(mostAtOnce, Is.EqualTo(2));
+        Assert.That(lookups.InFlight, Is.EqualTo(0));
+    }
+
+    private static void InterlockedMax(ref int target, int value)
+    {
+        int current;
+        while ((current = Volatile.Read(ref target)) < value && Interlocked.CompareExchange(ref target, value, current) != current) { }
+    }
+
+    [Test]
+    public void Report_TheRankingServerTookTheMoneyOnlyWhenItsAnswerCountsThem()
+    {
+        Assert.That(RankingProtocol.ReportTookMoney("{\"ok\":true,\"drivers\":1,\"laps\":0,\"skipped\":0,\"money\":2}"), Is.True);
+        Assert.That(RankingProtocol.ReportTookMoney("{\"ok\":true,\"drivers\":1,\"laps\":0,\"skipped\":0,\"money\":0}"), Is.True, "all of them known already");
+        Assert.That(RankingProtocol.ReportTookMoney("{\"ok\":true,\"drivers\":1,\"laps\":0,\"skipped\":0}"), Is.False, "a ranking server without money entries");
+        Assert.That(RankingProtocol.ReportTookMoney("{\"money\":\"2\"}"), Is.False);
+        Assert.That(RankingProtocol.ReportTookMoney(""), Is.False);
+        Assert.That(RankingProtocol.ReportTookMoney("<html>"), Is.False);
+    }
+
+    [Test]
+    public void Report_MoneyEntriesStayPendingWhenTheRankingServerDidNotTakeThem()
+    {
+        var extra = new ACExtraConfiguration { UseSteamAuth = true, Driving = new DrivingParams { Enabled = true, Hud = false, Ranking = OfficialRanking() } };
+        var configuration = Configuration(extra);
+        var driving = new DrivingService(configuration, null!, null!, [], new DrivingHud(configuration, null!, null!, null!));
+        const ulong guid = 76561198000000001;
+        long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        driving.ApplyEntitlements(guid, "Taro", new Entitlement { Tiers = ["C"], Money = 100_000 }, now);
+        driving.TicketOffline(guid, 200);
+
+        var first = driving.TakeRankingChanges(extra.Driving.Ranking.Salt)!.Value;
+        Assert.That((first.Drivers.Length, first.Money.Length), Is.EqualTo((1, 1)));
+        string tx = first.Money.Single();
+        driving.AcknowledgeRankingChanges(first.Drivers, first.Laps, first.Money, moneyTaken: false);
+
+        var again = driving.TakeRankingChanges(extra.Driving.Ranking.Salt)!.Value;
+        Assert.That(again.Drivers, Is.Empty, "the driver was taken");
+        Assert.That(again.Money, Is.EqualTo(new[] { tx }), "the money entry goes again, the same");
+        Assert.That(again.Report.Money!.Single().Delta, Is.LessThan(0));
+        driving.AcknowledgeRankingChanges(again.Drivers, again.Laps, again.Money);
+        Assert.That(driving.TakeRankingChanges(extra.Driving.Ranking.Salt), Is.Null);
+    }
+
+    [Test]
+    public void ServerIdChange_DropsTheMoneyEntriesNotAcknowledged()
+    {
+        string dir = Path.Join(Path.GetTempPath(), "acg-online-" + Guid.NewGuid().ToString("N"));
+        string path = Path.Join(dir, "driving.json");
+        try
+        {
+            var data = new DrivingData { RankingServerId = "shutoko-1" };
+            var ledger = new MoneyLedger(data.PendingMoney);
+            ledger.Add(Taro, -15000, MoneyReasons.Ticket);
+            ledger.Add(Hanako, 300, MoneyReasons.Distance);
+            DrivingStore.Save(path, data);
+
+            var same = DrivingStore.Load(path);
+            Assert.That(DrivingStore.ForRankingServer(same, "shutoko-1", out var none), Is.False);
+            Assert.That((none.Count, same.PendingMoney.Count), Is.EqualTo((0, 2)), "the same ServerId: sent again, the same tx");
+
+            var moved = DrivingStore.Load(path);
+            Assert.That(DrivingStore.ForRankingServer(moved, "shutoko-2", out var dropped), Is.True);
+            Assert.That((dropped.Count, dropped.Sum(m => m.Delta)), Is.EqualTo((2, -14700L)), "another ServerId would apply them again");
+            Assert.That(moved.PendingMoney, Is.Empty);
+            Assert.That(moved.RankingServerId, Is.EqualTo("shutoko-2"));
+            Assert.That(new MoneyLedger(moved.PendingMoney).Pending(Taro), Is.EqualTo(0));
+            DrivingStore.Save(path, moved);
+            Assert.That(DrivingStore.Load(path).PendingMoney, Is.Empty);
+
+            Assert.That(DrivingStore.ForRankingServer(new DrivingData(), "shutoko-1", out var first), Is.True, "the first official start");
+            Assert.That(first, Is.Empty);
+        }
+        finally
+        {
+            if (Directory.Exists(dir)) Directory.Delete(dir, true);
+        }
+    }
+
+    [Test]
+    public void Messages_DrivingCommandsSayTheyAreForOfficialServers()
+    {
+        Assert.That(new DrivingMessages("ja").OfficialOnly(), Is.EqualTo("ドライバーポイント・クラス・警察は公式サーバーだけの機能です"));
+        Assert.That(new DrivingMessages("en").OfficialOnly(), Is.EqualTo("Driver points, classes and the police are on official ACGarage servers only"));
     }
 }

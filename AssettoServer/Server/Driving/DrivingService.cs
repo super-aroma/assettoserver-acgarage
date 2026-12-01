@@ -22,8 +22,8 @@ public readonly record struct LapTable(string Track, string Layout, string Car, 
 /// <summary>
 /// ACGarage (Driving): driver points, money and licence colours of the players from the distance they drive without
 /// contacts, contacts, police tickets and escapes; best valid laps per track and car. Kept in DataFolder/driving.json.
-/// On an official server (Driving.Ranking.IsOfficial) money and car classes are the central wallet's (ACGarage Online):
-/// the local ones are a cache, set at join (OnlineWallet), and every change of money is also a money entry of the reports.
+/// Runs on official servers only (DrivingParams.IsActive): money and car classes are the central wallet's (ACGarage
+/// Online), the local ones a cache set at join (OnlineWallet), and every change of money is also a money entry of the reports.
 /// </summary>
 public sealed class DrivingService : BackgroundService
 {
@@ -79,7 +79,7 @@ public sealed class DrivingService : BackgroundService
         _money = new MoneyLedger(_data.PendingMoney);
     }
 
-    public bool Enabled => _params.Enabled;
+    public bool Enabled => _params.IsActive;
     /// <summary>Money and car classes are the central wallet's (ACGarage Online)</summary>
     public bool Official => _params.Ranking.IsOfficial;
     public DrivingParams Params => _params;
@@ -90,7 +90,12 @@ public sealed class DrivingService : BackgroundService
 
     public override Task StartAsync(CancellationToken cancellationToken)
     {
-        if (!Enabled) return Task.CompletedTask;
+        if (!Enabled)
+        {
+            if (_params.Enabled)
+                Log.Warning("Driving: points, money, car classes and the police are for official ACGarage servers only (Driving.Ranking with Url, ServerId, Key and Salt); they stay off here");
+            return Task.CompletedTask;
+        }
 
         _data = DrivingStore.Load(_path);
         _money = new MoneyLedger(_data.PendingMoney);
@@ -119,6 +124,7 @@ public sealed class DrivingService : BackgroundService
                 if (Environment.TickCount64 - lastSave >= SaveMilliseconds)
                 {
                     lastSave = Environment.TickCount64;
+                    EvictEntitlements();
                     Save();
                 }
             }
@@ -140,7 +146,8 @@ public sealed class DrivingService : BackgroundService
 
     /// <summary>
     /// Changes not reported before the last stop are reported now (money entries sent before go again as they were).
-    /// A new ranking server (ServerId) gets everything once, also the records from before ranking was set up
+    /// A new ranking server (ServerId) gets every driver and lap once, also the records from before ranking was set up;
+    /// the money entries the old one had not acknowledged are dropped (DrivingStore.ForRankingServer)
     /// </summary>
     private void LoadPendingRankingChanges()
     {
@@ -152,14 +159,20 @@ public sealed class DrivingService : BackgroundService
         }
 
         var ranking = _params.Ranking;
-        if (!ranking.IsOfficial || _data.RankingServerId == ranking.ServerId) return;
+        string before = _data.RankingServerId;
+        if (!ranking.IsOfficial || !DrivingStore.ForRankingServer(_data, ranking.ServerId, out var dropped)) return;
+
+        if (dropped.Count > 0)
+        {
+            Log.Warning("Driving: Driving.Ranking.ServerId changed from {Before} to {ServerId}: dropped {Count} money entries ({Total} yen in all) not acknowledged yet, the ranking server would apply them again under the new ServerId",
+                before, ranking.ServerId, dropped.Count, dropped.Sum(m => m.Delta));
+        }
 
         _changedDrivers.UnionWith(_data.Drivers.Keys);
         foreach (var (lapKey, laps) in _data.Laps)
         {
             foreach (string id in laps.Keys) _changedLaps.Add((lapKey, id));
         }
-        _data.RankingServerId = ranking.ServerId;
         _dirty = true;
     }
 
@@ -207,6 +220,21 @@ public sealed class DrivingService : BackgroundService
                 r.LastSeenAt = UnixNow;
                 _dirty = true;
             }
+            _entitlements.Seen(Key(client.Guid), UnixNow);
+        }
+    }
+
+    /// <summary>The central wallet's answers stay while their drivers are here and EntitlementCache.KeepMilliseconds after they left</summary>
+    private void EvictEntitlements()
+    {
+        long now = UnixNow;
+        lock (_lock)
+        {
+            foreach (var car in _entryCarManager.EntryCars)
+            {
+                if (car.Client is { } client) _entitlements.Seen(Key(client.Guid), now);
+            }
+            _entitlements.Evict(now);
         }
     }
 
@@ -781,14 +809,18 @@ public sealed class DrivingService : BackgroundService
         }
     }
 
-    /// <summary>The ranking server took the report: these are no longer pending (changes made since stay queued)</summary>
-    public void AcknowledgeRankingChanges(string[] drivers, (string, string)[] laps, string[] money)
+    /// <summary>
+    /// The ranking server took the report: these are no longer pending (changes made since stay queued).
+    /// <paramref name="moneyTaken"/> false: a ranking server that does not take money entries yet, they stay pending as they were
+    /// </summary>
+    public void AcknowledgeRankingChanges(string[] drivers, (string, string)[] laps, string[] money, bool moneyTaken = true)
     {
         lock (_lock)
         {
             _inFlightDrivers.ExceptWith(drivers);
             _inFlightLaps.ExceptWith(laps);
-            _entitlements.Acknowledged(_money.Acknowledge(money));
+            if (moneyTaken) _entitlements.Acknowledged(_money.Acknowledge(money));
+            else _money.Restore(money);
             _dirty = true;
         }
     }
@@ -810,6 +842,7 @@ public sealed class DrivingService : BackgroundService
         {
             string key = Key(guid);
             if (answer != null) _entitlements.Set(key, answer, now);
+            else _entitlements.Seen(key, now);
             var wallet = _entitlements.Get(key);
             if (wallet == null) return;
 

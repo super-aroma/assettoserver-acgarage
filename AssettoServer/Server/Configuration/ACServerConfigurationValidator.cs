@@ -20,6 +20,9 @@ public class ACServerConfigurationValidator : AbstractValidator<ACServerConfigur
             extra.RuleFor(x => x.BlacklistUserGroup).NotEmpty();
             extra.RuleFor(x => x.WhitelistUserGroup).NotEmpty();
             extra.RuleFor(x => x.AdminUserGroup).NotEmpty();
+            // An official server trusts the Steam ID of a player for the central wallet: without Steam's check anyone could take another's
+            extra.RuleFor(x => x.UseSteamAuth).Equal(true).When(x => x.Driving is { IsActive: true })
+                .WithMessage("An official ACGarage server (Driving.Enabled with Driving.Ranking) needs UseSteamAuth: true");
             extra.RuleFor(x => x.Driving).NotNull().ChildRules(driving =>
             {
                 driving.RuleFor(d => d.DataFolder).NotEmpty();

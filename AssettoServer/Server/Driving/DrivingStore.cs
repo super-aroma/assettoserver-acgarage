@@ -62,4 +62,21 @@ public static class DrivingStore
     }
 
     public static string LapKey(string track, string layout, string car) => $"{track}|{layout}|{car}";
+
+    /// <summary>
+    /// Official servers: the data is queued for this ranking ServerId from now on. False when it was already; true on a
+    /// change, when the caller queues every driver and lap once, and the money entries not acknowledged yet are dropped
+    /// (<paramref name="dropped"/>): the ranking server applies an entry once per ServerId and tx, so under another
+    /// ServerId it would pay them again
+    /// </summary>
+    public static bool ForRankingServer(DrivingData data, string serverId, out List<MoneyEntry> dropped)
+    {
+        dropped = [];
+        if (data.RankingServerId == serverId) return false;
+
+        dropped.AddRange(data.PendingMoney);
+        data.PendingMoney.Clear();
+        data.RankingServerId = serverId;
+        return true;
+    }
 }

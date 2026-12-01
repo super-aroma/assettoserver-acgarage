@@ -6,7 +6,7 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace AssettoServer.Network.Http;
 
-/// <summary>ACGarage (Driving): rankings of this server, names only (no Steam IDs), and its cars for the AC Garage app</summary>
+/// <summary>ACGarage (Driving): rankings of an official server, names only (no Steam IDs), and the cars of any server for the AC Garage app</summary>
 [ApiController]
 [Route("/acg")]
 public class DrivingController : ControllerBase
@@ -34,14 +34,14 @@ public class DrivingController : ControllerBase
         return Ok(_driving.Laps(limit));
     }
 
-    /// <summary>The cars players can take, by class and police, the classes on sale and whether the server is official</summary>
+    /// <summary>
+    /// The cars players can take, by class and police, the classes on sale and whether the server is official. On every
+    /// server: the app's server browser shows the cars of community servers too (no classes or police there)
+    /// </summary>
     [HttpGet("cars")]
     public ActionResult<CarsInfo> GetCars()
     {
-        if (!_driving.Enabled) return NotFound();
-        var p = _driving.Params;
         var slots = _entryCarManager.EntryCars.Where(c => c.AiMode != AiMode.Fixed).Select(c => new CarSlot(c.Model, c.Tier, c.IsPoliceSlot));
-        return Ok(new CarsInfo(p.Online.Kind, p.Tiers.Select(t => new TierRow(t.Id, t.Price)).ToList(), CarSlots.Group(slots, p.Tiers),
-            p.Ranking.IsOfficial ? new OnlineServer(true, p.Ranking.ServerId) : null));
+        return Ok(CarSlots.Info(_driving.Params, slots));
     }
 }

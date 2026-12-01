@@ -8,8 +8,10 @@ namespace AssettoServer.Server.Configuration;
 [UsedImplicitly(ImplicitUseKindFlags.Assign, ImplicitUseTargetFlags.WithMembers)]
 public class DrivingParams
 {
-    [YamlMember(Description = "Keep driver points, money, licence colours and best laps of the players (DataFolder/driving.json)")]
+    [YamlMember(Description = "Official servers only (Driving.Ranking complete, UseSteamAuth on): driver points, money, licence colours, best laps, car classes and the police (DataFolder/driving.json)")]
     public bool Enabled { get; set; } = false;
+    /// <summary>Driving runs: only on an official server. AI driver types other than police work everywhere</summary>
+    [YamlIgnore] public bool IsActive => Enabled && Ranking.IsOfficial;
     [YamlMember(Description = "Folder of driving.json, relative to the working directory")]
     public string DataFolder { get; set; } = "acg-data";
     [YamlMember(Description = "Language of the chat messages and the HUD: ja or en")]
@@ -38,7 +40,7 @@ public class DrivingParams
     public float GoldCleanDays { get; set; } = 7;
     [YamlMember(Description = "Points never go below this")]
     public int MinPoints { get; set; } = -9999;
-    [YamlMember(Description = "Car classes of the entry list (ACG_TIER), lowest first. A player drives the classes bought and the ones below; price 0 = free. Bought in game with /buy <class>, on official servers in the AC Garage app (the same classes as ACGarage Online)")]
+    [YamlMember(Description = "Car classes of the entry list (ACG_TIER), lowest first, the same as ACGarage Online's: a player drives the classes bought in the AC Garage app and the ones below; price 0 = free. Official servers only; elsewhere every slot is open")]
     public List<TierParams> Tiers { get; set; } =
     [
         new() { Id = "C", Price = 0 },
@@ -78,7 +80,7 @@ public class RankingParams
 [UsedImplicitly(ImplicitUseKindFlags.Assign, ImplicitUseTargetFlags.WithMembers)]
 public class OnlineParams
 {
-    [YamlMember(Description = "List this server in the AC Garage app's server browser: a heartbeat a minute to Driving.Ranking.Url (signed by official servers). Needs Driving.Enabled")]
+    [YamlMember(Description = "List this server in the AC Garage app's server browser: a heartbeat a minute to Driving.Ranking.Url (signed by official servers)")]
     public bool Public { get; set; } = false;
     [YamlMember(Description = "What the server is for in the server browser: driving, timeattack or other")]
     public string Kind { get; set; } = "driving";
@@ -98,7 +100,7 @@ public class TierParams
 [UsedImplicitly(ImplicitUseKindFlags.Assign, ImplicitUseTargetFlags.WithMembers)]
 public class PoliceParams
 {
-    [YamlMember(Description = "AI cars of the driver type 'police' (AI_DRIVER_TYPES=police) stop players driving above SpeedCapKph. Needs Driving.Enabled")]
+    [YamlMember(Description = "AI cars of the driver type 'police' (AI_DRIVER_TYPES=police) stop players driving above SpeedCapKph. Official servers only (Driving.Enabled); elsewhere they drive like normal traffic")]
     public bool Enabled { get; set; } = true;
     [YamlMember(Description = "Dangerous speed (km/h): only players above it are stopped")]
     public float SpeedCapKph { get; set; } = 180;

@@ -352,7 +352,7 @@ public class AiState
     {
         var aiParams = _configuration.Extra.AiParams;
         if (!aiParams.DriverTypes.Enabled || !AccEnabled || !aiParams.LaneChanges.Enabled) return AiDriverType.Normal;
-        return AiDriverTypes.Pick(EntryCar.DriverTypes, aiParams.DriverTypes, Random.Shared.NextSingle());
+        return AiDriverTypes.Effective(AiDriverTypes.Pick(EntryCar.DriverTypes, aiParams.DriverTypes, Random.Shared.NextSingle()), _policeService.Enabled);
     }
 
     private bool AccEnabled => _configuration.Extra.AiParams.FollowingModel == AiFollowingModel.Acc;

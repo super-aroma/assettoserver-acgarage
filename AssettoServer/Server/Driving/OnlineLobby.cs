@@ -43,12 +43,13 @@ public sealed class OnlineLobby : BackgroundService
         _params = configuration.Extra.Driving;
     }
 
-    private bool Enabled => _params.Enabled && _params.Online.Public && !string.IsNullOrWhiteSpace(_params.Ranking.Url);
+    // Any ACGarage-edition server may be listed; only an official one (driving on, DrivingParams.IsActive) signs
+    private bool Enabled => _params.Online.Public && !string.IsNullOrWhiteSpace(_params.Ranking.Url);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         if (!Enabled) return;
-        bool official = _params.Ranking.IsOfficial;
+        bool official = _params.IsActive;
         Log.Information("Driving: listing the server in the ACGarage Online server browser at {Url}{Official}", _params.Ranking.Url,
             official ? $" as the official server {_params.Ranking.ServerId}" : "");
         var features = Features();

@@ -52,8 +52,8 @@ public sealed class DrivingHud
     public DrivingHud(ACServerConfiguration configuration, CSPServerScriptProvider scriptProvider, CSPClientMessageTypeManager messageTypes, EntryCarManager entryCarManager)
     {
         var driving = configuration.Extra.Driving;
-        Available = driving.Enabled && driving.Hud && configuration.Extra.EnableClientMessages;
-        if (driving.Enabled && driving.Hud && !configuration.Extra.EnableClientMessages)
+        Available = driving.IsActive && driving.Hud && configuration.Extra.EnableClientMessages;
+        if (driving.IsActive && driving.Hud && !configuration.Extra.EnableClientMessages)
             Log.Information("Driving: the HUD needs EnableClientMessages, players get chat messages only");
         if (!Available) return;
 

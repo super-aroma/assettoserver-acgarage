@@ -23,6 +23,7 @@ public sealed class RankingUploader : BackgroundService
     private readonly DrivingService _driving;
     private readonly RankingParams _params;
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(20) };
+    private bool _moneyWarned;
 
     public RankingUploader(DrivingService driving, ACServerConfiguration configuration)
     {
@@ -30,7 +31,7 @@ public sealed class RankingUploader : BackgroundService
         _params = configuration.Extra.Driving.Ranking;
     }
 
-    private bool Enabled => _driving.Enabled && _params.IsOfficial;
+    private bool Enabled => _driving.Enabled;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -87,9 +88,17 @@ public sealed class RankingUploader : BackgroundService
                 return false;
             }
 
-            _driving.AcknowledgeRankingChanges(taken.Drivers, taken.Laps, taken.Money);
-            Log.Debug("Driving: reported {Drivers} drivers, {Laps} laps and {Money} money entries", taken.Report.Drivers.Count, taken.Report.Laps.Count, taken.Money.Length);
-            return taken.Drivers.Length + taken.Laps.Length >= ItemsPerReport || taken.Money.Length >= ItemsPerReport;
+            // A ranking server that doesn't take money entries yet: drivers and laps are done, the money entries stay pending as they were
+            bool moneyTaken = taken.Money.Length == 0 || RankingProtocol.ReportTookMoney(await response.Content.ReadAsStringAsync(token));
+            _driving.AcknowledgeRankingChanges(taken.Drivers, taken.Laps, taken.Money, moneyTaken);
+            if (!moneyTaken && !_moneyWarned)
+            {
+                _moneyWarned = true;
+                Log.Warning("Driving: the ranking server does not take money entries yet, they stay pending until it does");
+            }
+
+            Log.Debug("Driving: reported {Drivers} drivers, {Laps} laps and {Money} money entries", taken.Report.Drivers.Count, taken.Report.Laps.Count, moneyTaken ? taken.Money.Length : 0);
+            return taken.Drivers.Length + taken.Laps.Length >= ItemsPerReport || (moneyTaken && taken.Money.Length >= ItemsPerReport);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {

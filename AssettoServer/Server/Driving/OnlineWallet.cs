@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net.Http;
+using System.Threading;
 using System.Threading.Tasks;
 using AssettoServer.Server.Configuration;
 using Serilog;
@@ -10,13 +11,33 @@ namespace AssettoServer.Server.Driving;
 
 /// <summary>
 /// The last central wallet answer of each driver (key: Steam ID), with the money entries the ranking server took since
-/// added: an answer from before an entry was sent does not have it yet. Not thread safe: callers hold DrivingService's lock.
+/// added: an answer from before an entry was sent does not have it yet. Kept while the driver is here and
+/// <see cref="KeepMilliseconds"/> after they were last seen, at most <see cref="MaxAnswers"/> answers. Not thread safe:
+/// callers hold DrivingService's lock.
 /// </summary>
 public sealed class EntitlementCache
 {
-    private readonly Dictionary<string, (Entitlement Value, long At)> _answers = new();
+    /// <summary>An answer is dropped this long after its driver was last seen (answer, join, on the server or leaving)</summary>
+    public const long KeepMilliseconds = 10 * 60_000;
+    /// <summary>Beyond this many answers the ones seen longest ago go: many joins in a short time can't grow it without bound</summary>
+    public const int MaxAnswers = 4096;
 
-    public void Set(string driver, Entitlement value, long at) => _answers[driver] = (value, at);
+    private sealed class Answer(Entitlement value, long at)
+    {
+        public Entitlement Value { get; } = value;
+        public long At { get; } = at;
+        public long SeenAt { get; set; } = at;
+    }
+
+    private readonly Dictionary<string, Answer> _answers = new();
+
+    public int Count => _answers.Count;
+
+    public void Set(string driver, Entitlement value, long at)
+    {
+        _answers[driver] = new Answer(value, at);
+        if (_answers.Count > MaxAnswers) Evict(at);
+    }
 
     public Entitlement? Get(string driver) => _answers.TryGetValue(driver, out var answer) ? answer.Value : null;
 
@@ -24,11 +45,101 @@ public sealed class EntitlementCache
     public bool IsFresh(string driver, long now) =>
         _answers.TryGetValue(driver, out var answer) && now >= answer.At && now - answer.At < OnlineWallet.CacheMilliseconds;
 
+    /// <summary>The driver is here (or just left): the answer stays the fallback for another <see cref="KeepMilliseconds"/></summary>
+    public void Seen(string driver, long now)
+    {
+        if (_answers.TryGetValue(driver, out var answer) && now > answer.SeenAt) answer.SeenAt = now;
+    }
+
+    /// <summary>Drops the answers of drivers not seen for <see cref="KeepMilliseconds"/>, and beyond <see cref="MaxAnswers"/> the ones seen longest ago</summary>
+    public void Evict(long now)
+    {
+        foreach (var (driver, answer) in _answers)
+        {
+            if (now - answer.SeenAt >= KeepMilliseconds) _answers.Remove(driver);
+        }
+
+        if (_answers.Count <= MaxAnswers) return;
+        // Down to three quarters: not a sort at every answer while it is full
+        var oldest = _answers.OrderBy(a => a.Value.SeenAt).Take(_answers.Count - MaxAnswers * 3 / 4).Select(a => a.Key).ToList();
+        foreach (string driver in oldest) _answers.Remove(driver);
+    }
+
     public void Acknowledged(IEnumerable<(MoneyEntry Entry, long TakenAt)> entries)
     {
         foreach (var (entry, takenAt) in entries)
         {
             if (_answers.TryGetValue(entry.Driver, out var answer) && answer.At < takenAt) answer.Value.Money += entry.Delta;
+        }
+    }
+}
+
+/// <summary>
+/// Central wallet lookups of joining drivers: one at a time per driver (a second join of the same driver waits for the
+/// same answer) and at most a few at once; a lookup that can't start within the wait gets no answer (the last one
+/// known counts). Many joins in a short time never make more calls to the ranking server than that.
+/// </summary>
+public sealed class WalletLookups
+{
+    private readonly Func<string, Task<Entitlement?>> _fetch;
+    private readonly SemaphoreSlim _slots;
+    private readonly TimeSpan _wait;
+    private readonly Dictionary<string, Task<Entitlement?>> _inFlight = new();
+
+    /// <param name="fetch">The answer for a driver id, null when there is none</param>
+    public WalletLookups(Func<string, Task<Entitlement?>> fetch, int maxConcurrent, TimeSpan wait)
+    {
+        _fetch = fetch;
+        _slots = new SemaphoreSlim(maxConcurrent, maxConcurrent);
+        _wait = wait;
+    }
+
+    /// <summary>Drivers being looked up now</summary>
+    public int InFlight
+    {
+        get { lock (_inFlight) return _inFlight.Count; }
+    }
+
+    public async Task<Entitlement?> LookupAsync(string id)
+    {
+        Task<Entitlement?> task;
+        lock (_inFlight)
+        {
+            if (!_inFlight.TryGetValue(id, out task!))
+            {
+                task = Task.Run(() => RunAsync(id));
+                _inFlight[id] = task;
+            }
+        }
+
+        try
+        {
+            return await task;
+        }
+        finally
+        {
+            lock (_inFlight)
+            {
+                if (_inFlight.TryGetValue(id, out var current) && current == task) _inFlight.Remove(id);
+            }
+        }
+    }
+
+    private async Task<Entitlement?> RunAsync(string id)
+    {
+        if (!await _slots.WaitAsync(_wait))
+        {
+            Log.Debug("Driving: too many central wallet lookups at once, using the last known classes and money");
+            return null;
+        }
+
+        try
+        {
+            return await _fetch(id);
+        }
+        finally
+        {
+            _slots.Release();
         }
     }
 }
@@ -41,10 +152,14 @@ public sealed class EntitlementCache
 public sealed class OnlineWallet : IDisposable
 {
     public const long CacheMilliseconds = 60_000;
+    // Lookups to the ranking server at once, and how long a join waits for one to start
+    private const int MaxLookups = 4;
+    private static readonly TimeSpan LookupWait = TimeSpan.FromSeconds(3);
 
     private readonly DrivingService _driving;
     private readonly RankingParams _params;
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(3) };
+    private readonly WalletLookups _lookups;
     // Statuses already logged: a misconfigured server would log every join otherwise
     private readonly HashSet<int> _warned = new();
 
@@ -52,22 +167,21 @@ public sealed class OnlineWallet : IDisposable
     {
         _driving = driving;
         _params = configuration.Extra.Driving.Ranking;
+        _lookups = new WalletLookups(FetchOneAsync, MaxLookups, LookupWait);
     }
 
-    /// <summary>The local record of the driver gets the classes and money of the central wallet. Never throws</summary>
+    /// <summary>
+    /// The local record of the driver gets the classes and money of the central wallet. Never throws. Only for a Steam ID
+    /// Steam has verified (DrivingSlotFilter)
+    /// </summary>
     public async Task RefreshAsync(ulong guid, string name)
     {
-        if (!_driving.Enabled || !_params.IsOfficial) return;
+        if (!_driving.Enabled) return;
         try
         {
             Entitlement? answer = null;
             if (!_driving.HasFreshEntitlements(guid, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()))
-            {
-                string id = RankingProtocol.DriverId(_params.Salt, guid);
-                var answers = await FetchAsync([id]);
-                if (answers != null && !answers.TryGetValue(id, out answer))
-                    Log.Debug("Driving: the central wallet did not answer for a driver");
-            }
+                answer = await _lookups.LookupAsync(RankingProtocol.DriverId(_params.Salt, guid));
 
             _driving.ApplyEntitlements(guid, name, answer, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         }
@@ -75,6 +189,15 @@ public sealed class OnlineWallet : IDisposable
         {
             Log.Error(ex, "Driving: could not read the central wallet of {Name}", name);
         }
+    }
+
+    /// <summary>One driver's classes and money, null when the ranking server could not be asked or did not answer for them</summary>
+    private async Task<Entitlement?> FetchOneAsync(string id)
+    {
+        var answers = await FetchAsync([id]);
+        if (answers == null) return null;
+        if (!answers.TryGetValue(id, out var answer)) Log.Debug("Driving: the central wallet did not answer for a driver");
+        return answer;
     }
 
     /// <summary>Classes and money by driver id, null when the ranking server could not be asked</summary>

@@ -118,6 +118,23 @@ public static class RankingProtocol
 
     public static Uri EntitlementsUri(string url, IEnumerable<string> ids) => new(url.TrimEnd('/') + "/v1/entitlements?ids=" + string.Join(',', ids));
 
+    /// <summary>
+    /// The 200 answer of POST /v1/report, {"ok", "drivers", "laps", "skipped", "money"}, has "money" (a count) only when
+    /// the ranking server took the money entries: one that doesn't know them yet leaves it out
+    /// </summary>
+    public static bool ReportTookMoney(string reply)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(reply);
+            return doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("money", out var money) && money.ValueKind == JsonValueKind.Number;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>The answer of GET /v1/entitlements: {"<driver id>": {"tiers": [...], "money": n}}, null when it is none</summary>
     public static Dictionary<string, Entitlement>? ParseEntitlements(string json)
     {
