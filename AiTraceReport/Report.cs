@@ -205,7 +205,13 @@ public static class Report
         {
             var jerk = trace.LaneChanges.Where(l => l.DriverType == "jerk").ToList();
             w.WriteLine($"   jerk: flashed or honked {trace.JerkSignals} times, passed on the slow lane side {jerk.Count(l => l.Direction == trace.SlowLaneDirection && l.HeldSeconds > 0)}, cut in {jerk.Count(l => l.CutIn)}");
-            w.WriteLine($"         harassment planned: {Counts(trace.HarassPlans)}; done: {Counts(trace.Harassments)}");
+            if (trace.HarassPlans.Count > 0 || trace.Harassments.Count > 0)
+                w.WriteLine($"         harassment planned: {Counts(trace.HarassPlans)}; done: {Counts(trace.Harassments)}");
+            if (trace.JerkPasses.Count > 0 || trace.JerkShows.Count > 0)
+            {
+                w.WriteLine($"         passes {trace.JerkPasses.Values.Sum()}, show picked: {Counts(trace.JerkPasses)}; ended: {Counts(trace.JerkPassEnds)}");
+                w.WriteLine($"         shows done: {Counts(trace.JerkShows)}  (done = cut back in front of the car, back = behind it again)");
+            }
         }
     }
 
