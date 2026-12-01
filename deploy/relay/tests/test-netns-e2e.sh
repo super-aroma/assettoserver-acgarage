@@ -282,7 +282,7 @@ run_case() {  # run_case MODE TUNNEL
     fi
 
     if [[ $tunnel == wireguard && $mode == full ]]; then
-        # The 05:00 router reboot: the home line drops and comes back with a new public
+        # A router reboot: the home line drops and comes back with a new public
         # address. Nothing at home sends traffic on purpose: only PersistentKeepalive = 25
         # may bring the tunnel back (the VPS learns the new endpoint from it).
         local secs

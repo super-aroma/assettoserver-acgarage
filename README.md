@@ -1,6 +1,21 @@
-# AssettoServer — Living AI Traffic (fork of 0.0.54)
+# AssettoServer — ACGarage edition
 
-English | [Русский](README.ru.md)
+English | [Русский](README.ru.md) (DaDoro's fork only)
+
+The AssettoServer of the ACGarage Shutoko servers. It is [DaDoro's Living AI Traffic fork](https://github.com/DaDoro/AssettoServer) (commit `db9b8be`, 2026-10-22) of [AssettoServer](https://github.com/compujuckel/AssettoServer) 0.0.54 with the changes below. DaDoro's AI traffic is kept as it is; the sections marked (ACGarage) describe the additions.
+
+## Changes by ACGarage
+
+Modified by ACGarage since 2026-11-30. Every change is in the git history after `db9b8be`; in short:
+
+- **AI cars yield to players** ([details](#yielding-to-players-acgarage)): an AI car in the passing lane with a player close behind speeds up a little and moves over one lane, indicating first.
+- **AiTraceReport** (`utils/AiTraceReport.exe`): a summary of an `--ai-trace` recording for checking the yielding.
+- **Public server without port forwarding** ([details](#public-server-without-port-forwarding-acgarage)): a VPS + WireGuard relay kit in `deploy/relay/`, with setup scripts and tests.
+- **CI**: tests on every pull request and a Windows build of every push to `main`.
+
+Questions about these changes go to the issues of this repository, not to DaDoro or the AssettoServer team.
+
+## Living AI Traffic (DaDoro's fork)
 
 A fork of [AssettoServer](https://github.com/compujuckel/AssettoServer) 0.0.54 with rewritten AI traffic. The goal is traffic that feels alive rather than cars on rails: gaps open and close, lanes move at different speeds, cars change lanes and merge. It is made for weaving through dense highway traffic and is tested on Shutoko Revival Project (SRP).
 
@@ -18,7 +33,9 @@ Everything outside AI traffic is AssettoServer 0.0.54: the same configs and the 
 
 ## Installation
 
-Download `assetto-server-win-x64.zip` from [Releases](../../releases) and set it up like AssettoServer 0.0.54, see the [AssettoServer documentation](https://assettoserver.org/). To switch an existing 0.0.54 server, replace its server executable with the one from the release. Configs stay the same.
+There are no releases of this edition yet. A Windows build of every push to `main` is on GitHub: Actions → **Test** → the newest run on `main` → artifact `assetto-server-win-x64` (kept for 14 days, needs a GitHub login). You can also build it yourself, see [Building from source](#building-from-source).
+
+Set it up like AssettoServer 0.0.54, see the [AssettoServer documentation](https://assettoserver.org/). To switch an existing 0.0.54 server, replace its server executable with `AssettoServer.exe` of the build. Configs stay the same.
 
 ## Configuration
 
@@ -88,7 +105,7 @@ The result is in `out-win-x64/`.
 
 Based on AssettoServer by Niewiarowski and compujuckel. Please don't ask the AssettoServer team for help with this fork's traffic.
 
-AssettoServer is licensed under the GNU Affero General Public License v3.0, see [LICENSE](LICENSE) for more info. The changes of this fork are under the same license.  
+AssettoServer is licensed under the GNU Affero General Public License v3.0, see [LICENSE](LICENSE) for more info. The changes of this fork are under the same license, and so are the changes by ACGarage.  
 Additionally, you must preserve the legal notices and author attributions present in the server.
 
 ```

@@ -12,8 +12,9 @@ Registers the task \ACGarage\<TaskName>. The task runs a small supervisor loop
      not retry if that fails;
   2. starts AssettoServer.exe in -ServerDir (with -ServerArgs);
   3. restarts it 15 s after it exits or crashes;
-  4. restarts it every day at -DailyRestartTime (default 05:10, after the router's
-     05:00 reboot), so it re-registers to the lobby with a fresh connection.
+  4. restarts it every day at -DailyRestartTime (default 05:10; if the router reboots
+     at a fixed time, pick a time a little after it), so it re-registers to the lobby
+     with a fresh connection.
 Log: <ServerDir>\acgarage-runner-<TaskName>.log
 
 Two servers on one PC: run this twice with different -TaskName (and -ServerDir or
