@@ -223,6 +223,55 @@ public class DrivingTests
     }
 
     [Test]
+    public void Tiers_BoughtClassOpensItAndTheOnesBelow()
+    {
+        var tiers = P.Tiers;
+        var r = new DriverRecord { Money = 60_000 };
+        Assert.That(TierRules.HasAccess(r, tiers, null), Is.True, "slot without a class");
+        Assert.That(TierRules.HasAccess(r, tiers, "x"), Is.True, "unknown class: open");
+        Assert.That(TierRules.HasAccess(r, tiers, "c"), Is.True, "free class, any case");
+        Assert.That(TierRules.HasAccess(r, tiers, "B"), Is.False);
+        Assert.That(TierRules.HasAccess(null, tiers, "B"), Is.False, "first visit");
+
+        Assert.That(TierRules.Buy(r, tiers, "a", out _), Is.EqualTo(BuyResult.NotEnoughMoney));
+        Assert.That(TierRules.Buy(r, tiers, "z", out _), Is.EqualTo(BuyResult.UnknownTier));
+        Assert.That(TierRules.Buy(r, tiers, "b", out var bought), Is.EqualTo(BuyResult.Bought));
+        Assert.That((bought!.Id, r.Money, r.Tiers.Single()), Is.EqualTo(("B", 10_000L, "B")));
+        Assert.That(TierRules.Buy(r, tiers, "B", out _), Is.EqualTo(BuyResult.AlreadyOwned));
+        Assert.That(TierRules.Buy(r, tiers, "C", out _), Is.EqualTo(BuyResult.AlreadyOwned), "free");
+
+        r.Tiers = ["S"];
+        Assert.That(TierRules.HasAccess(r, tiers, "A"), Is.True, "S opens A and B");
+        Assert.That(TierRules.HasAccess(r, tiers, "B"), Is.True);
+    }
+
+    [Test]
+    public void PoliceReward_DailyCapAndSameDriver()
+    {
+        var p = new PoliceParams { PlayerTicketsPerDay = 2 };
+        var police = new DriverRecord();
+        Assert.That(DrivingRules.RewardPolice(police, Now, false, p), Is.EqualTo((10, 5000L)));
+        Assert.That(DrivingRules.RewardPolice(police, Now, true, p), Is.EqualTo((0, 0L)), "same driver again");
+        Assert.That(DrivingRules.RewardPolice(police, Now, false, p), Is.EqualTo((10, 5000L)));
+        Assert.That(DrivingRules.RewardPolice(police, Now, false, p), Is.EqualTo((0, 0L)), "2 a day");
+        Assert.That(DrivingRules.RewardPolice(police, Now + DrivingRules.DayMs, false, p), Is.EqualTo((10, 5000L)), "next day");
+        Assert.That(police.PoliceTickets, Is.EqualTo(5), "every ticket counts");
+        Assert.That(police.Points, Is.EqualTo(30));
+    }
+
+    [Test]
+    public void PoliceContact_SuspendsThenKicks()
+    {
+        var police = new DriverRecord { Points = 500, Km = 100 };
+        Assert.That(DrivingRules.PoliceContact(police, Now, P), Is.False, "first contact: suspended");
+        Assert.That(police.PoliceSuspendedUntil, Is.EqualTo(Now + 15 * 60_000));
+        Assert.That(police.Points, Is.EqualTo(450));
+        Assert.That(DrivingRules.License(police, Now, P), Is.EqualTo(LicenseColor.Blue), "no longer gold");
+        Assert.That(DrivingRules.PoliceContact(police, Now + 60_000, P), Is.True, "again while suspended: kicked");
+        Assert.That(DrivingRules.PoliceContact(police, Now + 40 * 60_000, P), Is.False, "after the suspension");
+    }
+
+    [Test]
     public void DriverType_Police_IsOnlyPickedWhenItIsTheOnlyTag()
     {
         Assert.That(AiDriverTypes.Parse("police"), Is.EqualTo(new[] { AiDriverType.Police }));

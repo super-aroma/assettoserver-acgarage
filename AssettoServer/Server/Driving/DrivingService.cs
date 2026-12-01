@@ -169,6 +169,7 @@ public sealed class DrivingService : BackgroundService
             var license = DrivingRules.License(r, UnixNow, _params);
             _licenses[client.Guid] = license;
             message = Messages.Welcome(r, license);
+            if (client.EntryCar.IsPoliceSlot) message += " / " + Messages.PoliceWelcome();
         }
 
         Send(client.EntryCar, message);
@@ -179,6 +180,12 @@ public sealed class DrivingService : BackgroundService
         bool withPlayer = args.TargetCar is { AiControlled: false };
         // A contact with a car only; the walls of a highway are touched too often
         if (args.TargetCar == null) return;
+
+        if (client.EntryCar.IsPoliceSlot && args.Speed >= _params.ContactMinSpeedKph)
+        {
+            PoliceContact(client);
+            return;
+        }
 
         int penalty = DrivingRules.ContactPenalty(withPlayer, args.Speed, _params);
         if (penalty <= 0) return;
@@ -273,6 +280,113 @@ public sealed class DrivingService : BackgroundService
         if (!known || previous == license) return message;
         string change = Messages.LicenseChanged(license);
         return message == null ? change : $"{message} / {change}";
+    }
+
+    /// <summary>Player police touched a car: points taken and suspended, kicked when already suspended</summary>
+    private void PoliceContact(ACTcpClient client)
+    {
+        bool kick;
+        lock (_lock)
+        {
+            var r = Record(client);
+            r.Contacts++;
+            kick = DrivingRules.PoliceContact(r, UnixNow, _params);
+        }
+
+        if (kick)
+        {
+            Log.Information("Driving: kicked police player {Name} for repeated contacts", client.Name);
+            _ = _entryCarManager.KickAsync(client, Messages.PoliceKicked());
+        }
+        else
+        {
+            Send(client.EntryCar, Messages.PoliceSuspended(_params.Police.PoliceContactPoints, _params.Police.SuspendMinutes));
+        }
+    }
+
+    public bool IsPoliceSuspended(ulong guid)
+    {
+        lock (_lock)
+        {
+            return _data.Drivers.TryGetValue(Key(guid), out var r) && UnixNow < r.PoliceSuspendedUntil;
+        }
+    }
+
+    /// <summary>The slot is open to this player: police slots need a gold licence, classes need to be bought</summary>
+    public bool IsSlotOpenFor(EntryCar car, ulong guid) => RefusalReason(car, guid) == null;
+
+    /// <summary>Why the slot is closed to this player, null if it is open</summary>
+    public string? RefusalReason(EntryCar car, ulong guid)
+    {
+        if (!Enabled) return null;
+        lock (_lock)
+        {
+            _data.Drivers.TryGetValue(Key(guid), out var r);
+            if (car.IsPoliceSlot)
+            {
+                var license = r == null ? LicenseColor.Green : DrivingRules.License(r, UnixNow, _params);
+                if (license != LicenseColor.Gold) return Messages.PoliceLocked(license, r?.Points ?? 0);
+            }
+
+            if (!TierRules.HasAccess(r, _params.Tiers, car.Tier))
+            {
+                var tier = _params.Tiers[TierRules.Index(_params.Tiers, car.Tier)];
+                return Messages.TierLocked(tier.Id, tier.Price, r?.Money ?? 0);
+            }
+        }
+
+        return null;
+    }
+
+    private string TierListText(DriverRecord? r) =>
+        string.Join(" / ", _params.Tiers.Select(t => Messages.TierItem(t.Id, t.Price, TierRules.HasAccess(r, _params.Tiers, t.Id))));
+
+    public string Tiers(ACTcpClient client)
+    {
+        lock (_lock)
+        {
+            _data.Drivers.TryGetValue(Key(client.Guid), out var r);
+            return Messages.TierList(TierListText(r));
+        }
+    }
+
+    public string Buy(ACTcpClient client, string id)
+    {
+        lock (_lock)
+        {
+            var r = Record(client);
+            var result = TierRules.Buy(r, _params.Tiers, id, out var tier);
+            if (result == BuyResult.Bought) Log.Information("Driving: {Name} bought class {Tier} for {Price}", client.Name, tier!.Id, tier.Price);
+            return result switch
+            {
+                BuyResult.Bought => Messages.Bought(tier!.Id, tier.Price, r.Money),
+                BuyResult.AlreadyOwned => Messages.AlreadyOwned(tier!.Id),
+                BuyResult.NotEnoughMoney => Messages.NotEnoughMoney(tier!.Id, tier.Price, r.Money),
+                _ => Messages.UnknownTier(TierListText(r))
+            };
+        }
+    }
+
+    public string Stats(ACTcpClient client)
+    {
+        lock (_lock)
+        {
+            var r = Record(client);
+            return Messages.Stats(r, DrivingRules.License(r, UnixNow, _params));
+        }
+    }
+
+    /// <summary>Player police gave a ticket: its reward, with the message</summary>
+    public void RewardPolice(EntryCar police, string driverName, bool sameDriverRecently)
+    {
+        if (police.Client is not { } client) return;
+        (int Points, long Money) reward;
+        lock (_lock)
+        {
+            reward = DrivingRules.RewardPolice(Record(client), UnixNow, sameDriverRecently, _params.Police);
+        }
+
+        Send(police, Messages.PoliceTicketDone(driverName, reward.Points, reward.Money));
     }
 
     public void Send(EntryCar car, string message)

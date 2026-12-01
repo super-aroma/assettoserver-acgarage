@@ -25,6 +25,10 @@ public class EntryList
         [IniField("AI")] public AiMode AiMode { get; init; } = AiMode.None;
         /// <summary>ACGarage: driver types this AI slot may get, e.g. "reserved,normal" (AiParams.DriverTypes)</summary>
         [IniField("AI_DRIVER_TYPES")] public string? AiDriverTypes { get; init; }
+        /// <summary>ACGarage (Driving.Tiers): car class of the slot, e.g. B</summary>
+        [IniField("ACG_TIER")] public string? AcgTier { get; init; }
+        /// <summary>ACGarage: police = a player police slot (gold licence or admin)</summary>
+        [IniField("ACG_ROLE")] public string? AcgRole { get; init; }
     }
     
     public static EntryList FromFile(string path)

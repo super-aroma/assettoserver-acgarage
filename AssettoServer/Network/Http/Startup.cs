@@ -80,9 +80,11 @@ public class Startup
         builder.RegisterType<ACUdpServer>().AsSelf().SingleInstance();
         builder.RegisterType<ACServer>().AsSelf().As<IHostedService>().SingleInstance();
         builder.RegisterType<DrivingService>().AsSelf().As<IHostedService>().SingleInstance();
+        builder.RegisterType<PoliceService>().AsSelf().As<IHostedService>().SingleInstance();
         builder.RegisterType<OpenSlotFilterChain>().AsSelf().SingleInstance();
         builder.RegisterType<WhitelistSlotFilter>().As<IOpenSlotFilter>();
         builder.RegisterType<GuidSlotFilter>().As<IOpenSlotFilter>();
+        builder.RegisterType<DrivingSlotFilter>().As<IOpenSlotFilter>();
         builder.RegisterType<SignalHandler>().AsSelf().As<IHostedService>().SingleInstance();
         builder.RegisterType<UpnpService>().AsSelf().As<IAssettoServerAutostart>().SingleInstance();
         builder.RegisterType<ConfigurationSerializer>().AsSelf();

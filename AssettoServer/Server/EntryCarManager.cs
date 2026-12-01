@@ -236,6 +236,8 @@ public class EntryCarManager
             EntryCars[i].AiEnableColorChanges = driverOptions.HasFlag(DriverOptionsFlags.AllowColorChange);
             EntryCars[i].AiControlled = aiMode != AiMode.None;
             EntryCars[i].DriverTypes = AiDriverTypes.Parse(entry.AiDriverTypes);
+            EntryCars[i].Tier = string.IsNullOrWhiteSpace(entry.AcgTier) ? null : entry.AcgTier.Trim();
+            EntryCars[i].IsPoliceSlot = string.Equals(entry.AcgRole?.Trim(), "police", StringComparison.OrdinalIgnoreCase) && entry.AiMode == AiMode.None;
             EntryCars[i].NetworkDistanceSquared = MathF.Pow(_configuration.Extra.NetworkBubbleDistance, 2);
             EntryCars[i].OutsideNetworkBubbleUpdateRateMs = 1000 / _configuration.Extra.OutsideNetworkBubbleRefreshRateHz;
             if (!string.IsNullOrWhiteSpace(entry.Guid))

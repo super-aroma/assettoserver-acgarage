@@ -27,8 +27,63 @@ public sealed class DriverRecord
     public int Escapes { get; set; }
     public long FirstSeenAt { get; set; }
     public long LastSeenAt { get; set; }
-    /// <summary>Car tiers bought with money (later)</summary>
+    /// <summary>Car classes bought with money (Driving.Tiers)</summary>
     public List<string> Tiers { get; set; } = new();
+    /// <summary>Player police: tickets given, and the ones of the day for the daily cap (day = Unix day)</summary>
+    public int PoliceTickets { get; set; }
+    public long PoliceDay { get; set; }
+    public int PoliceDayTickets { get; set; }
+    /// <summary>Player police: no police powers until then (Unix ms)</summary>
+    public long PoliceSuspendedUntil { get; set; }
+}
+
+public enum BuyResult
+{
+    Bought,
+    AlreadyOwned,
+    NotEnoughMoney,
+    UnknownTier
+}
+
+/// <summary>Car classes (Driving.Tiers): a player drives the classes bought and the ones below; free classes are open to all</summary>
+public static class TierRules
+{
+    public static int Index(IReadOnlyList<TierParams> tiers, string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id)) return -1;
+        for (int i = 0; i < tiers.Count; i++)
+            if (string.Equals(tiers[i].Id, id.Trim(), StringComparison.OrdinalIgnoreCase)) return i;
+        return -1;
+    }
+
+    /// <summary>Highest class bought, -1 if none</summary>
+    public static int Highest(DriverRecord? r, IReadOnlyList<TierParams> tiers)
+    {
+        int best = -1;
+        if (r == null) return best;
+        foreach (var id in r.Tiers) best = Math.Max(best, Index(tiers, id));
+        return best;
+    }
+
+    /// <summary>A slot of this class is open to the player. A slot without a class, or with a class not in the list, is open to all</summary>
+    public static bool HasAccess(DriverRecord? r, IReadOnlyList<TierParams> tiers, string? tier)
+    {
+        int index = Index(tiers, tier);
+        if (index < 0 || tiers[index].Price <= 0) return true;
+        return Highest(r, tiers) >= index;
+    }
+
+    public static BuyResult Buy(DriverRecord r, IReadOnlyList<TierParams> tiers, string id, out TierParams? tier)
+    {
+        int index = Index(tiers, id);
+        tier = index >= 0 ? tiers[index] : null;
+        if (tier == null) return BuyResult.UnknownTier;
+        if (HasAccess(r, tiers, tier.Id)) return BuyResult.AlreadyOwned;
+        if (r.Money < tier.Price) return BuyResult.NotEnoughMoney;
+        r.Money -= tier.Price;
+        r.Tiers.Add(tier.Id);
+        return BuyResult.Bought;
+    }
 }
 
 /// <summary>Best valid lap of one player with one car on one track</summary>
@@ -110,6 +165,37 @@ public static class DrivingRules
     /// <summary>The player is in the lane on the slow side or beyond it (shoulder), from its distance towards the slow side from that lane's centre</summary>
     public static bool IsPullOverPlace(bool singleLane, float lateralTowardsSlowSide, float laneWidth) =>
         singleLane || lateralTowardsSlowSide >= -laneWidth / 2;
+
+    /// <summary>
+    /// Reward of a player police for a ticket: none when the daily cap is reached or the same driver was rewarded within
+    /// SameDriverRewardMinutes (<paramref name="sameDriverRecently"/>). Counts the ticket either way
+    /// </summary>
+    public static (int Points, long Money) RewardPolice(DriverRecord police, long now, bool sameDriverRecently, PoliceParams p)
+    {
+        long day = now / DayMs;
+        if (police.PoliceDay != day)
+        {
+            police.PoliceDay = day;
+            police.PoliceDayTickets = 0;
+        }
+
+        police.PoliceTickets++;
+        if (sameDriverRecently || police.PoliceDayTickets >= p.PlayerTicketsPerDay) return (0, 0);
+
+        police.PoliceDayTickets++;
+        police.Points += p.PlayerTicketPoints;
+        police.Money += p.PlayerTicketMoney;
+        return (p.PlayerTicketPoints, p.PlayerTicketMoney);
+    }
+
+    /// <summary>A player police touched a car: points taken and suspended; already suspended means kicked (true)</summary>
+    public static bool PoliceContact(DriverRecord police, long now, DrivingParams p)
+    {
+        bool wasSuspended = now < police.PoliceSuspendedUntil;
+        Penalize(police, p.Police.PoliceContactPoints, 0, now, true, p);
+        police.PoliceSuspendedUntil = now + (long)(p.Police.SuspendMinutes * 60_000);
+        return wasSuspended;
+    }
 
     /// <summary>Lap time as m:ss.fff</summary>
     public static string FormatLap(uint ms) => $"{ms / 60000}:{ms / 1000 % 60:00}.{ms % 1000:000}";

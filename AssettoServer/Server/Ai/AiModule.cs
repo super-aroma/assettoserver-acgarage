@@ -1,6 +1,5 @@
 ﻿using AssettoServer.Server.Ai.Splines;
 using AssettoServer.Server.Configuration;
-using AssettoServer.Server.Driving;
 using AssettoServer.Server.OpenSlotFilters;
 using AssettoServer.Server.Plugin;
 using Autofac;
@@ -29,7 +28,6 @@ public class AiModule : Module
             builder.RegisterType<AiPlayerLanes>().AsSelf().SingleInstance();
             builder.RegisterType<AiMerges>().AsSelf().SingleInstance();
             builder.RegisterType<AiSlotFilter>().As<IOpenSlotFilter>();
-            builder.RegisterType<PoliceService>().AsSelf().As<IHostedService>().SingleInstance();
             
             if (_configuration.Extra.AiParams.HourlyTrafficDensity != null)
             {
