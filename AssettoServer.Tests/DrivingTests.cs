@@ -396,6 +396,15 @@ public class DrivingTests
     }
 
     [Test]
+    public void CloseStates_PoliceOnDutyStaysOnlyAgainstOrdinaryTraffic()
+    {
+        Assert.That(AssettoServer.Server.EntryCar.RemovesCloseState(thisOnDuty: false, otherOnDuty: false), Is.True, "two ordinary states: the usual rule");
+        Assert.That(AssettoServer.Server.EntryCar.RemovesCloseState(thisOnDuty: true, otherOnDuty: false), Is.False, "the police car on duty stays");
+        Assert.That(AssettoServer.Server.EntryCar.RemovesCloseState(thisOnDuty: false, otherOnDuty: true), Is.True, "the traffic state next to it goes");
+        Assert.That(AssettoServer.Server.EntryCar.RemovesCloseState(thisOnDuty: true, otherOnDuty: true), Is.True, "two on duty: one of them still goes");
+    }
+
+    [Test]
     public void Measurement_PlayerFallingBehindThePoliceCarIsNoProgress()
     {
         // The police car cruises faster than the speeding player behind it: the gap grows more negative, never a gain
