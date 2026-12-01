@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Numerics;
 using AssettoServer.Server.Configuration;
 
 namespace AssettoServer.Server.Driving;
@@ -37,6 +38,27 @@ public sealed class DriverRecord
     public long PoliceSuspendedUntil { get; set; }
     /// <summary>Licence colour in the last report to the ranking server ("" = never reported); it also changes with time alone</summary>
     public string ReportedLicense { get; set; } = "";
+}
+
+/// <summary>Who caused a contact between two cars, seen from one of them</summary>
+public enum ContactFault
+{
+    /// <summary>This car hit the other one</summary>
+    Striker,
+    /// <summary>The other car hit this one</summary>
+    Struck,
+    /// <summary>Can't tell (side by side, both moving into each other, both standing)</summary>
+    Shared
+}
+
+/// <summary>How the car was braking just before a contact</summary>
+public enum Braking
+{
+    None,
+    /// <summary>Braking harder than Driving.HardBrakingMs2 (an emergency or a brake check: can't be told)</summary>
+    Hard,
+    /// <summary>A brake check on purpose (a Jerk AI driver harassing the car behind)</summary>
+    BrakeCheck
 }
 
 public enum BuyResult
@@ -116,6 +138,69 @@ public static class DrivingRules
         return (int)MathF.Round(basePoints * Math.Clamp(speedKph / 50, 1, 3));
     }
 
+    /// <summary>
+    /// Who caused a contact, from both cars' positions and velocities at the contact (horizontal plane), measured
+    /// along the road (<paramref name="roadForward"/>, the AI spline there; without it the mean of both velocities, in
+    /// which a sideways move looks the same from both cars, so side contacts are shared). One behind the other: the car
+    /// behind hit the one ahead when the gap
+    /// was closing (a rear-end; a brake check still puts it on the car behind). Side by side: the car moving sideways
+    /// towards the other hit it. Differences below <paramref name="marginMs"/> are shared.
+    /// </summary>
+    public static ContactFault Fault(Vector3 position, Vector3 velocity, Vector3 otherPosition, Vector3 otherVelocity, Vector2? roadForward = null, float marginMs = 0.5f,
+        Braking braking = Braking.None, Braking otherBraking = Braking.None)
+    {
+        var v = new Vector2(velocity.X, velocity.Z);
+        var w = new Vector2(otherVelocity.X, otherVelocity.Z);
+        var heading = v + w;
+        var offset = new Vector2(otherPosition.X - position.X, otherPosition.Z - position.Z);
+        if (heading.LengthSquared() < 1 || offset.LengthSquared() < 0.01f) return ContactFault.Shared;
+
+        var forward = Vector2.Normalize(heading);
+        if (roadForward is { } road && road.LengthSquared() > 1e-6f)
+        {
+            // The road's direction of travel, turned to the way the cars go (two-way roads)
+            forward = Vector2.Normalize(road);
+            if (Vector2.Dot(forward, heading) < 0) forward = -forward;
+        }
+        var side = new Vector2(-forward.Y, forward.X);
+        float along = Vector2.Dot(offset, forward), across = Vector2.Dot(offset, side);
+
+        if (MathF.Abs(along) >= MathF.Abs(across))
+        {
+            // One behind the other: the gap closing puts it on the car behind, unless the car ahead braked hard (shared)
+            // or on purpose (on the car ahead)
+            float closing = (Vector2.Dot(v, forward) - Vector2.Dot(w, forward)) * MathF.Sign(along);
+            if (closing <= marginMs) return ContactFault.Shared;
+            bool behind = along > 0;
+            var aheadBraking = behind ? otherBraking : braking;
+            if (aheadBraking == Braking.BrakeCheck) return behind ? ContactFault.Struck : ContactFault.Striker;
+            if (aheadBraking == Braking.Hard) return ContactFault.Shared;
+            return behind ? ContactFault.Striker : ContactFault.Struck;
+        }
+
+        // Side by side: who moves sideways towards the other
+        float towards = Vector2.Dot(v, side) * MathF.Sign(across);
+        float otherTowards = -Vector2.Dot(w, side) * MathF.Sign(across);
+        if (towards - otherTowards > marginMs) return ContactFault.Striker;
+        if (otherTowards - towards > marginMs) return ContactFault.Struck;
+        return ContactFault.Shared;
+    }
+
+    public static ContactFault Opposite(ContactFault fault) => fault switch
+    {
+        ContactFault.Striker => ContactFault.Struck,
+        ContactFault.Struck => ContactFault.Striker,
+        _ => ContactFault.Shared
+    };
+
+    /// <summary>Points for a contact by fault: all for the striker, half (rounded up) when shared, none when hit</summary>
+    public static int ContactPoints(ContactFault fault, int points) => fault switch
+    {
+        ContactFault.Striker => points,
+        ContactFault.Shared => (points + 1) / 2,
+        _ => 0
+    };
+
     /// <summary>Speeding ticket: base amounts plus the per 10 km/h amounts above SpeedCapKph</summary>
     public static (int Points, long Fine) SpeedingTicket(float speedKph, PoliceParams p)
     {
@@ -190,13 +275,17 @@ public static class DrivingRules
         return (p.PlayerTicketPoints, p.PlayerTicketMoney);
     }
 
-    /// <summary>A player police touched a car: points taken and suspended; already suspended means kicked (true)</summary>
-    public static bool PoliceContact(DriverRecord police, long now, DrivingParams p)
+    /// <summary>
+    /// A player police hit a car: points taken and no police powers for SuspendMinutes, twice as long when it was
+    /// suspended already. Returns the minutes of the suspension
+    /// </summary>
+    public static float PoliceContact(DriverRecord police, long now, DrivingParams p)
     {
         bool wasSuspended = now < police.PoliceSuspendedUntil;
         Penalize(police, p.Police.PoliceContactPoints, 0, now, true, p);
-        police.PoliceSuspendedUntil = now + (long)(p.Police.SuspendMinutes * 60_000);
-        return wasSuspended;
+        float minutes = p.Police.SuspendMinutes * (wasSuspended ? 2 : 1);
+        police.PoliceSuspendedUntil = now + (long)(minutes * 60_000);
+        return minutes;
     }
 
     /// <summary>Lap time as m:ss.fff</summary>

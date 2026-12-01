@@ -6,6 +6,8 @@ using System.Numerics;
 using System.Threading;
 using System.Threading.Tasks;
 using AssettoServer.Network.Tcp;
+using AssettoServer.Server.Ai;
+using AssettoServer.Server.Ai.Splines;
 using AssettoServer.Server.Configuration;
 using AssettoServer.Shared.Network.Packets.Shared;
 using Microsoft.Extensions.Hosting;
@@ -26,17 +28,25 @@ public sealed class DrivingService : BackgroundService
     private const int TickMilliseconds = 500;
     private const int SaveMilliseconds = 30_000;
     private const int ContactMessageMilliseconds = 5_000;
+    // A client reports a lasting contact several times: charged once per pair within this time
+    private const int ContactDedupeMilliseconds = 3_000;
+    // Two players' cars further apart than this by the server's positions didn't touch
+    private const float MaxContactDistanceMeters = 12;
 
     private readonly ACServerConfiguration _configuration;
     private readonly EntryCarManager _entryCarManager;
     private readonly SessionManager _sessionManager;
+    // The road's direction at a contact (who moved sideways into whom); null without AI
+    private readonly AiSpline? _spline;
     private readonly DrivingParams _params;
     private readonly string _path;
     private readonly object _lock = new();
     private DrivingData _data = new();
     private bool _dirty;
-    private readonly Dictionary<EntryCar, (Vector3 Position, float Speed, long Time)> _samples = new();
+    // Deceleration: m/s^2 between the last two samples (rear-ends after a hard braking are shared)
+    private readonly Dictionary<EntryCar, (Vector3 Position, float Speed, long Time, float Deceleration)> _samples = new();
     private readonly Dictionary<ulong, long> _lastContactMessage = new();
+    private readonly Dictionary<(ulong Guid, byte Other), long> _lastContact = new();
     private readonly Dictionary<ulong, LicenseColor> _licenses = new();
     // Changed since the last report to the ranking server
     private readonly HashSet<string> _changedDrivers = new();
@@ -45,8 +55,9 @@ public sealed class DrivingService : BackgroundService
     private readonly HashSet<string> _inFlightDrivers = new();
     private readonly HashSet<(string LapKey, string Id)> _inFlightLaps = new();
 
-    public DrivingService(ACServerConfiguration configuration, EntryCarManager entryCarManager, SessionManager sessionManager)
+    public DrivingService(ACServerConfiguration configuration, EntryCarManager entryCarManager, SessionManager sessionManager, IEnumerable<AiSpline> splines)
     {
+        _spline = splines.FirstOrDefault();
         _configuration = configuration;
         _entryCarManager = entryCarManager;
         _sessionManager = sessionManager;
@@ -168,6 +179,10 @@ public sealed class DrivingService : BackgroundService
         lock (_lock)
         {
             _samples.Remove(client.EntryCar);
+            foreach (var key in _lastContact.Keys)
+            {
+                if (key.Guid == client.Guid) _lastContact.Remove(key);
+            }
             if (_data.Drivers.TryGetValue(Key(client.Guid), out var r))
             {
                 r.LastSeenAt = UnixNow;
@@ -210,19 +225,87 @@ public sealed class DrivingService : BackgroundService
         Send(client.EntryCar, message);
     }
 
+    /// <summary>
+    /// A contact with a car (walls are touched too often on a highway and don't count). Only the car that caused it
+    /// is charged (DrivingRules.Fault): the striker in full, both halves when it can't be told, nobody for being hit.
+    /// A report only ever charges the player who sent it: a made-up report can't cost anyone else anything. Between
+    /// two players, both clients report the contact and each one is charged from its own report.
+    /// </summary>
     private void OnCollision(ACTcpClient client, CollisionEventArgs args)
     {
-        bool withPlayer = args.TargetCar is { AiControlled: false };
-        // A contact with a car only; the walls of a highway are touched too often
-        if (args.TargetCar == null) return;
+        if (args.TargetCar is not { } target || args.Speed < _params.ContactMinSpeedKph) return;
 
-        if (client.EntryCar.IsPoliceSlot && args.Speed >= _params.ContactMinSpeedKph)
+        var car = client.EntryCar;
+        Vector3 otherPosition, otherVelocity;
+        bool otherIsPolice;
+        Braking otherBraking;
+        ACTcpClient? otherClient = null;
+        if (target.AiControlled)
         {
-            PoliceContact(client);
+            var (ai, distanceSquared) = target.GetClosestAiState(car.Status.Position);
+            if (ai == null || distanceSquared > 25 * 25) return;
+            otherPosition = ai.Status.Position;
+            otherVelocity = ai.Status.Velocity;
+            otherIsPolice = ai.DriverType == AiDriverType.Police;
+            otherBraking = ai.IsBrakeChecking ? Braking.BrakeCheck : -ai.Acceleration >= _params.HardBrakingMs2 ? Braking.Hard : Braking.None;
+        }
+        else
+        {
+            if (target.Client is not { HasSentFirstUpdate: true } targetClient) return;
+            // The cars must be close by the server's positions too (a lagging or made-up report is ignored)
+            if (Vector3.DistanceSquared(car.Status.Position, target.Status.Position) > MaxContactDistanceMeters * MaxContactDistanceMeters) return;
+            otherClient = targetClient;
+            otherPosition = target.Status.Position;
+            otherVelocity = target.Status.Velocity;
+            otherIsPolice = target.IsPoliceSlot;
+            otherBraking = PlayerBraking(target);
+        }
+
+        var fault = DrivingRules.Fault(car.Status.Position, car.Status.Velocity, otherPosition, otherVelocity, RoadForward(car.Status.Position),
+            braking: PlayerBraking(car), otherBraking: otherBraking);
+        Charge(client, target.SessionId, fault, args.Speed, otherClient != null, otherIsPolice);
+    }
+
+    /// <summary>A player braking harder than HardBrakingMs2 in the last samples (a brake check can't be told from an emergency)</summary>
+    private Braking PlayerBraking(EntryCar car)
+    {
+        lock (_lock)
+        {
+            return _samples.TryGetValue(car, out var sample) && sample.Deceleration >= _params.HardBrakingMs2 ? Braking.Hard : Braking.None;
+        }
+    }
+
+    /// <summary>Direction of the AI spline nearest to the position, null without AI or off the road</summary>
+    private Vector2? RoadForward(Vector3 position)
+    {
+        if (_spline == null) return null;
+        var (pointId, distanceSquared) = _spline.WorldToSpline(position);
+        if (pointId < 0 || distanceSquared > 15 * 15) return null;
+        var forward = _spline.Operations.GetForwardVector(pointId);
+        return new Vector2(forward.X, forward.Z);
+    }
+
+    private void Charge(ACTcpClient client, byte otherSessionId, ContactFault fault, float speedKph, bool withPlayer, bool otherIsPolice)
+    {
+        long now = UnixNow;
+        lock (_lock)
+        {
+            var key = (client.Guid, otherSessionId);
+            if (_lastContact.TryGetValue(key, out long charged) && now - charged < ContactDedupeMilliseconds) return;
+            _lastContact[key] = now;
+        }
+
+        if (fault == ContactFault.Struck) return;
+
+        // Police players lose their powers only for hitting someone themselves
+        if (client.EntryCar.IsPoliceSlot)
+        {
+            if (fault == ContactFault.Striker) PoliceContact(client);
             return;
         }
 
-        int penalty = DrivingRules.ContactPenalty(withPlayer, args.Speed, _params);
+        bool ram = otherIsPolice && fault == ContactFault.Striker;
+        int penalty = ram ? _params.Police.RamPolicePoints : DrivingRules.ContactPoints(fault, DrivingRules.ContactPenalty(withPlayer, speedKph, _params));
         if (penalty <= 0) return;
 
         string? message = null;
@@ -230,12 +313,12 @@ public sealed class DrivingService : BackgroundService
         {
             var r = Record(client);
             r.Contacts++;
-            long now = UnixNow;
-            DrivingRules.Penalize(r, penalty, 0, now, withPlayer, _params);
-            if (!_lastContactMessage.TryGetValue(client.Guid, out long last) || now - last >= ContactMessageMilliseconds)
+            // Hitting a player or a police car is a violation (no gold licence for a while); a shared scrape is not
+            DrivingRules.Penalize(r, penalty, 0, now, fault == ContactFault.Striker && (withPlayer || otherIsPolice), _params);
+            if (ram || !_lastContactMessage.TryGetValue(client.Guid, out long last) || now - last >= ContactMessageMilliseconds)
             {
                 _lastContactMessage[client.Guid] = now;
-                message = Messages.Contact(penalty, r.Points);
+                message = ram ? Messages.RamPolice(penalty, r.Points) : Messages.Contact(penalty, r.Points);
             }
             message = AppendLicenseChange(client.Guid, r, message);
         }
@@ -300,7 +383,10 @@ public sealed class DrivingService : BackgroundService
                     }
                 }
 
-                _samples[car] = (position, speed, now);
+                float deceleration = 0;
+                if (_samples.TryGetValue(car, out var previous) && now - previous.Time is > 200 and < 1500)
+                    deceleration = (previous.Speed - speed) / ((now - previous.Time) / 1000.0f);
+                _samples[car] = (position, speed, now, deceleration);
             }
 
             if (message != null) Send(car, message);
@@ -318,26 +404,19 @@ public sealed class DrivingService : BackgroundService
         return message == null ? change : $"{message} / {change}";
     }
 
-    /// <summary>Player police touched a car: points taken and suspended, kicked when already suspended</summary>
+    /// <summary>Player police hit a car: points taken and no police powers for a while (longer when already suspended)</summary>
     private void PoliceContact(ACTcpClient client)
     {
-        bool kick;
+        float minutes;
         lock (_lock)
         {
             var r = Record(client);
             r.Contacts++;
-            kick = DrivingRules.PoliceContact(r, UnixNow, _params);
+            minutes = DrivingRules.PoliceContact(r, UnixNow, _params);
         }
 
-        if (kick)
-        {
-            Log.Information("Driving: kicked police player {Name} for repeated contacts", client.Name);
-            _ = _entryCarManager.KickAsync(client, Messages.PoliceKicked());
-        }
-        else
-        {
-            Send(client.EntryCar, Messages.PoliceSuspended(_params.Police.PoliceContactPoints, _params.Police.SuspendMinutes));
-        }
+        Log.Information("Driving: police player {Name} suspended for {Minutes} min after a contact", client.Name, minutes);
+        Send(client.EntryCar, Messages.PoliceSuspended(_params.Police.PoliceContactPoints, minutes));
     }
 
     public bool IsPoliceSuspended(ulong guid)

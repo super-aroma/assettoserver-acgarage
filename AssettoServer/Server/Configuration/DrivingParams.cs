@@ -24,6 +24,8 @@ public class DrivingParams
     public int CleanStreakMoney { get; set; } = 1000;
     [YamlMember(Description = "Contacts below this speed (km/h) don't count")]
     public float ContactMinSpeedKph { get; set; } = 20;
+    [YamlMember(Description = "A car ahead braking harder than this (m/s^2) just before a rear-end shares the fault")]
+    public float HardBrakingMs2 { get; set; } = 5;
     [YamlMember(Description = "Points taken for a contact at 50 km/h or less, up to 3 times more at 150 km/h")]
     public int ContactAiPoints { get; set; } = 10;
     public int ContactPlayerPoints { get; set; } = 20;
@@ -114,7 +116,7 @@ public class PoliceParams
     [YamlMember(Description = "Stopped behind the player: moves this far towards the shoulder (m)")]
     public float ShoulderMeters { get; set; } = 1.0f;
 
-    [YamlMember(Description = "Player police (ACG_ROLE=police slots, gold licence or admin): a player the radar flagged can be asked to stop for FlagSeconds, by flashing the headlights, honking or /stop within PlayerRequestMeters")]
+    [YamlMember(Description = "Player police (ACG_ROLE=police slots, gold licence or admin): a player the radar flagged can be asked to stop for FlagSeconds, by flashing the headlights, honking or /stop within PlayerRequestMeters. Police players are on duty (not stopped themselves) from a radio message until FlagSeconds later or the end of their stop")]
     public float FlagSeconds { get; set; } = 30;
     public float PlayerRequestMeters { get; set; } = 120;
     [YamlMember(Description = "Reward of a player police for a ticket, at most PlayerTicketsPerDay a day and once per SameDriverRewardMinutes for the same driver")]
@@ -122,7 +124,9 @@ public class PoliceParams
     public int PlayerTicketMoney { get; set; } = 5000;
     public int PlayerTicketsPerDay { get; set; } = 20;
     public float SameDriverRewardMinutes { get; set; } = 60;
-    [YamlMember(Description = "A player police touching a car: points taken and no police powers for SuspendMinutes; touching again while suspended: kicked")]
+    [YamlMember(Description = "A player police hitting a car: points taken and no police powers for SuspendMinutes, twice as long when hitting again while suspended")]
     public int PoliceContactPoints { get; set; } = 50;
     public float SuspendMinutes { get; set; } = 15;
+    [YamlMember(Description = "Hitting a police car (AI or player): points taken instead of the usual contact points")]
+    public int RamPolicePoints { get; set; } = 50;
 }

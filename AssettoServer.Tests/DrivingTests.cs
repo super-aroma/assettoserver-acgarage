@@ -1,3 +1,4 @@
+using System.Numerics;
 using AssettoServer.Server.Ai;
 using AssettoServer.Server.Configuration;
 using AssettoServer.Server.Driving;
@@ -37,6 +38,68 @@ public class DrivingTests
         Assert.That(DrivingRules.ContactPenalty(false, 100, P), Is.EqualTo(20));
         Assert.That(DrivingRules.ContactPenalty(false, 400, P), Is.EqualTo(30), "at most 3 times");
         Assert.That(DrivingRules.ContactPenalty(true, 30, P), Is.EqualTo(20), "with a player");
+    }
+
+    private static Vector3 At(float x, float z) => new(x, 0, z);
+
+    [Test]
+    public void Fault_RearEnd_TheCarBehindHitTheOneAhead()
+    {
+        // both going +Z, the one behind faster
+        var behind = (At(0, 0), At(0, 30));
+        var ahead = (At(0.3f, 5), At(0, 25));
+        Assert.That(DrivingRules.Fault(behind.Item1, behind.Item2, ahead.Item1, ahead.Item2), Is.EqualTo(ContactFault.Striker));
+        Assert.That(DrivingRules.Fault(ahead.Item1, ahead.Item2, behind.Item1, behind.Item2), Is.EqualTo(ContactFault.Struck));
+        // a brake check is still on the car behind
+        Assert.That(DrivingRules.Fault(At(0, 0), At(0, 27), At(0, 5), At(0, 20)), Is.EqualTo(ContactFault.Striker));
+        // the same speed: shared
+        Assert.That(DrivingRules.Fault(At(0, 0), At(0, 27), At(0, 5), At(0, 27.2f)), Is.EqualTo(ContactFault.Shared));
+    }
+
+    [Test]
+    public void Fault_SideBySide_TheCarMovingSidewaysHitTheOther()
+    {
+        // the road goes +Z; B half a car ahead on the right (+X), A moves right into it
+        var road = new Vector2(0, 1);
+        var a = (At(0, 0), At(1.5f, 27));
+        var b = (At(2, 1), At(0, 27));
+        Assert.That(DrivingRules.Fault(a.Item1, a.Item2, b.Item1, b.Item2, road), Is.EqualTo(ContactFault.Striker));
+        Assert.That(DrivingRules.Fault(b.Item1, b.Item2, a.Item1, a.Item2, road), Is.EqualTo(ContactFault.Struck));
+        // B moves left into A: B hit A, even though A is behind
+        Assert.That(DrivingRules.Fault(At(0, 0), At(0, 27), At(2, 1), At(-1.5f, 27), road), Is.EqualTo(ContactFault.Struck));
+        // both towards each other: shared
+        Assert.That(DrivingRules.Fault(At(0, 0), At(1, 27), At(2, 0), At(-1, 27), road), Is.EqualTo(ContactFault.Shared));
+        // the spline's direction may point the other way (it is turned to the cars' heading)
+        Assert.That(DrivingRules.Fault(a.Item1, a.Item2, b.Item1, b.Item2, -road), Is.EqualTo(ContactFault.Striker));
+        // without the road (no AI splines) a side contact can't be told: shared; a rear-end still can
+        Assert.That(DrivingRules.Fault(At(0, 0), At(3, 27), At(2, 1), At(0, 27)), Is.EqualTo(ContactFault.Shared));
+        // both standing
+        Assert.That(DrivingRules.Fault(At(0, 0), At(0, 0), At(2, 0), At(0, 0), road), Is.EqualTo(ContactFault.Shared));
+    }
+
+    [Test]
+    public void Fault_RearEndAfterHardBraking()
+    {
+        var behind = (At(0, 0), At(0, 27));
+        var ahead = (At(0, 5), At(0, 15));
+        // the car ahead braked hard (emergency or brake check, can't be told): shared
+        Assert.That(DrivingRules.Fault(behind.Item1, behind.Item2, ahead.Item1, ahead.Item2, otherBraking: Braking.Hard), Is.EqualTo(ContactFault.Shared));
+        Assert.That(DrivingRules.Fault(ahead.Item1, ahead.Item2, behind.Item1, behind.Item2, braking: Braking.Hard), Is.EqualTo(ContactFault.Shared));
+        // a brake check on purpose (Jerk AI): on the car ahead
+        Assert.That(DrivingRules.Fault(behind.Item1, behind.Item2, ahead.Item1, ahead.Item2, otherBraking: Braking.BrakeCheck), Is.EqualTo(ContactFault.Struck));
+        Assert.That(DrivingRules.Fault(ahead.Item1, ahead.Item2, behind.Item1, behind.Item2, braking: Braking.BrakeCheck), Is.EqualTo(ContactFault.Striker));
+        // the car behind braking hard doesn't help it
+        Assert.That(DrivingRules.Fault(behind.Item1, behind.Item2, ahead.Item1, ahead.Item2, braking: Braking.Hard), Is.EqualTo(ContactFault.Striker));
+    }
+
+    [Test]
+    public void ContactPoints_ByFault()
+    {
+        Assert.That(DrivingRules.ContactPoints(ContactFault.Striker, 20), Is.EqualTo(20));
+        Assert.That(DrivingRules.ContactPoints(ContactFault.Shared, 15), Is.EqualTo(8));
+        Assert.That(DrivingRules.ContactPoints(ContactFault.Struck, 20), Is.EqualTo(0));
+        Assert.That(DrivingRules.Opposite(ContactFault.Striker), Is.EqualTo(ContactFault.Struck));
+        Assert.That(DrivingRules.Opposite(ContactFault.Shared), Is.EqualTo(ContactFault.Shared));
     }
 
     [Test]
@@ -266,15 +329,16 @@ public class DrivingTests
     }
 
     [Test]
-    public void PoliceContact_SuspendsThenKicks()
+    public void PoliceContact_SuspendsLongerWhenAlreadySuspended()
     {
         var police = new DriverRecord { Points = 500, Km = 100 };
-        Assert.That(DrivingRules.PoliceContact(police, Now, P), Is.False, "first contact: suspended");
+        Assert.That(DrivingRules.PoliceContact(police, Now, P), Is.EqualTo(15), "first contact: 15 min");
         Assert.That(police.PoliceSuspendedUntil, Is.EqualTo(Now + 15 * 60_000));
         Assert.That(police.Points, Is.EqualTo(450));
         Assert.That(DrivingRules.License(police, Now, P), Is.EqualTo(LicenseColor.Blue), "no longer gold");
-        Assert.That(DrivingRules.PoliceContact(police, Now + 60_000, P), Is.True, "again while suspended: kicked");
-        Assert.That(DrivingRules.PoliceContact(police, Now + 40 * 60_000, P), Is.False, "after the suspension");
+        Assert.That(DrivingRules.PoliceContact(police, Now + 60_000, P), Is.EqualTo(30), "again while suspended: twice as long, no kick");
+        Assert.That(police.PoliceSuspendedUntil, Is.EqualTo(Now + 60_000 + 30 * 60_000));
+        Assert.That(DrivingRules.PoliceContact(police, Now + 40 * 60_000, P), Is.EqualTo(15), "after the suspension");
     }
 
     [Test]

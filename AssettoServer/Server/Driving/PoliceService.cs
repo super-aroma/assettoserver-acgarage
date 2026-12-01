@@ -22,7 +22,8 @@ public readonly record struct PoliceAssignment(EntryCar Target, PursuitPhase Pha
 /// - AI police (driver type police) ask at once and drive by themselves (AiState).
 /// - Player police (ACG_ROLE=police slots, gold licence) only get the radar: a flagged player can be asked to stop by
 ///   flashing the headlights, honking or /stop. They can't stop anyone the radar didn't flag, and lose their powers
-///   for a while when they touch a car (DrivingService).
+///   for a while when they hit a car (DrivingService). They are not stopped themselves while on duty (a radio message
+///   in the last FlagSeconds, or a stop of their own); off duty other police stop them like anyone else.
 /// </summary>
 public sealed class PoliceService : BackgroundService
 {
@@ -61,6 +62,8 @@ public sealed class PoliceService : BackgroundService
     private readonly Dictionary<EntryCar, Flag> _flags = new();
     private readonly Dictionary<EntryCar, AiSignalDetector> _signals = new();
     private readonly Dictionary<(ulong Police, ulong Driver), long> _rewardedAt = new();
+    // Police players on duty (not stopped themselves): until then, from a radio message about a flagged player
+    private readonly Dictionary<EntryCar, long> _onDutyUntil = new();
     private readonly List<AiState> _police = new();
     private readonly List<EntryCar> _policePlayers = new();
     private readonly List<Pursuit> _pursuits = new();
@@ -267,8 +270,8 @@ public sealed class PoliceService : BackgroundService
         foreach (var car in _entryCarManager.EntryCars)
         {
             var client = car.Client;
-            // Police players are not stopped
-            if (car.AiControlled || car.IsPoliceSlot || client is not { HasSentFirstUpdate: true }) continue;
+            // Police players on duty are not stopped; off duty they are like anyone else
+            if (car.AiControlled || client is not { HasSentFirstUpdate: true } || (car.IsPoliceSlot && IsOnDuty(car, now))) continue;
 
             lock (_lock)
             {
@@ -295,7 +298,7 @@ public sealed class PoliceService : BackgroundService
                 }
             }
 
-            bool playerPoliceNear = _policePlayers.Any(p => Vector3.DistanceSquared(p.Status.Position, car.Status.Position) < radarSquared);
+            bool playerPoliceNear = _policePlayers.Any(p => p != car && Vector3.DistanceSquared(p.Status.Position, car.Status.Position) < radarSquared);
 
             ref var watch = ref CollectionsMarshal.GetValueRefOrAddDefault(_watches, car, out _);
             if (!watch.Update(now, velocity.Length() * 3.6f, nearest != null || playerPoliceNear, _params)) continue;
@@ -320,8 +323,9 @@ public sealed class PoliceService : BackgroundService
             if (known) continue;
             foreach (var police in _policePlayers)
             {
-                if (Vector3.DistanceSquared(police.Status.Position, car.Status.Position) < radarSquared)
-                    _driving.Send(police, _driving.Messages.Flagged(name, kph));
+                if (police == car || Vector3.DistanceSquared(police.Status.Position, car.Status.Position) >= radarSquared) continue;
+                _driving.Send(police, _driving.Messages.Flagged(name, kph));
+                _onDutyUntil[police] = now + (long)(_params.FlagSeconds * 1000);
             }
         }
 
@@ -337,6 +341,15 @@ public sealed class PoliceService : BackgroundService
                 if (now >= flag.Until || car.Client?.Guid != flag.Guid) _flags.Remove(car);
             }
         }
+    }
+
+    /// <summary>A police player answering a radio message or making a stop</summary>
+    private bool IsOnDuty(EntryCar police, long now)
+    {
+        if (IsBusy(police)) return true;
+        if (_onDutyUntil.TryGetValue(police, out long until) && now < until) return true;
+        _onDutyUntil.Remove(police);
+        return false;
     }
 
     /// <summary>Police players: a headlight flash or the horn asks the nearest flagged player ahead to stop</summary>
@@ -378,7 +391,7 @@ public sealed class PoliceService : BackgroundService
             Flag bestFlag = default;
             foreach (var (car, flag) in _flags.ToArray())
             {
-                if (now >= flag.Until || car.Client?.Guid != flag.Guid) continue;
+                if (car == police || now >= flag.Until || car.Client?.Guid != flag.Guid) continue;
                 lock (_lock)
                 {
                     if (_byTarget.ContainsKey(car)) continue;
