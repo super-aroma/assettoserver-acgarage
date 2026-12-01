@@ -148,7 +148,8 @@ public partial class EntryCar
             for (var i = 0; i < _aiStates.Count; i++)
             {
                 var aiState = _aiStates[i];
-                if (!aiState.Initialized) continue;
+                // A police car measuring or stopping a player stays: the other state close to it goes
+                if (!aiState.Initialized || aiState.IsOnDuty) continue;
 
                 for (var j = 0; j < _aiStates.Count; j++)
                 {

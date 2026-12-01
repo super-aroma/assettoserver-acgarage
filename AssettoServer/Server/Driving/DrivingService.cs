@@ -703,7 +703,7 @@ public sealed class DrivingService : BackgroundService
             DrivingRules.Penalize(r, points, fine, UnixNow, true, _params);
             ToWallet(Key(client.Guid), -fine, MoneyReasons.Ticket);
             change = UpdateLicense(client.Guid, r);
-            message = WithLicenseChange(Messages.Ticket(speedKph, points, fine, r.Points), change)!;
+            message = WithLicenseChange(Messages.Ticket(speedKph, _params.Police.SpeedCapKph, points, fine, r.Points), change)!;
         }
 
         Notify(car, DrivingNotice.Ticket, message, HudPackets.Toast(HudToastKind.Ticket, points, fine, value: (long)MathF.Round(_params.Police.SpeedCapKph),

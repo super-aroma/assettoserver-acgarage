@@ -70,7 +70,7 @@ public enum HudToastKind : byte
     LapBest = 4,
     /// <summary>License, LicenseBefore</summary>
     License = 5,
-    /// <summary>Ticket card: Points taken, Money = fine, Speed, Value = speed cap, License, LicenseBefore</summary>
+    /// <summary>Ticket card: Points taken, Money = fine, Speed = measured speed, Value = speed cap, License, LicenseBefore</summary>
     Ticket = 6,
     /// <summary>Ticket card: Points taken, Money = fine, License, LicenseBefore</summary>
     Escaped = 7,
@@ -81,7 +81,9 @@ public enum HudToastKind : byte
     PoliceTargetStopped = 10,
     /// <summary>Police player: Other got the ticket; Points and Money of the reward (0 = daily cap or same driver)</summary>
     PoliceTicketDone = 11,
-    PoliceEscaped = 12
+    PoliceEscaped = 12,
+    /// <summary>The police car can't come to the player (or is gone): the stop is cancelled, no ticket</summary>
+    StopCancelled = 13
 }
 
 [Flags]
@@ -155,7 +157,7 @@ public class HudStopPacket : OnlineEvent<HudStopPacket>
     /// <summary>Expected fine (yen)</summary>
     [OnlineEventField(Name = "fine")]
     public int Fine;
-    /// <summary>Speed of the violation (km/h)</summary>
+    /// <summary>Measured speed of the violation and the limit (km/h)</summary>
     [OnlineEventField(Name = "speed")]
     public ushort Speed;
     [OnlineEventField(Name = "cap")]
@@ -163,7 +165,7 @@ public class HudStopPacket : OnlineEvent<HudStopPacket>
     /// <summary>To the police car (m)</summary>
     [OnlineEventField(Name = "distance")]
     public ushort Distance;
-    /// <summary>Time left to comply (Requested) or until the ticket at the latest (Stopped), 0.1 s</summary>
+    /// <summary>Time left to comply (Requested), or until the ticket at the latest (Stopped; AI police: until the stop is cancelled, the ticket once the police car stands behind), 0.1 s</summary>
     [OnlineEventField(Name = "timeLeft")]
     public ushort TimeLeft;
     [OnlineEventField(Name = "timeTotal")]

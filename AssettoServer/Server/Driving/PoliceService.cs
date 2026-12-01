@@ -13,13 +13,15 @@ using Serilog;
 
 namespace AssettoServer.Server.Driving;
 
-/// <summary>What a police AI car is doing: the player it stops and how far the stop is</summary>
-public readonly record struct PoliceAssignment(EntryCar Target, PursuitPhase Phase);
+/// <summary>What a police AI car is doing: the player it measures or stops, how far it is, and how the player brakes (m/s^2, smoothed)</summary>
+public readonly record struct PoliceAssignment(EntryCar Target, PursuitPhase Phase, float TargetAcceleration = 0);
 
 /// <summary>
 /// ACGarage (Driving.Police): police see players above SpeedCapKph within RadarMeters and ask them by chat to pull over
 /// to the slow side, then give a ticket once they stand there; not stopping is an escape.
-/// - AI police (driver type police) ask at once and drive by themselves (AiState).
+/// - AI police (driver type police, unmarked) first measure the speed by following the player (SpeedMeasurement,
+///   nothing shown), then ask with the measured speed and drive by themselves (AiState): they stay behind the player
+///   and stop behind it. When they can't come, the stop is cancelled with a notice, without a ticket.
 /// - Player police (ACG_ROLE=police slots, gold licence) only get the radar: a flagged player can be asked to stop by
 ///   flashing the headlights, honking or /stop. They can't stop anyone the radar didn't flag, and lose their powers
 ///   for a while when they hit a car (DrivingService). They are not stopped themselves while on duty (a radio message
@@ -45,8 +47,17 @@ public sealed class PoliceService : BackgroundService
         public int PoliceSpawn { get; init; }
         public EntryCar? PolicePlayer { get; init; }
         public ulong PoliceGuid { get; init; }
-        public required PursuitTimeline Timeline { get; init; }
+        /// <summary>AI police: the measurement before the stop request</summary>
+        public SpeedMeasurement? Measurement { get; init; }
+        /// <summary>The stop from its request on; null while measuring</summary>
+        public PursuitTimeline? Timeline { get; set; }
+        public PursuitPhase Phase => Timeline?.Phase ?? PursuitPhase.Measuring;
+        /// <summary>Speed of the violation: measured (AI police), or the radar's (police players)</summary>
         public float SpeedKph { get; set; }
+        // The player's speed (m/s) at the last update and its smoothed acceleration, for the AI police following it
+        public float TargetSpeed { get; set; } = -1;
+        public long TargetSpeedAt { get; set; }
+        public float TargetAcceleration { get; set; }
         public object PoliceKey => (object?)PoliceAi ?? PolicePlayer!;
         // HUD: last stop banner sent; where the police car was while the player still moved
         public long HudAt { get; set; } = long.MinValue / 2;
@@ -102,7 +113,7 @@ public sealed class PoliceService : BackgroundService
         {
             if (_byPolice.TryGetValue(police, out var pursuit) && pursuit.PoliceSpawn == police.SpawnCounter)
             {
-                assignment = new PoliceAssignment(pursuit.Target, pursuit.Timeline.Phase);
+                assignment = new PoliceAssignment(pursuit.Target, pursuit.Phase, pursuit.TargetAcceleration);
                 return true;
             }
         }
@@ -137,7 +148,8 @@ public sealed class PoliceService : BackgroundService
         }
     }
 
-    private void Update(long now)
+    /// <summary>One tick of the police (every TickMilliseconds; internal for the simulation tests)</summary>
+    internal void Update(long now)
     {
         _police.Clear();
         _policePlayers.Clear();
@@ -167,6 +179,18 @@ public sealed class PoliceService : BackgroundService
     private static Vector3 PolicePosition(Pursuit pursuit) => pursuit.PoliceAi?.Status.Position ?? pursuit.PolicePlayer!.Status.Position;
     private static float PoliceSpeed(Pursuit pursuit) => pursuit.PoliceAi?.CurrentSpeed ?? pursuit.PolicePlayer!.Status.Velocity.Length();
 
+    /// <summary>
+    /// AI police: along the road (its lane's direction) from the police car to the player, centre to centre; + = the
+    /// police car is behind. Police players: 0 (not used)
+    /// </summary>
+    private float PoliceBehind(Pursuit pursuit)
+    {
+        if (pursuit.PoliceAi is not { } ai || _spline == null) return 0;
+        var forward = _spline.Operations.GetForwardVector(ai.CurrentSplinePointId);
+        if (forward.LengthSquared() < 1e-6f) return 0;
+        return Vector3.Dot(pursuit.Target.Status.Position - ai.Status.Position, Vector3.Normalize(forward));
+    }
+
     private void UpdatePursuits(long now)
     {
         _pursuits.Clear();
@@ -174,22 +198,31 @@ public sealed class PoliceService : BackgroundService
 
         foreach (var pursuit in _pursuits)
         {
+            SampleTarget(pursuit, now);
+            if (pursuit.Timeline is not { } timeline)
+            {
+                UpdateMeasurement(pursuit, now);
+                continue;
+            }
+
             var target = pursuit.Target;
             bool present = target.Client is { HasSentFirstUpdate: true } client && client.Guid == pursuit.Guid;
             bool alive = PoliceAlive(pursuit);
             float speedKph = target.Status.Velocity.Length() * 3.6f;
             float distance = Vector3.Distance(PolicePosition(pursuit), target.Status.Position);
             bool inPlace = present && speedKph < _params.StopSpeedKph && InPullOverPlace(target.Status.Position);
-            bool policeStopped = alive && PoliceSpeed(pursuit) < 1 && distance < _params.StopBehindMeters + 30;
+            bool policeStopped = alive && PoliceSpeed(pursuit) < 1 && distance < PursuitTimeline.ReachMeters(_params);
 
-            if (pursuit.Timeline.Phase == PursuitPhase.Requested && speedKph > _params.SpeedCapKph)
+            // Police players: the radar's speed goes up while the player keeps speeding after the request. The AI
+            // police's measured speed stays
+            if (pursuit.PolicePlayer != null && timeline.Phase == PursuitPhase.Requested && speedKph > _params.SpeedCapKph)
                 pursuit.SpeedKph = MathF.Max(pursuit.SpeedKph, speedKph);
             // Ahead or behind along the player's way (kept while it stands)
             var velocity = target.Status.Velocity;
             if (velocity.LengthSquared() > 4) pursuit.PoliceAhead = Vector3.Dot(PolicePosition(pursuit) - target.Status.Position, velocity) > 0;
 
-            var input = new PursuitInput(present, alive, speedKph, inPlace, distance, policeStopped);
-            var e = pursuit.Timeline.Update(now, in input, _params);
+            var input = new PursuitInput(present, alive, speedKph, inPlace, distance, policeStopped, alive ? PoliceBehind(pursuit) : 0);
+            var e = timeline.Update(now, in input, _params);
             switch (e)
             {
                 case PursuitEvent.AskMoveOver:
@@ -220,15 +253,59 @@ public sealed class PoliceService : BackgroundService
                     RewardPolicePlayer(pursuit, now, 255);
                     break;
                 case PursuitEvent.Lost:
-                    End(pursuit, now, false, "lost");
+                    // The police car is gone (or the police player): the player is told, not left waiting
+                    End(pursuit, now, false, "lost the police car");
+                    _driving.Notify(target, DrivingNotice.StopCancelled, _driving.Messages.StopCancelled(), HudPackets.Toast(HudToastKind.StopCancelled));
+                    break;
+                case PursuitEvent.Cancelled:
+                    // The police car can't come: no ticket, and not measured again at once
+                    End(pursuit, now, false, $"cancelled, the police car {(input.PoliceBehindMeters < 0 ? "passed the player" : "did not arrive")}",
+                        (long)(_params.MeasureCooldownSeconds * 1000));
+                    _driving.Notify(target, DrivingNotice.StopCancelled, _driving.Messages.StopCancelled(), HudPackets.Toast(HudToastKind.StopCancelled));
                     break;
             }
 
-            if (present && pursuit.Timeline.Phase != PursuitPhase.Done && (e != PursuitEvent.None || now - pursuit.HudAt >= HudStopMilliseconds))
+            if (present && timeline.Phase != PursuitPhase.Done && (e != PursuitEvent.None || now - pursuit.HudAt >= HudStopMilliseconds))
             {
                 pursuit.HudAt = now;
                 SendStop(pursuit, now, distance, inPlace, speedKph < _params.StopSpeedKph);
             }
+        }
+    }
+
+    /// <summary>The player's acceleration, smoothed: the AI police following it brakes in time when it brakes hard</summary>
+    private static void SampleTarget(Pursuit pursuit, long now)
+    {
+        float speed = pursuit.Target.Status.Velocity.Length();
+        long dt = now - pursuit.TargetSpeedAt;
+        if (pursuit.TargetSpeed >= 0 && dt is > 0 and < 1000)
+            pursuit.TargetAcceleration += 0.5f * ((speed - pursuit.TargetSpeed) / (dt / 1000.0f) - pursuit.TargetAcceleration);
+        else if (dt > 0)
+            pursuit.TargetAcceleration = 0;
+        pursuit.TargetSpeed = speed;
+        pursuit.TargetSpeedAt = now;
+    }
+
+    /// <summary>
+    /// AI police measuring a player's speed by following it (nothing shown). Completed: the stop request with the
+    /// measured speed. Given up: back to traffic quietly, the player isn't measured again for MeasureCooldownSeconds
+    /// </summary>
+    private void UpdateMeasurement(Pursuit pursuit, long now)
+    {
+        var target = pursuit.Target;
+        var measurement = pursuit.Measurement!;
+        bool present = target.Client is { HasSentFirstUpdate: true } client && client.Guid == pursuit.Guid;
+        bool alive = PoliceAlive(pursuit);
+        var input = new MeasureInput(present, alive, target.Status.Velocity.Length() * 3.6f, alive ? PoliceBehind(pursuit) : 0);
+        switch (measurement.Update(now, in input, _params))
+        {
+            case MeasureEvent.Completed:
+                Request(pursuit, now, measurement.MeasuredKph);
+                break;
+            case MeasureEvent.Abandoned:
+                End(pursuit, now, false, $"measurement given up ({measurement.End}) after {(now - measurement.StartedAt) / 1000.0:F1} s",
+                    measurement.End == MeasureEnd.Lost ? 0 : (long)(_params.MeasureCooldownSeconds * 1000));
+                break;
         }
     }
 
@@ -237,7 +314,7 @@ public sealed class PoliceService : BackgroundService
     {
         var client = pursuit.Target.Client;
         if (!Hud.IsActive(client)) return;
-        var packet = HudPackets.Stop(pursuit.Timeline, now, _params, pursuit.SpeedKph, distance, SlowLaneDirection > 0, pursuit.PoliceAhead, inPlace, standing,
+        var packet = HudPackets.Stop(pursuit.Timeline!, now, _params, pursuit.SpeedKph, distance, SlowLaneDirection > 0, pursuit.PoliceAhead, inPlace, standing,
             pursuit.PolicePlayer != null, _driving.PreviewTicket(pursuit.Guid, pursuit.SpeedKph));
         Hud.SendHud(client, packet);
     }
@@ -251,24 +328,61 @@ public sealed class PoliceService : BackgroundService
         _driving.RewardPolice(police, pursuit.Name, driver, recently);
     }
 
-    private void End(Pursuit pursuit, long now, bool cooldown, string how)
+    /// <param name="cooldown">Not stopped again for CooldownMinutes (a ticket or an escape)</param>
+    /// <param name="shortCooldownMilliseconds">Otherwise not measured or stopped again for this long (a measurement given up, a cancelled stop)</param>
+    private void End(Pursuit pursuit, long now, bool cooldown, string how, long shortCooldownMilliseconds = 0)
     {
         lock (_lock)
         {
             _byTarget.Remove(pursuit.Target);
             _byPolice.Remove(pursuit.PoliceKey);
-            if (cooldown) _cooldownUntil[pursuit.Guid] = now + (long)(_params.CooldownMinutes * 60_000);
+            long until = cooldown ? now + (long)(_params.CooldownMinutes * 60_000) : shortCooldownMilliseconds > 0 ? now + shortCooldownMilliseconds : 0;
+            if (until > 0) _cooldownUntil[pursuit.Guid] = Math.Max(until, _cooldownUntil.GetValueOrDefault(pursuit.Guid));
         }
 
-        // Hides the banner (the ticket card comes with the ticket)
-        if (pursuit.Target.Client is { } client && client.Guid == pursuit.Guid) Hud.SendHud(client, HudPackets.StopEnded());
+        // Hides the banner (the ticket card comes with the ticket). Nothing was shown during a measurement
+        if (pursuit.Timeline != null && pursuit.Target.Client is { } client && client.Guid == pursuit.Guid) Hud.SendHud(client, HudPackets.StopEnded());
 
-        Log.Information("Police: stop of {Player} ended ({How}), {Speed:F0} km/h, by {Police}", pursuit.Name, how, pursuit.SpeedKph,
-            pursuit.PolicePlayer?.Client?.Name ?? "AI");
+        Log.Information("Police: {What} of {Player} ended ({How}), {Speed:F0} km/h, by {Police}", pursuit.Timeline != null ? "stop" : "measurement", pursuit.Name, how,
+            pursuit.SpeedKph, pursuit.PolicePlayer?.Client?.Name ?? $"AI {pursuit.PoliceAi?.EntryCar.SessionId}");
     }
 
-    /// <summary>Starts a stop unless the player or the police car is already in one (both claimed under the lock)</summary>
-    private bool TryStart(EntryCar target, ulong guid, string name, float kph, long now, AiState? ai, EntryCar? player)
+    /// <summary>Claims the player and the police car for a pursuit, unless either is already in one (under the lock)</summary>
+    private bool TryClaim(Pursuit pursuit)
+    {
+        lock (_lock)
+        {
+            if (_byTarget.ContainsKey(pursuit.Target) || _byPolice.ContainsKey(pursuit.PoliceKey)) return false;
+            _byTarget.Add(pursuit.Target, pursuit);
+            _byPolice.Add(pursuit.PoliceKey, pursuit);
+        }
+
+        lock (_requestLock) _flags.Remove(pursuit.Target);
+        return true;
+    }
+
+    /// <summary>AI police: starts measuring the player's speed by following it, unless the player or the police car is busy</summary>
+    private bool TryMeasure(EntryCar target, ulong guid, string name, float radarKph, long now, AiState ai)
+    {
+        var pursuit = new Pursuit
+        {
+            Target = target,
+            Guid = guid,
+            Name = name,
+            PoliceAi = ai,
+            PoliceSpawn = ai.SpawnCounter,
+            Measurement = new SpeedMeasurement(now)
+        };
+        if (!TryClaim(pursuit)) return false;
+        Log.Information("Police: AI {Police} measures {Player} ({Speed:F0} km/h on the radar)", ai.EntryCar.SessionId, name, radarKph);
+        return true;
+    }
+
+    /// <summary>
+    /// Starts a stop request at once (police players; internal for the simulation tests), unless the player or the
+    /// police car is busy
+    /// </summary>
+    internal bool TryStart(EntryCar target, ulong guid, string name, float kph, long now, AiState? ai, EntryCar? player)
     {
         var pursuit = new Pursuit
         {
@@ -278,24 +392,24 @@ public sealed class PoliceService : BackgroundService
             PoliceAi = ai,
             PoliceSpawn = ai?.SpawnCounter ?? 0,
             PolicePlayer = player,
-            PoliceGuid = player?.Client?.Guid ?? 0,
-            Timeline = new PursuitTimeline(now),
-            SpeedKph = kph
+            PoliceGuid = player?.Client?.Guid ?? 0
         };
-        lock (_lock)
-        {
-            if (_byTarget.ContainsKey(target) || _byPolice.ContainsKey(pursuit.PoliceKey)) return false;
-            _byTarget.Add(target, pursuit);
-            _byPolice.Add(pursuit.PoliceKey, pursuit);
-        }
-
-        lock (_requestLock) _flags.Remove(target);
-        Log.Information("Police: {Police} stops {Player} at {Speed:F0} km/h", player?.Client?.Name ?? $"AI {ai?.EntryCar.SessionId}", name, kph);
-        _driving.Notify(target, DrivingNotice.StopRequest, _driving.Messages.StopRequest(kph));
-        if (player != null)
-            _driving.Notify(player, DrivingNotice.PoliceRequested, _driving.Messages.PoliceRequested(name),
-                HudPackets.Toast(HudToastKind.PoliceRequested, other: target.SessionId));
+        if (!TryClaim(pursuit)) return false;
+        Request(pursuit, now, kph);
         return true;
+    }
+
+    /// <summary>The stop request: the timeline starts, the player is told the speed and the limit</summary>
+    private void Request(Pursuit pursuit, long now, float kph)
+    {
+        pursuit.SpeedKph = kph;
+        lock (_lock) pursuit.Timeline = new PursuitTimeline(now, aiPolice: pursuit.PoliceAi != null);
+        var target = pursuit.Target;
+        Log.Information("Police: {Police} stops {Player} at {Speed:F0} km/h", pursuit.PolicePlayer?.Client?.Name ?? $"AI {pursuit.PoliceAi?.EntryCar.SessionId}", pursuit.Name, kph);
+        _driving.Notify(target, DrivingNotice.StopRequest, _driving.Messages.StopRequest(kph, _params.SpeedCapKph));
+        if (pursuit.PolicePlayer is { } player)
+            _driving.Notify(player, DrivingNotice.PoliceRequested, _driving.Messages.PoliceRequested(pursuit.Name),
+                HudPackets.Toast(HudToastKind.PoliceRequested, other: target.SessionId));
     }
 
     private bool IsBusy(object police)
@@ -352,10 +466,10 @@ public sealed class PoliceService : BackgroundService
             float kph = watch.MaxKph;
             watch = default;
             string name = client.Name ?? $"#{car.SessionId}";
-            // Police players near decide themselves: the AI police only stops players no police player can see
+            // Police players near decide themselves: the AI police only measures players no police player can see
             if (!playerPoliceNear)
             {
-                TryStart(car, client.Guid, name, kph, now, nearest, null);
+                if (nearest != null) TryMeasure(car, client.Guid, name, kph, now, nearest);
                 continue;
             }
 
@@ -501,7 +615,7 @@ public sealed class PoliceService : BackgroundService
                 if (_byPolice.TryGetValue(police, out var own))
                 {
                     radio.StopId = own.Target.SessionId;
-                    radio.StopPhase = own.Timeline.Phase == PursuitPhase.Stopped ? HudStopPhase.Stopped : HudStopPhase.Requested;
+                    radio.StopPhase = own.Phase == PursuitPhase.Stopped ? HudStopPhase.Stopped : HudStopPhase.Requested;
                 }
             }
 
