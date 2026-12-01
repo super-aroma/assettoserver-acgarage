@@ -88,7 +88,7 @@ public class OnlineTests
 
         ledger.Add(Taro, 100, MoneyReasons.Distance);
         var done = ledger.Acknowledge([taken[0].Tx, taken[1].Tx, "unknown"]);
-        Assert.That(done.Select(d => (d.Entry.Reason, d.TakenAt)), Is.EqualTo(new[] { ("ticket", 1000L), ("escape", 1000L) }));
+        Assert.That(done.Select(d => (d.Entry.Reason, d.FirstSentAt)), Is.EqualTo(new[] { ("ticket", 1000L), ("escape", 1000L) }));
         Assert.That(ledger.Entries.Select(m => m.Reason), Is.EqualTo(new[] { "reward", "distance" }));
         Assert.That((ledger.Pending(Taro), ledger.Pending(Hanako)), Is.EqualTo((5100L, 0L)));
 
@@ -193,12 +193,36 @@ public class OnlineTests
         cache.Acknowledged(ledger.Acknowledge(ledger.Entries.Select(m => m.Tx).ToArray()));
         Assert.That(cache.Get(Taro)!.Money + ledger.Pending(Taro), Is.EqualTo(1200));
 
-        // An answer from after the entry was taken has it already
+        // An answer from after the entry went out may or may not have it (the lookup and the report cross): asked again
         ledger.Add(Taro, 300, MoneyReasons.Distance);
         ledger.Take(500, 250);
         cache.Set(Taro, new Entitlement { Money = 1500 }, 300);
         cache.Acknowledged(ledger.Acknowledge(ledger.Entries.Select(m => m.Tx).ToArray()));
-        Assert.That(cache.Get(Taro)!.Money, Is.EqualTo(1500));
+        Assert.That((cache.Get(Taro)!.Money, cache.IsFresh(Taro, 310)), Is.EqualTo((1500L, false)));
+        cache.Set(Taro, new Entitlement { Money = 1500 }, 320);
+        Assert.That(cache.IsFresh(Taro, 330), Is.True, "a new answer is sure again");
+    }
+
+    [Test]
+    public void EntitlementCache_AResendAfterTheAnswerIsNotAddedTwice()
+    {
+        // Sent at 100 and applied, but the reply was lost; the answer at 200 has it; the resend at 300 is acknowledged
+        var cache = new EntitlementCache();
+        var ledger = new MoneyLedger(new List<MoneyEntry>());
+        ledger.Add(Taro, 500, MoneyReasons.Ticket);
+        string[] sent = ledger.Take(500, 100).Select(m => m.Tx).ToArray();
+        ledger.Restore(sent);
+        cache.Set(Taro, new Entitlement { Money = 1500 }, 200);
+        ledger.Take(500, 300);
+        cache.Acknowledged(ledger.Acknowledge(sent));
+        Assert.That((cache.Get(Taro)!.Money, cache.IsFresh(Taro, 310)), Is.EqualTo((1500L, false)));
+
+        // Read from driving.json: it may have gone out before the stop, so any answer is unsure about it
+        var loaded = new MoneyLedger(new List<MoneyEntry> { new() { Driver = Taro, Delta = 50, Reason = MoneyReasons.Distance, Tx = "t1" } });
+        cache.Set(Taro, new Entitlement { Money = 1500 }, 400);
+        loaded.Take(500, 410);
+        cache.Acknowledged(loaded.Acknowledge(["t1"]));
+        Assert.That((cache.Get(Taro)!.Money, cache.IsFresh(Taro, 420)), Is.EqualTo((1500L, false)));
     }
 
     [Test]

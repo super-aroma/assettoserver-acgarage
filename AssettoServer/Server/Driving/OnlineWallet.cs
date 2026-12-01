@@ -11,7 +11,8 @@ namespace AssettoServer.Server.Driving;
 
 /// <summary>
 /// The last central wallet answer of each driver (key: Steam ID), with the money entries the ranking server took since
-/// added: an answer from before an entry was sent does not have it yet. Kept while the driver is here and
+/// added: an answer from before an entry first went out does not have it yet. An answer from after that may or may not
+/// have it (the request and the report cross on the way): it is asked again at the next join. Kept while the driver is here and
 /// <see cref="KeepMilliseconds"/> after they were last seen, at most <see cref="MaxAnswers"/> answers. Not thread safe:
 /// callers hold DrivingService's lock.
 /// </summary>
@@ -27,6 +28,8 @@ public sealed class EntitlementCache
         public Entitlement Value { get; } = value;
         public long At { get; } = at;
         public long SeenAt { get; set; } = at;
+        /// <summary>Whether it has an acknowledged entry is not known: ask again</summary>
+        public bool Unsure { get; set; }
     }
 
     private readonly Dictionary<string, Answer> _answers = new();
@@ -43,7 +46,7 @@ public sealed class EntitlementCache
 
     /// <summary>Answered within <see cref="OnlineWallet.CacheMilliseconds"/>: no need to ask again</summary>
     public bool IsFresh(string driver, long now) =>
-        _answers.TryGetValue(driver, out var answer) && now >= answer.At && now - answer.At < OnlineWallet.CacheMilliseconds;
+        _answers.TryGetValue(driver, out var answer) && !answer.Unsure && now >= answer.At && now - answer.At < OnlineWallet.CacheMilliseconds;
 
     /// <summary>The driver is here (or just left): the answer stays the fallback for another <see cref="KeepMilliseconds"/></summary>
     public void Seen(string driver, long now)
@@ -65,11 +68,17 @@ public sealed class EntitlementCache
         foreach (string driver in oldest) _answers.Remove(driver);
     }
 
-    public void Acknowledged(IEnumerable<(MoneyEntry Entry, long TakenAt)> entries)
+    /// <summary>
+    /// Entries the ranking server took: an answer from before an entry first went out gets it added (the pending entries
+    /// no longer have it); a later answer may already have it, so it is asked again at the next join
+    /// </summary>
+    public void Acknowledged(IEnumerable<(MoneyEntry Entry, long FirstSentAt)> entries)
     {
-        foreach (var (entry, takenAt) in entries)
+        foreach (var (entry, firstSentAt) in entries)
         {
-            if (_answers.TryGetValue(entry.Driver, out var answer) && answer.At < takenAt) answer.Value.Money += entry.Delta;
+            if (!_answers.TryGetValue(entry.Driver, out var answer)) continue;
+            if (answer.At < firstSentAt) answer.Value.Money += entry.Delta;
+            else answer.Unsure = true;
         }
     }
 }

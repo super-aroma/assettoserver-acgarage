@@ -45,12 +45,16 @@ public sealed class MoneyLedger
     private readonly List<MoneyEntry> _entries;
     // Made since the start and not sent yet: the entry the next small amount of this driver and reason goes into
     private readonly Dictionary<(string Driver, string Reason), MoneyEntry> _open = new();
-    // In a report not answered yet: tx and when it was taken
-    private readonly Dictionary<string, long> _inFlight = new();
+    // In a report not answered yet
+    private readonly HashSet<string> _inFlight = new();
+    // When an entry first went out in a report (resends keep it): the ranking server may have it from then on
+    private readonly Dictionary<string, long> _firstSent = new();
 
     public MoneyLedger(List<MoneyEntry> entries)
     {
         _entries = entries;
+        // Read from driving.json: may have gone out at any time before
+        foreach (var e in entries) _firstSent[e.Tx] = long.MinValue;
     }
 
     public IReadOnlyList<MoneyEntry> Entries => _entries;
@@ -84,10 +88,11 @@ public sealed class MoneyLedger
     /// <summary>The oldest entries not in a report, at most <paramref name="max"/>: in flight from now on, and never changed again</summary>
     public MoneyEntry[] Take(int max, long now)
     {
-        var taken = _entries.Where(e => !_inFlight.ContainsKey(e.Tx)).Take(Math.Max(0, max)).ToArray();
+        var taken = _entries.Where(e => !_inFlight.Contains(e.Tx)).Take(Math.Max(0, max)).ToArray();
         foreach (var e in taken)
         {
-            _inFlight[e.Tx] = now;
+            _inFlight.Add(e.Tx);
+            _firstSent.TryAdd(e.Tx, now);
             if (_open.TryGetValue((e.Driver, e.Reason), out var open) && open == e) _open.Remove((e.Driver, e.Reason));
         }
         return taken;
@@ -99,20 +104,21 @@ public sealed class MoneyLedger
         foreach (string tx in txs) _inFlight.Remove(tx);
     }
 
-    /// <summary>The ranking server took the report: these are done. Returns them with the time they were taken</summary>
-    public List<(MoneyEntry Entry, long TakenAt)> Acknowledge(IEnumerable<string> txs)
+    /// <summary>The ranking server took the report: these are done. Returns them with the time they first went out (long.MinValue: before the start)</summary>
+    public List<(MoneyEntry Entry, long FirstSentAt)> Acknowledge(IEnumerable<string> txs)
     {
-        var done = new Dictionary<string, long>();
+        var done = new HashSet<string>();
         foreach (string tx in txs)
         {
-            if (_inFlight.Remove(tx, out long takenAt)) done[tx] = takenAt;
+            if (_inFlight.Remove(tx)) done.Add(tx);
         }
 
         var acknowledged = new List<(MoneyEntry, long)>();
         _entries.RemoveAll(e =>
         {
-            if (!done.TryGetValue(e.Tx, out long takenAt)) return false;
-            acknowledged.Add((e, takenAt));
+            if (!done.Contains(e.Tx)) return false;
+            acknowledged.Add((e, _firstSent.GetValueOrDefault(e.Tx, long.MinValue)));
+            _firstSent.Remove(e.Tx);
             return true;
         });
         return acknowledged;
