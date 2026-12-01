@@ -32,6 +32,8 @@ public sealed class DrivingService : BackgroundService
     private const int ContactDedupeMilliseconds = 3_000;
     // Two players' cars further apart than this by the server's positions didn't touch
     private const float MaxContactDistanceMeters = 12;
+    // The welcome goes to the chat if the HUD script didn't say hello by then
+    private const int WelcomeWaitMilliseconds = 10_000;
 
     private readonly ACServerConfiguration _configuration;
     private readonly EntryCarManager _entryCarManager;
@@ -54,9 +56,14 @@ public sealed class DrivingService : BackgroundService
     // Sent, not acknowledged yet: still saved as pending, so a crash during the upload doesn't lose them
     private readonly HashSet<string> _inFlightDrivers = new();
     private readonly HashSet<(string LapKey, string Id)> _inFlightLaps = new();
+    // Welcome in the chat at this server time unless the HUD said hello before
+    private readonly Dictionary<ACTcpClient, long> _welcomeDue = new();
 
-    public DrivingService(ACServerConfiguration configuration, EntryCarManager entryCarManager, SessionManager sessionManager, IEnumerable<AiSpline> splines)
+    private readonly record struct LicenseChange(LicenseColor Before, LicenseColor Now, bool Changed);
+
+    public DrivingService(ACServerConfiguration configuration, EntryCarManager entryCarManager, SessionManager sessionManager, IEnumerable<AiSpline> splines, DrivingHud hud)
     {
+        Hud = hud;
         _spline = splines.FirstOrDefault();
         _configuration = configuration;
         _entryCarManager = entryCarManager;
@@ -69,6 +76,7 @@ public sealed class DrivingService : BackgroundService
     public bool Enabled => _params.Enabled;
     public DrivingParams Params => _params;
     public DrivingMessages Messages { get; }
+    public DrivingHud Hud { get; }
 
     private static long UnixNow => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
@@ -81,6 +89,7 @@ public sealed class DrivingService : BackgroundService
         Log.Information("Driving: {Drivers} drivers in {Path}", _data.Drivers.Count, Path.GetFullPath(_path));
         _entryCarManager.ClientConnected += OnClientConnected;
         _entryCarManager.ClientDisconnected += OnClientDisconnected;
+        Hud.Ready += OnHudReady;
         return base.StartAsync(cancellationToken);
     }
 
@@ -179,6 +188,7 @@ public sealed class DrivingService : BackgroundService
         lock (_lock)
         {
             _samples.Remove(client.EntryCar);
+            _welcomeDue.Remove(client);
             foreach (var key in _lastContact.Keys)
             {
                 if (key.Guid == client.Guid) _lastContact.Remove(key);
@@ -212,17 +222,54 @@ public sealed class DrivingService : BackgroundService
 
     private void OnFirstUpdateSent(ACTcpClient client, EventArgs args)
     {
+        lock (_lock)
+        {
+            var r = Record(client);
+            _licenses[client.Guid] = DrivingRules.License(r, UnixNow, _params);
+            // The HUD shows the same: wait for its hello before writing to the chat (not without CSP: no script there)
+            if (Hud.Available && !Hud.IsActive(client) && client.CSPVersion != null)
+            {
+                _welcomeDue[client] = _sessionManager.ServerTimeMilliseconds + WelcomeWaitMilliseconds;
+                return;
+            }
+        }
+
+        if (!Hud.IsActive(client)) SendWelcome(client);
+        else SendStatus(client, true);
+    }
+
+    private void SendWelcome(ACTcpClient client)
+    {
         string message;
         lock (_lock)
         {
             var r = Record(client);
-            var license = DrivingRules.License(r, UnixNow, _params);
-            _licenses[client.Guid] = license;
-            message = Messages.Welcome(r, license);
+            message = Messages.Welcome(r, DrivingRules.License(r, UnixNow, _params));
             if (client.EntryCar.IsPoliceSlot) message += " / " + Messages.PoliceWelcome();
         }
 
         Send(client.EntryCar, message);
+    }
+
+    private void OnHudReady(ACTcpClient client)
+    {
+        lock (_lock) _welcomeDue.Remove(client);
+        SendStatus(client, true);
+    }
+
+    /// <summary>The HUD's status bar of the player, if it changed (at most twice a second)</summary>
+    private void SendStatus(ACTcpClient client, bool force = false)
+    {
+        if (!Hud.IsActive(client)) return;
+        HudStatusPacket status;
+        lock (_lock)
+        {
+            long now = UnixNow;
+            var r = _data.Drivers.TryGetValue(Key(client.Guid), out var found) ? found : new DriverRecord();
+            status = HudPackets.Status(r, DrivingRules.License(r, now, _params), _params, client.EntryCar.IsPoliceSlot, now);
+        }
+
+        Hud.SendStatus(client, status, _sessionManager.ServerTimeMilliseconds, force);
     }
 
     /// <summary>
@@ -309,6 +356,8 @@ public sealed class DrivingService : BackgroundService
         if (penalty <= 0) return;
 
         string? message = null;
+        HudToastPacket toast;
+        LicenseChange change;
         lock (_lock)
         {
             var r = Record(client);
@@ -320,10 +369,16 @@ public sealed class DrivingService : BackgroundService
                 _lastContactMessage[client.Guid] = now;
                 message = ram ? Messages.RamPolice(penalty, r.Points) : Messages.Contact(penalty, r.Points);
             }
-            message = AppendLicenseChange(client.Guid, r, message);
+            change = UpdateLicense(client.Guid, r);
+            message = WithLicenseChange(message, change);
+
+            var flags = (withPlayer ? HudToastFlags.Player : HudToastFlags.None) | (otherIsPolice ? HudToastFlags.Police : HudToastFlags.None)
+                        | (fault == ContactFault.Shared ? HudToastFlags.Shared : HudToastFlags.None);
+            // Every contact charged is shown on the HUD; the chat stays at one message per ContactMessageMilliseconds
+            toast = HudPackets.Toast(ram ? HudToastKind.RamPolice : HudToastKind.Contact, penalty, value: r.Points, speedKph: speedKph, other: otherSessionId, flags: flags);
         }
 
-        if (message != null) Send(client.EntryCar, message);
+        Notify(client.EntryCar, DrivingNotice.Contact, message, toast, change);
     }
 
     private void OnLapCompleted(ACTcpClient client, LapCompletedEventArgs args)
@@ -332,6 +387,7 @@ public sealed class DrivingService : BackgroundService
         if (lap.Cuts > 0 || lap.LapTime == 0) return;
 
         string? message = null;
+        HudToastPacket? toast = null;
         lock (_lock)
         {
             var r = Record(client);
@@ -349,10 +405,11 @@ public sealed class DrivingService : BackgroundService
                 _changedLaps.Add((key, id));
                 int rank = 1 + laps.Values.Count(l => l.Ms < lap.LapTime);
                 message = Messages.LapBest(lap.LapTime, client.EntryCar.Model, rank);
+                toast = HudPackets.Toast(HudToastKind.LapBest, value: lap.LapTime, rank: rank);
             }
         }
 
-        if (message != null) Send(client.EntryCar, message);
+        if (message != null) Notify(client.EntryCar, DrivingNotice.LapBest, message, toast);
     }
 
     private void Tick()
@@ -366,6 +423,9 @@ public sealed class DrivingService : BackgroundService
             var position = car.Status.Position;
             float speed = car.Status.Velocity.Length();
             string? message = null;
+            HudToastPacket? toast = null;
+            LicenseChange change = default;
+            bool welcome = false;
             lock (_lock)
             {
                 if (_samples.TryGetValue(car, out var last))
@@ -377,9 +437,15 @@ public sealed class DrivingService : BackgroundService
                         var r = Record(client);
                         var earned = DrivingRules.AddDistance(r, meters, _params);
                         if (earned.Streaks > 0)
-                            message = Messages.Streak(_params.CleanStreakKm * earned.Streaks, earned.Streaks * _params.CleanStreakPoints,
-                                (long)earned.Streaks * _params.CleanStreakMoney, r.Points);
-                        message = AppendLicenseChange(client.Guid, r, message);
+                        {
+                            int points = earned.Streaks * _params.CleanStreakPoints;
+                            long money = (long)earned.Streaks * _params.CleanStreakMoney;
+                            float km = _params.CleanStreakKm * earned.Streaks;
+                            message = Messages.Streak(km, points, money, r.Points);
+                            toast = HudPackets.Toast(HudToastKind.Streak, points, money, value: (long)MathF.Round(km * 10));
+                        }
+                        change = UpdateLicense(client.Guid, r);
+                        message = WithLicenseChange(message, change);
                     }
                 }
 
@@ -387,22 +453,46 @@ public sealed class DrivingService : BackgroundService
                 if (_samples.TryGetValue(car, out var previous) && now - previous.Time is > 200 and < 1500)
                     deceleration = (previous.Speed - speed) / ((now - previous.Time) / 1000.0f);
                 _samples[car] = (position, speed, now, deceleration);
+
+                if (_welcomeDue.TryGetValue(client, out long due) && now >= due)
+                {
+                    _welcomeDue.Remove(client);
+                    welcome = !Hud.IsActive(client);
+                }
             }
 
-            if (message != null) Send(car, message);
+            if (welcome) SendWelcome(client);
+            if (message != null) Notify(car, DrivingNotice.Streak, message, toast, change);
+            SendStatus(client);
         }
     }
 
-    /// <summary>Adds the licence change to a message, if the colour changed. Call with the lock held</summary>
-    private string? AppendLicenseChange(ulong guid, DriverRecord r, string? message)
+    /// <summary>The player's licence colour now, and whether it changed since the last time. Call with the lock held</summary>
+    private LicenseChange UpdateLicense(ulong guid, DriverRecord r)
     {
         var license = DrivingRules.License(r, UnixNow, _params);
         bool known = _licenses.TryGetValue(guid, out var previous);
         _licenses[guid] = license;
-        if (!known || previous == license) return message;
-        string change = Messages.LicenseChanged(license);
-        return message == null ? change : $"{message} / {change}";
+        return new LicenseChange(known ? previous : license, license, known && previous != license);
     }
+
+    /// <summary>Adds the licence change to a chat message, if the colour changed</summary>
+    private string? WithLicenseChange(string? message, LicenseChange change)
+    {
+        if (!change.Changed) return message;
+        string text = Messages.LicenseChanged(change.Now);
+        return message == null ? text : $"{message} / {text}";
+    }
+
+    /// <summary>Chat or HUD (DrivingHud.Route); a licence change gets its own toast, except on the ticket card that shows it</summary>
+    private void Notify(EntryCar car, DrivingNotice notice, string? chat, HudToastPacket? toast, LicenseChange license)
+    {
+        Hud.Notify(car, notice, chat, toast);
+        if (license.Changed && toast?.Kind is not (HudToastKind.Ticket or HudToastKind.Escaped))
+            Hud.Notify(car, notice, null, HudPackets.Toast(HudToastKind.License, license: license.Now, licenseBefore: license.Before));
+    }
+
+    public void Notify(EntryCar car, DrivingNotice notice, string? chat, HudToastPacket? toast = null) => Hud.Notify(car, notice, chat, toast);
 
     /// <summary>Player police hit a car: points taken and no police powers for a while (longer when already suspended)</summary>
     private void PoliceContact(ACTcpClient client)
@@ -416,7 +506,9 @@ public sealed class DrivingService : BackgroundService
         }
 
         Log.Information("Driving: police player {Name} suspended for {Minutes} min after a contact", client.Name, minutes);
-        Send(client.EntryCar, Messages.PoliceSuspended(_params.Police.PoliceContactPoints, minutes));
+        int points = _params.Police.PoliceContactPoints;
+        Notify(client.EntryCar, DrivingNotice.PoliceSuspended, Messages.PoliceSuspended(points, minutes),
+            HudPackets.Toast(HudToastKind.PoliceSuspended, points, value: (long)MathF.Round(minutes * 10)));
     }
 
     public bool IsPoliceSuspended(ulong guid)
@@ -491,8 +583,8 @@ public sealed class DrivingService : BackgroundService
         }
     }
 
-    /// <summary>Player police gave a ticket: its reward, with the message</summary>
-    public void RewardPolice(EntryCar police, string driverName, bool sameDriverRecently)
+    /// <summary>Player police gave a ticket: its reward, with the message. <paramref name="driver"/>: session ID, 255 if gone</summary>
+    public void RewardPolice(EntryCar police, string driverName, byte driver, bool sameDriverRecently)
     {
         if (police.Client is not { } client) return;
         (int Points, long Money) reward;
@@ -501,7 +593,8 @@ public sealed class DrivingService : BackgroundService
             reward = DrivingRules.RewardPolice(Record(client), UnixNow, sameDriverRecently, _params.Police);
         }
 
-        Send(police, Messages.PoliceTicketDone(driverName, reward.Points, reward.Money));
+        Notify(police, DrivingNotice.PoliceTicketDone, Messages.PoliceTicketDone(driverName, reward.Points, reward.Money),
+            HudPackets.Toast(HudToastKind.PoliceTicketDone, reward.Points, reward.Money, other: driver));
     }
 
     public void Send(EntryCar car, string message)
@@ -517,21 +610,36 @@ public sealed class DrivingService : BackgroundService
         }
     }
 
-    /// <summary>Police: a speeding ticket, with the chat message</summary>
+    /// <summary>Police: the ticket the player can expect now for this speed: points, fine and the licence before and after</summary>
+    public (int Points, long Fine, LicenseColor Now, LicenseColor After) PreviewTicket(ulong guid, float speedKph)
+    {
+        var (points, fine) = DrivingRules.SpeedingTicket(speedKph, _params.Police);
+        lock (_lock)
+        {
+            long now = UnixNow;
+            var r = _data.Drivers.TryGetValue(Key(guid), out var found) ? found : new DriverRecord();
+            return (points, fine, DrivingRules.License(r, now, _params), DrivingRules.LicenseAfterViolation(r, points, now, _params));
+        }
+    }
+
+    /// <summary>Police: a speeding ticket, with the chat message or the ticket card</summary>
     public void Ticket(EntryCar car, float speedKph)
     {
         if (car.Client is not { } client) return;
         var (points, fine) = DrivingRules.SpeedingTicket(speedKph, _params.Police);
         string message;
+        LicenseChange change;
         lock (_lock)
         {
             var r = Record(client);
             r.Tickets++;
             DrivingRules.Penalize(r, points, fine, UnixNow, true, _params);
-            message = AppendLicenseChange(client.Guid, r, Messages.Ticket(speedKph, points, fine, r.Points))!;
+            change = UpdateLicense(client.Guid, r);
+            message = WithLicenseChange(Messages.Ticket(speedKph, points, fine, r.Points), change)!;
         }
 
-        Send(car, message);
+        Notify(car, DrivingNotice.Ticket, message, HudPackets.Toast(HudToastKind.Ticket, points, fine, value: (long)MathF.Round(_params.Police.SpeedCapKph),
+            speedKph: speedKph, license: change.Now, licenseBefore: change.Before), change);
     }
 
     /// <summary>Police: the player left the server after the stop request; the ticket counts all the same (no message)</summary>
@@ -554,15 +662,18 @@ public sealed class DrivingService : BackgroundService
         if (car.Client is not { } client) return;
         var p = _params.Police;
         string message;
+        LicenseChange change;
         lock (_lock)
         {
             var r = Record(client);
             r.Escapes++;
             DrivingRules.Penalize(r, p.EscapePoints, p.EscapeFine, UnixNow, true, _params);
-            message = AppendLicenseChange(client.Guid, r, Messages.Escaped(p.EscapePoints, p.EscapeFine, r.Points))!;
+            change = UpdateLicense(client.Guid, r);
+            message = WithLicenseChange(Messages.Escaped(p.EscapePoints, p.EscapeFine, r.Points), change)!;
         }
 
-        Send(car, message);
+        Notify(car, DrivingNotice.Escaped, message, HudPackets.Toast(HudToastKind.Escaped, p.EscapePoints, p.EscapeFine,
+            license: change.Now, licenseBefore: change.Before), change);
     }
 
     /// <summary>

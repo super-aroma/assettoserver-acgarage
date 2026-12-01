@@ -29,6 +29,12 @@ public sealed class PoliceService : BackgroundService
 {
     private const int TickMilliseconds = 100;
     private const float MaxDistanceToSplineMeters = 15;
+    // HUD: the stop banner of the stopped player and the radio of police players
+    private const int HudStopMilliseconds = 300;
+    private const int HudRadioMilliseconds = 500;
+    private const int HudRadioRepeatMilliseconds = 2000;
+    // The radio lists flagged players up to this far away
+    private const float RadioMeters = 1000;
 
     private sealed class Pursuit
     {
@@ -42,6 +48,9 @@ public sealed class PoliceService : BackgroundService
         public required PursuitTimeline Timeline { get; init; }
         public float SpeedKph { get; set; }
         public object PoliceKey => (object?)PoliceAi ?? PolicePlayer!;
+        // HUD: last stop banner sent; where the police car was while the player still moved
+        public long HudAt { get; set; } = long.MinValue / 2;
+        public bool PoliceAhead { get; set; }
     }
 
     private readonly record struct Flag(long Until, float Kph, ulong Guid);
@@ -67,6 +76,8 @@ public sealed class PoliceService : BackgroundService
     private readonly List<AiState> _police = new();
     private readonly List<EntryCar> _policePlayers = new();
     private readonly List<Pursuit> _pursuits = new();
+    private readonly Dictionary<EntryCar, (long At, string Key)> _radioSent = new();
+    private long _radioAt;
 
     public PoliceService(ACServerConfiguration configuration, EntryCarManager entryCarManager, SessionManager sessionManager, IEnumerable<AiSpline> splines, DrivingService driving)
     {
@@ -82,6 +93,7 @@ public sealed class PoliceService : BackgroundService
     public PoliceParams Params => _params;
 
     private int SlowLaneDirection => _configuration.Extra.AiParams.RightLaneOffsetKph >= 0 ? -1 : 1;
+    private DrivingHud Hud => _driving.Hud;
 
     /// <summary>The stop this police AI car takes part in, if any (called from the AI obstacle detection)</summary>
     public bool TryGetAssignment(AiState police, out PoliceAssignment assignment)
@@ -139,6 +151,11 @@ public sealed class PoliceService : BackgroundService
         UpdatePursuits(now);
         Detect(now);
         UpdatePolicePlayers(now);
+        if (now - _radioAt >= HudRadioMilliseconds)
+        {
+            _radioAt = now;
+            SendRadios(now);
+        }
     }
 
     private bool PoliceAlive(Pursuit pursuit)
@@ -167,47 +184,71 @@ public sealed class PoliceService : BackgroundService
 
             if (pursuit.Timeline.Phase == PursuitPhase.Requested && speedKph > _params.SpeedCapKph)
                 pursuit.SpeedKph = MathF.Max(pursuit.SpeedKph, speedKph);
+            // Ahead or behind along the player's way (kept while it stands)
+            var velocity = target.Status.Velocity;
+            if (velocity.LengthSquared() > 4) pursuit.PoliceAhead = Vector3.Dot(PolicePosition(pursuit) - target.Status.Position, velocity) > 0;
 
             var input = new PursuitInput(present, alive, speedKph, inPlace, distance, policeStopped);
-            switch (pursuit.Timeline.Update(now, in input, _params))
+            var e = pursuit.Timeline.Update(now, in input, _params);
+            switch (e)
             {
                 case PursuitEvent.AskMoveOver:
-                    _driving.Send(target, _driving.Messages.MoveOver());
+                    _driving.Notify(target, DrivingNotice.MoveOver, _driving.Messages.MoveOver());
                     break;
                 case PursuitEvent.StopConfirmed:
-                    _driving.Send(target, _driving.Messages.StopConfirmed());
-                    if (pursuit.PolicePlayer is { } police) _driving.Send(police, _driving.Messages.PoliceTargetStopped(pursuit.Name));
+                    _driving.Notify(target, DrivingNotice.StopConfirmed, _driving.Messages.StopConfirmed());
+                    if (pursuit.PolicePlayer is { } police)
+                        _driving.Notify(police, DrivingNotice.PoliceTargetStopped, _driving.Messages.PoliceTargetStopped(pursuit.Name),
+                            HudPackets.Toast(HudToastKind.PoliceTargetStopped, other: target.SessionId));
                     break;
                 case PursuitEvent.Ticket:
-                    _driving.Ticket(target, pursuit.SpeedKph);
-                    RewardPolicePlayer(pursuit, now);
                     End(pursuit, now, true, "ticket");
+                    _driving.Ticket(target, pursuit.SpeedKph);
+                    RewardPolicePlayer(pursuit, now, target.SessionId);
                     break;
                 case PursuitEvent.Escaped:
-                    _driving.Escape(target);
-                    if (pursuit.PolicePlayer is { } chaser) _driving.Send(chaser, _driving.Messages.PoliceEscaped(pursuit.Name));
                     End(pursuit, now, true, "escaped");
+                    _driving.Escape(target);
+                    if (pursuit.PolicePlayer is { } chaser)
+                        _driving.Notify(chaser, DrivingNotice.PoliceEscaped, _driving.Messages.PoliceEscaped(pursuit.Name),
+                            HudPackets.Toast(HudToastKind.PoliceEscaped, other: present ? target.SessionId : (byte)255));
                     break;
                 case PursuitEvent.Lost when !present:
                     // Leaving the server doesn't get rid of the ticket
-                    _driving.TicketOffline(pursuit.Guid, pursuit.SpeedKph);
-                    RewardPolicePlayer(pursuit, now);
                     End(pursuit, now, true, "left");
+                    _driving.TicketOffline(pursuit.Guid, pursuit.SpeedKph);
+                    RewardPolicePlayer(pursuit, now, 255);
                     break;
                 case PursuitEvent.Lost:
                     End(pursuit, now, false, "lost");
                     break;
             }
+
+            if (present && pursuit.Timeline.Phase != PursuitPhase.Done && (e != PursuitEvent.None || now - pursuit.HudAt >= HudStopMilliseconds))
+            {
+                pursuit.HudAt = now;
+                SendStop(pursuit, now, distance, inPlace, speedKph < _params.StopSpeedKph);
+            }
         }
     }
 
-    private void RewardPolicePlayer(Pursuit pursuit, long now)
+    /// <summary>The stop banner of the player being stopped (HUD only)</summary>
+    private void SendStop(Pursuit pursuit, long now, float distance, bool inPlace, bool standing)
+    {
+        var client = pursuit.Target.Client;
+        if (!Hud.IsActive(client)) return;
+        var packet = HudPackets.Stop(pursuit.Timeline, now, _params, pursuit.SpeedKph, distance, SlowLaneDirection > 0, pursuit.PoliceAhead, inPlace, standing,
+            pursuit.PolicePlayer != null, _driving.PreviewTicket(pursuit.Guid, pursuit.SpeedKph));
+        Hud.SendHud(client, packet);
+    }
+
+    private void RewardPolicePlayer(Pursuit pursuit, long now, byte driver)
     {
         if (pursuit.PolicePlayer is not { } police || !PoliceAlive(pursuit)) return;
         var key = (pursuit.PoliceGuid, pursuit.Guid);
         bool recently = _rewardedAt.TryGetValue(key, out long last) && now - last < (long)(_params.SameDriverRewardMinutes * 60_000);
         if (!recently) _rewardedAt[key] = now;
-        _driving.RewardPolice(police, pursuit.Name, recently);
+        _driving.RewardPolice(police, pursuit.Name, driver, recently);
     }
 
     private void End(Pursuit pursuit, long now, bool cooldown, string how)
@@ -218,6 +259,9 @@ public sealed class PoliceService : BackgroundService
             _byPolice.Remove(pursuit.PoliceKey);
             if (cooldown) _cooldownUntil[pursuit.Guid] = now + (long)(_params.CooldownMinutes * 60_000);
         }
+
+        // Hides the banner (the ticket card comes with the ticket)
+        if (pursuit.Target.Client is { } client && client.Guid == pursuit.Guid) Hud.SendHud(client, HudPackets.StopEnded());
 
         Log.Information("Police: stop of {Player} ended ({How}), {Speed:F0} km/h, by {Police}", pursuit.Name, how, pursuit.SpeedKph,
             pursuit.PolicePlayer?.Client?.Name ?? "AI");
@@ -247,8 +291,10 @@ public sealed class PoliceService : BackgroundService
 
         lock (_requestLock) _flags.Remove(target);
         Log.Information("Police: {Police} stops {Player} at {Speed:F0} km/h", player?.Client?.Name ?? $"AI {ai?.EntryCar.SessionId}", name, kph);
-        _driving.Send(target, _driving.Messages.StopRequest(kph));
-        if (player != null) _driving.Send(player, _driving.Messages.PoliceRequested(name));
+        _driving.Notify(target, DrivingNotice.StopRequest, _driving.Messages.StopRequest(kph));
+        if (player != null)
+            _driving.Notify(player, DrivingNotice.PoliceRequested, _driving.Messages.PoliceRequested(name),
+                HudPackets.Toast(HudToastKind.PoliceRequested, other: target.SessionId));
         return true;
     }
 
@@ -324,7 +370,8 @@ public sealed class PoliceService : BackgroundService
             foreach (var police in _policePlayers)
             {
                 if (police == car || Vector3.DistanceSquared(police.Status.Position, car.Status.Position) >= radarSquared) continue;
-                _driving.Send(police, _driving.Messages.Flagged(name, kph));
+                // The HUD's radio shows the flagged players
+                _driving.Notify(police, DrivingNotice.Flagged, _driving.Messages.Flagged(name, kph));
                 _onDutyUntil[police] = now + (long)(_params.FlagSeconds * 1000);
             }
         }
@@ -384,31 +431,84 @@ public sealed class PoliceService : BackgroundService
         lock (_requestLock)
         {
             if (IsBusy(police)) return false;
+            var (best, bestFlag) = PickTarget(police, now);
+            return best != null && TryStart(best, bestFlag.Guid, best.Client?.Name ?? $"#{best.SessionId}", bestFlag.Kph, now, null, police);
+        }
+    }
 
-            var forward = police.Status.Velocity;
-            EntryCar? best = null;
-            float bestDistance = _params.PlayerRequestMeters;
-            Flag bestFlag = default;
-            foreach (var (car, flag) in _flags.ToArray())
+    /// <summary>The flagged player a flash, the horn or /stop would ask to stop now: the nearest ahead within PlayerRequestMeters. Call with _requestLock held</summary>
+    private (EntryCar? Car, Flag Flag) PickTarget(EntryCar police, long now)
+    {
+        var forward = police.Status.Velocity;
+        EntryCar? best = null;
+        float bestDistance = _params.PlayerRequestMeters;
+        Flag bestFlag = default;
+        foreach (var (car, flag) in _flags)
+        {
+            if (car == police || now >= flag.Until || car.Client?.Guid != flag.Guid) continue;
+            lock (_lock)
             {
-                if (car == police || now >= flag.Until || car.Client?.Guid != flag.Guid) continue;
-                lock (_lock)
-                {
-                    if (_byTarget.ContainsKey(car)) continue;
-                }
+                if (_byTarget.ContainsKey(car)) continue;
+            }
 
-                var offset = car.Status.Position - police.Status.Position;
-                float distance = offset.Length();
-                // Ahead of the police car (or anywhere close when it stands still)
-                if (distance < bestDistance && (forward.LengthSquared() < 1 || Vector3.Dot(offset, forward) > 0))
+            var offset = car.Status.Position - police.Status.Position;
+            float distance = offset.Length();
+            // Ahead of the police car (or anywhere close when it stands still)
+            if (distance < bestDistance && (forward.LengthSquared() < 1 || Vector3.Dot(offset, forward) > 0))
+            {
+                best = car;
+                bestDistance = distance;
+                bestFlag = flag;
+            }
+        }
+
+        return (best, bestFlag);
+    }
+
+    /// <summary>The radio of police players on the HUD: the flagged players nearby, on change or every 2 s</summary>
+    private void SendRadios(long now)
+    {
+        foreach (var police in _radioSent.Keys)
+        {
+            if (!_policePlayers.Contains(police)) _radioSent.Remove(police);
+        }
+
+        foreach (var police in _policePlayers)
+        {
+            if (police.Client is not { } client || !Hud.IsActive(client)) continue;
+
+            var radio = new HudRadioPacket { RequestMeters = HudEncode.U16(_params.PlayerRequestMeters) };
+            if (_onDutyUntil.TryGetValue(police, out long until) && now < until) radio.Duty = HudEncode.U16((until - now) / 1000.0);
+            lock (_requestLock)
+            {
+                var near = _flags
+                    .Where(f => f.Key != police && now < f.Value.Until && f.Key.Client?.Guid == f.Value.Guid)
+                    .Select(f => (Car: f.Key, f.Value.Kph, Distance: Vector3.Distance(f.Key.Status.Position, police.Status.Position)))
+                    .Where(f => f.Distance < RadioMeters)
+                    .OrderBy(f => f.Distance)
+                    .Take(HudRadioPacket.Slots)
+                    .ToList();
+                var (next, _) = PickTarget(police, now);
+                for (int i = 0; i < near.Count; i++)
                 {
-                    best = car;
-                    bestDistance = distance;
-                    bestFlag = flag;
+                    radio.Set(i, near[i].Car.SessionId, HudEncode.U16(near[i].Kph));
+                    if (near[i].Car == next) radio.Next = (byte)i;
                 }
             }
 
-            return best != null && TryStart(best, bestFlag.Guid, best.Client?.Name ?? $"#{best.SessionId}", bestFlag.Kph, now, null, police);
+            lock (_lock)
+            {
+                if (_byPolice.TryGetValue(police, out var own))
+                {
+                    radio.StopId = own.Target.SessionId;
+                    radio.StopPhase = own.Timeline.Phase == PursuitPhase.Stopped ? HudStopPhase.Stopped : HudStopPhase.Requested;
+                }
+            }
+
+            string key = $"{radio.Duty}|{radio.Id0}:{radio.Kph0}|{radio.Id1}:{radio.Kph1}|{radio.Id2}:{radio.Kph2}|{radio.Id3}:{radio.Kph3}|{radio.Next}|{radio.StopId}:{radio.StopPhase}";
+            if (_radioSent.TryGetValue(police, out var sent) && sent.Key == key && now - sent.At < HudRadioRepeatMilliseconds) continue;
+            _radioSent[police] = (now, key);
+            Hud.SendHud(client, radio);
         }
     }
 
