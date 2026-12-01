@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Net;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -24,6 +25,9 @@ public class OnlineTests
     {
         Url = "https://acg.example.com", ServerId = "shutoko-1", Key = "server-key-0123456789abcdef", Salt = "official-salt-0123456789"
     };
+
+    /// <summary>Driving on an official server the ranking server confirmed at the start (OfficialCheck)</summary>
+    private static DrivingParams OfficialDriving() => new() { Enabled = true, Ranking = OfficialRanking(), Registered = true };
 
     /// <summary>A configuration with only these extra settings: the constructor would read server_cfg.ini and entry_list.ini</summary>
     private static ACServerConfiguration Configuration(ACExtraConfiguration extra)
@@ -357,7 +361,20 @@ public class OnlineTests
         Assert.That(new DrivingParams { Enabled = true, Ranking = { Url = "https://acg.example.com", ServerId = "shutoko-1", Key = "server-key-0123456789abcdef" } }.IsActive,
             Is.False, "no Salt");
         Assert.That(new DrivingParams { Enabled = false, Ranking = OfficialRanking() }.IsActive, Is.False, "an official server with driving off");
-        Assert.That(new DrivingParams { Enabled = true, Ranking = OfficialRanking() }.IsActive, Is.True);
+        Assert.That(new DrivingParams { Enabled = true, Ranking = OfficialRanking() }.IsActive, Is.False, "anyone can type the values: the ranking server has not confirmed them");
+        Assert.That(OfficialDriving().IsActive, Is.True);
+
+        // Enabled x a complete Ranking x the ranking server's word: only all three
+        foreach (bool enabled in new[] { false, true })
+        foreach (bool official in new[] { false, true })
+        foreach (bool registered in new[] { false, true })
+        {
+            var p = new DrivingParams { Enabled = enabled, Ranking = official ? OfficialRanking() : new RankingParams { Url = "https://acg.example.com" }, Registered = registered };
+            Assert.That(p.ClaimsOfficial, Is.EqualTo(enabled && official), $"claims: enabled {enabled}, official {official}, registered {registered}");
+            Assert.That(p.IsActive, Is.EqualTo(enabled && official && registered), $"active: enabled {enabled}, official {official}, registered {registered}");
+        }
+
+        Assert.That(new DrivingParams { Enabled = true, Ranking = null!, Registered = true }.IsActive, Is.False, "an empty Ranking section");
     }
 
     private static bool SteamAuthRefused(bool enabled, RankingParams ranking, bool useSteamAuth)
@@ -398,7 +415,12 @@ public class OnlineTests
             "{\"kind\":\"timeattack\",\"tiers\":[],\"cars\":[{\"model\":\"ks_toyota_gt86\",\"tier\":null,\"police\":false,\"slots\":3}," +
             "{\"model\":\"crown_police\",\"tier\":null,\"police\":false,\"slots\":1}],\"online\":null}"));
 
-        var official = CarSlots.Info(new DrivingParams { Enabled = true, Ranking = OfficialRanking() }, slots);
+        var unconfirmed = CarSlots.Info(new DrivingParams { Enabled = true, Ranking = OfficialRanking() }, slots);
+        Assert.That(unconfirmed.Tiers, Is.Empty, "a complete Ranking the ranking server did not confirm: no classes on sale");
+        Assert.That(unconfirmed.Cars, Is.EqualTo(new[] { new CarRow("ks_toyota_gt86", null, false, 3), new CarRow("crown_police", null, false, 1) }), "and no police");
+        Assert.That(unconfirmed.Online, Is.Null);
+
+        var official = CarSlots.Info(OfficialDriving(), slots);
         Assert.That(official.Tiers.Select(t => t.Id), Is.EqualTo(new[] { "C", "B", "A", "S" }));
         Assert.That(official.Cars, Is.EqualTo(new[]
         {
@@ -483,7 +505,7 @@ public class OnlineTests
     [Test]
     public void Report_MoneyEntriesStayPendingWhenTheRankingServerDidNotTakeThem()
     {
-        var extra = new ACExtraConfiguration { UseSteamAuth = true, Driving = new DrivingParams { Enabled = true, Hud = false, Ranking = OfficialRanking() } };
+        var extra = new ACExtraConfiguration { UseSteamAuth = true, Driving = new DrivingParams { Enabled = true, Hud = false, Ranking = OfficialRanking(), Registered = true } };
         var configuration = Configuration(extra);
         var driving = new DrivingService(configuration, null!, null!, [], new DrivingHud(configuration, null!, null!, null!));
         const ulong guid = 76561198000000001;
@@ -553,7 +575,9 @@ public class OnlineTests
         Assert.That(Driving(new DrivingParams { Ranking = OfficialRanking() }).NotOfficialReply(), Is.Null);
         Assert.That(Driving(new DrivingParams { Enabled = true, Ranking = { Url = "https://acg.example.com" } }).NotOfficialReply(),
             Is.EqualTo("ドライバーポイント・クラス・警察は公式サーバーだけの機能です"));
-        Assert.That(Driving(new DrivingParams { Enabled = true, Ranking = OfficialRanking() }).NotOfficialReply(), Is.Null, "driving runs: the commands answer");
+        Assert.That(Driving(new DrivingParams { Enabled = true, Ranking = OfficialRanking() }).NotOfficialReply(),
+            Is.EqualTo("ドライバーポイント・クラス・警察は公式サーバーだけの機能です"), "not confirmed by the ranking server");
+        Assert.That(Driving(OfficialDriving()).NotOfficialReply(), Is.Null, "driving runs: the commands answer");
     }
 
     private const ulong TaroGuid = 76561198000000001;
@@ -576,7 +600,7 @@ public class OnlineTests
     [Test]
     public async Task Join_AClassBoughtInTheAppWithinTheMinuteCounts_TheWalletIsAskedAgainBeforeRefusing()
     {
-        var p = new DrivingParams { Enabled = true, Ranking = OfficialRanking() };
+        var p = OfficialDriving();
         var driving = Driving(p);
         int calls = 0;
         // The central wallet's answer now, counting the calls
@@ -625,7 +649,7 @@ public class OnlineTests
     [Test]
     public void Join_MoneyLeavesOutTheEntriesTheWalletMayHaveApplied()
     {
-        var driving = Driving(new DrivingParams { Enabled = true, Ranking = OfficialRanking() });
+        var driving = Driving(OfficialDriving());
         string salt = driving.Params.Ranking.Salt;
         string S(long money) => driving.Messages.TierLocked("S", 1_000_000, money, inApp: true);
         long before = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - 10_000;
@@ -723,5 +747,247 @@ public class OnlineTests
         Assert.That(problems.IsNew(new UriFormatException("no base address")), Is.True);
         for (int i = 0; i < 100; i++) problems.IsNew(new InvalidOperationException($"at {i}"));
         Assert.That(problems.IsNew(new InvalidOperationException("at 1000")), Is.False, "not without bound");
+    }
+
+    [Test]
+    public void ServerCheck_SignsGetV1ServerLikeTheEntitlements()
+    {
+        var uri = RankingProtocol.ServerUri("https://acg.example.com/");
+        Assert.That(uri.ToString(), Is.EqualTo("https://acg.example.com/v1/server"));
+        Assert.That(RankingProtocol.SignedGet(uri), Is.EqualTo("GET /v1/server"));
+        // Python hmac, as the ranking server checks it
+        Assert.That(RankingProtocol.Sign("server-key-0123456789abcdef", "shutoko-1", 1_800_000_000_000, RankingProtocol.SignedGet(uri)),
+            Is.EqualTo("cb4de7fe81ccf2c4dcdb1e249a88f7512e057e07f7bf4585115e78c2d6df7e00"));
+        Assert.That(RankingProtocol.SignedGet(RankingProtocol.ServerUri("https://example.com/acg")), Is.EqualTo("GET /acg/v1/server"), "everything after the origin");
+
+        Assert.That(RankingProtocol.ServerIdOf("{\"id\":\"shutoko-1\",\"name\":\"ACG Shutoko\"}"), Is.EqualTo("shutoko-1"));
+        Assert.That(RankingProtocol.ServerIdOf("{\"id\":1}"), Is.Null);
+        Assert.That(RankingProtocol.ServerIdOf("[\"shutoko-1\"]"), Is.Null);
+        Assert.That(RankingProtocol.ServerIdOf("<html>"), Is.Null);
+        Assert.That(RankingProtocol.ErrorOf("{\"error\":\"unknown-server\"}"), Is.EqualTo("unknown-server"));
+        Assert.That(RankingProtocol.ErrorOf(""), Is.EqualTo(""));
+        Assert.That(RankingProtocol.HeartbeatOfficial("{\"ok\":true,\"ip\":\"203.0.113.5\",\"httpPort\":8081,\"official\":true}"), Is.True);
+        Assert.That(RankingProtocol.HeartbeatOfficial("{\"ok\":true,\"ip\":\"203.0.113.5\",\"httpPort\":8081,\"official\":false}"), Is.False);
+        Assert.That(RankingProtocol.HeartbeatOfficial("{\"official\":\"true\"}"), Is.False);
+        Assert.That(RankingProtocol.HeartbeatOfficial("<html>"), Is.False);
+    }
+
+    [Test]
+    public void OfficialCheck_TheRankingServerDecides_ItsLastConfirmationOnlyWhenItSaysNothing()
+    {
+        const string id = "shutoko-1";
+        const long now = 1_800_000_000_000, day = 24 * 3600_000L;
+        (int? Status, string Body, OfficialAnswer Answer)[] answers =
+        [
+            (200, "{\"id\":\"shutoko-1\",\"name\":\"ACG Shutoko\"}", OfficialAnswer.Registered),
+            (200, "{\"id\":\"shutoko-2\",\"name\":\"ACG Shutoko 2\"}", OfficialAnswer.Unknown),
+            (200, "<html>", OfficialAnswer.Unknown),
+            (401, "{\"error\":\"stale\"}", OfficialAnswer.Refused),
+            (401, "{\"error\":\"bad-signature\"}", OfficialAnswer.Refused),
+            (403, "{\"error\":\"unknown-server\"}", OfficialAnswer.Refused),
+            (404, "{\"error\":\"not-found\"}", OfficialAnswer.Unknown),
+            (429, "{\"error\":\"busy\"}", OfficialAnswer.Unknown),
+            (500, "{\"error\":\"server\"}", OfficialAnswer.Unknown),
+            (503, "", OfficialAnswer.Unknown),
+            (null, "", OfficialAnswer.Unknown)
+        ];
+        (string Name, OfficialConfirmation? Stored, bool Fresh)[] stored =
+        [
+            ("fresh", new OfficialConfirmation { ServerId = id, ConfirmedAt = now - 6 * day }, true),
+            ("stale", new OfficialConfirmation { ServerId = id, ConfirmedAt = now - 8 * day }, false),
+            ("another server id", new OfficialConfirmation { ServerId = "shutoko-2", ConfirmedAt = now - 60_000 }, false),
+            ("missing", null, false)
+        ];
+
+        foreach (var a in answers)
+        {
+            string name = a.Status == null ? "timeout" : $"{a.Status} {a.Body}";
+            Assert.That(OfficialCheck.Classify(a.Status, a.Body, id), Is.EqualTo(a.Answer), name);
+            foreach (var s in stored)
+            {
+                var expected = a.Answer switch
+                {
+                    OfficialAnswer.Registered => OfficialOutcome.Confirmed,
+                    OfficialAnswer.Refused => OfficialOutcome.NotRegistered,
+                    _ => s.Fresh ? OfficialOutcome.LastConfirmation : OfficialOutcome.Unconfirmed
+                };
+                var outcome = OfficialCheck.Decide(a.Status, a.Body, id, s.Stored, now);
+                Assert.That(outcome, Is.EqualTo(expected), $"{name}, {s.Name}");
+                Assert.That(outcome.Registered(), Is.EqualTo(expected is OfficialOutcome.Confirmed or OfficialOutcome.LastConfirmation), $"{name}, {s.Name}");
+            }
+        }
+
+        var fresh = stored[0].Stored;
+        Assert.That(OfficialCheck.Decide(403, "{\"error\":\"unknown-server\"}", id, fresh, now), Is.EqualTo(OfficialOutcome.NotRegistered), "a refusal wins over a fresh confirmation");
+        Assert.That(OfficialCheck.Decide(null, "", id, fresh, now), Is.EqualTo(OfficialOutcome.LastConfirmation));
+        Assert.That(OfficialCheck.Decide(404, "", id, null, now), Is.EqualTo(OfficialOutcome.Unconfirmed), "an older ranking server without the route");
+
+        Assert.That(OfficialCheck.IsFresh(new OfficialConfirmation { ServerId = id, ConfirmedAt = now - 7 * day }, id, now), Is.True, "7 days");
+        Assert.That(OfficialCheck.IsFresh(new OfficialConfirmation { ServerId = id, ConfirmedAt = now - 7 * day - 1 }, id, now), Is.False);
+        Assert.That(OfficialCheck.IsFresh(new OfficialConfirmation { ServerId = id, ConfirmedAt = now + 60_000 }, id, now), Is.True, "the clock set back a little since");
+        Assert.That(OfficialCheck.IsFresh(new OfficialConfirmation { ServerId = id, ConfirmedAt = now + day }, id, now), Is.False, "no confirmation from the future");
+        Assert.That(OfficialCheck.IsFresh(new OfficialConfirmation { ServerId = "", ConfirmedAt = now }, "", now), Is.False);
+        Assert.That(OfficialCheck.Classify(200, "{\"id\":\"\"}", ""), Is.EqualTo(OfficialAnswer.Unknown));
+    }
+
+    [Test]
+    public void OfficialCheck_TheConfirmationFile()
+    {
+        string dir = Path.Join(Path.GetTempPath(), "acg-official-" + Guid.NewGuid().ToString("N"));
+        string path = Path.Join(dir, "acg-data", OfficialCheck.FileName);
+        try
+        {
+            Assert.That(OfficialCheck.PathOf(new DrivingParams { DataFolder = Path.Join(dir, "acg-data") }), Is.EqualTo(path));
+            Assert.That(OfficialCheck.Load(path), Is.Null, "none yet");
+
+            OfficialCheck.Save(path, new OfficialConfirmation { ServerId = "shutoko-1", ConfirmedAt = 1_800_000_000_000 });
+            Assert.That(File.Exists(path + ".tmp"), Is.False, "written through a temporary file");
+            using (var doc = JsonDocument.Parse(File.ReadAllText(path)))
+            {
+                Assert.That(doc.RootElement.GetProperty("serverId").GetString(), Is.EqualTo("shutoko-1"));
+                Assert.That(doc.RootElement.GetProperty("confirmedAt").GetInt64(), Is.EqualTo(1_800_000_000_000));
+            }
+
+            var read = OfficialCheck.Load(path)!;
+            Assert.That((read.ServerId, read.ConfirmedAt), Is.EqualTo(("shutoko-1", 1_800_000_000_000L)));
+            OfficialCheck.Save(path, new OfficialConfirmation { ServerId = "shutoko-1", ConfirmedAt = 1_800_000_600_000 });
+            Assert.That(OfficialCheck.Load(path)!.ConfirmedAt, Is.EqualTo(1_800_000_600_000), "replaced");
+
+            OfficialCheck.Delete(path);
+            Assert.That(File.Exists(path), Is.False);
+            Assert.DoesNotThrow(() => OfficialCheck.Delete(path), "none to delete");
+
+            File.WriteAllText(path, "{\"serverId\": \"shutoko-1\", \"confirm");
+            Assert.That(OfficialCheck.Load(path), Is.Null, "half a file is no confirmation");
+            File.WriteAllText(path, "null");
+            Assert.That(OfficialCheck.Load(path), Is.Null);
+        }
+        finally
+        {
+            if (Directory.Exists(dir)) Directory.Delete(dir, true);
+        }
+    }
+
+    /// <summary>The ranking server for OfficialCheck: <paramref name="answer"/> gives each answer</summary>
+    private sealed class FakeRankingServer(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> answer) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => answer(request, cancellationToken);
+    }
+
+    private static Task<HttpResponseMessage> Answer(int status, string body) =>
+        Task.FromResult(new HttpResponseMessage((HttpStatusCode)status) { Content = new StringContent(body) });
+
+    [Test]
+    public async Task OfficialCheck_AtTheStart_TheRankingServersWordOrItsLastConfirmation()
+    {
+        string dir = Path.Join(Path.GetTempPath(), "acg-official-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var p = new DrivingParams { Enabled = true, Ranking = OfficialRanking(), DataFolder = dir };
+            string path = OfficialCheck.PathOf(p);
+            var requests = new List<(HttpMethod Method, string Url, string Server, string Time, string Signature)>();
+            Func<CancellationToken, Task<HttpResponseMessage>> answer = _ => Answer(200, "{\"id\":\"shutoko-1\",\"name\":\"ACG Shutoko\"}");
+            using var http = new HttpClient(new FakeRankingServer((request, token) =>
+            {
+                string Header(string name) => request.Headers.TryGetValues(name, out var values) ? values.Single() : "";
+                requests.Add((request.Method, request.RequestUri!.ToString(), Header(RankingProtocol.ServerHeader), Header(RankingProtocol.TimeHeader), Header(RankingProtocol.SignatureHeader)));
+                return answer(token);
+            })) { Timeout = TimeSpan.FromMilliseconds(300) };
+
+            // 200 with its ServerId: on, and confirmed now
+            Assert.That(await OfficialCheck.RunAsync(p, http), Is.EqualTo(OfficialOutcome.Confirmed));
+            Assert.That((p.Registered, p.IsActive), Is.EqualTo((true, true)));
+            var sent = requests.Single();
+            Assert.That((sent.Method, sent.Url, sent.Server), Is.EqualTo((HttpMethod.Get, "https://acg.example.com/v1/server", "shutoko-1")));
+            Assert.That(sent.Signature, Is.EqualTo(Hmac("server-key-0123456789abcdef", $"shutoko-1\n{sent.Time}\nGET /v1/server")));
+            var confirmed = OfficialCheck.Load(path)!;
+            Assert.That(confirmed.ServerId, Is.EqualTo("shutoko-1"));
+            Assert.That(confirmed.ConfirmedAt, Is.EqualTo(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()).Within(60_000));
+
+            // It can't answer (no answer in time, the network, a ranking server without the route): the confirmation counts, as it was
+            answer = async token =>
+            {
+                await Task.Delay(Timeout.Infinite, token);
+                throw new InvalidOperationException("never");
+            };
+            Assert.That(await OfficialCheck.RunAsync(p, http), Is.EqualTo(OfficialOutcome.LastConfirmation), "timeout");
+            Assert.That(p.Registered, Is.True);
+            answer = _ => throw new HttpRequestException("Connection refused");
+            Assert.That(await OfficialCheck.RunAsync(p, http), Is.EqualTo(OfficialOutcome.LastConfirmation), "network");
+            answer = _ => Answer(404, "{\"error\":\"not-found\"}");
+            Assert.That(await OfficialCheck.RunAsync(p, http), Is.EqualTo(OfficialOutcome.LastConfirmation), "404");
+            Assert.That(OfficialCheck.Load(path)!.ConfirmedAt, Is.EqualTo(confirmed.ConfirmedAt), "only the ranking server's word confirms");
+
+            // Not registered: off, the confirmation goes
+            answer = _ => Answer(403, "{\"error\":\"unknown-server\"}");
+            Assert.That(await OfficialCheck.RunAsync(p, http), Is.EqualTo(OfficialOutcome.NotRegistered));
+            Assert.That((p.Registered, p.IsActive, File.Exists(path)), Is.EqualTo((false, false, false)));
+
+            // Then unreachable at the next start: off
+            answer = _ => Answer(503, "");
+            Assert.That(await OfficialCheck.RunAsync(p, http), Is.EqualTo(OfficialOutcome.Unconfirmed));
+            Assert.That(p.Registered, Is.False);
+
+            // A confirmation older than 7 days, or of another ServerId, doesn't count
+            long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            OfficialCheck.Save(path, new OfficialConfirmation { ServerId = "shutoko-1", ConfirmedAt = now - 8 * 24 * 3600_000L });
+            Assert.That(await OfficialCheck.RunAsync(p, http), Is.EqualTo(OfficialOutcome.Unconfirmed));
+            OfficialCheck.Save(path, new OfficialConfirmation { ServerId = "shutoko-2", ConfirmedAt = now });
+            Assert.That(await OfficialCheck.RunAsync(p, http), Is.EqualTo(OfficialOutcome.Unconfirmed));
+            OfficialCheck.Save(path, new OfficialConfirmation { ServerId = "shutoko-1", ConfirmedAt = now - 3600_000 });
+            Assert.That(await OfficialCheck.RunAsync(p, http), Is.EqualTo(OfficialOutcome.LastConfirmation));
+
+            // Asked only when the configuration claims an official server; Registered never stays from before
+            int asked = requests.Count;
+            p.Enabled = false;
+            Assert.That(await OfficialCheck.RunAsync(p, http), Is.Null);
+            Assert.That(p.Registered, Is.False);
+            var community = new DrivingParams { Enabled = true, Ranking = { Url = "https://acg.example.com" }, DataFolder = dir, Registered = true };
+            Assert.That(await OfficialCheck.RunAsync(community, http), Is.Null);
+            Assert.That((community.Registered, requests.Count), Is.EqualTo((false, asked)));
+        }
+        finally
+        {
+            if (Directory.Exists(dir)) Directory.Delete(dir, true);
+        }
+    }
+
+    [Test]
+    public void OfficialRecord_SignedAnswersConfirmAgainEveryTenMinutes_ARefusalDeletesItForTheNextStart()
+    {
+        string dir = Path.Join(Path.GetTempPath(), "acg-official-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var p = OfficialDriving();
+            p.DataFolder = dir;
+            string path = OfficialCheck.PathOf(p);
+            const long t = 1_800_000_000_000, minute = 60_000;
+            OfficialCheck.Save(path, new OfficialConfirmation { ServerId = "shutoko-1", ConfirmedAt = t });
+
+            var record = new OfficialRecord(p);
+            Assert.That(record.Confirmed(t + 5 * minute), Is.False, "confirmed at the start 5 minutes ago");
+            Assert.That(record.Confirmed(t + 10 * minute), Is.True);
+            Assert.That(OfficialCheck.Load(path)!.ConfirmedAt, Is.EqualTo(t + 10 * minute));
+            Assert.That(record.Confirmed(t + 19 * minute), Is.False);
+            Assert.That(OfficialCheck.Load(path)!.ConfirmedAt, Is.EqualTo(t + 10 * minute));
+            Assert.That(record.Confirmed(t + 5 * minute), Is.True, "the clock set back: written at once, not in hours");
+
+            record.Refused(403, "unknown-server");
+            Assert.That(File.Exists(path), Is.False, "off from the next start");
+            Assert.That(p.IsActive, Is.True, "what runs now stays on");
+            Assert.DoesNotThrow(() => record.Refused(401, "bad-signature"), "again: nothing to delete");
+            Assert.That(record.Confirmed(t + 6 * minute), Is.True, "the ranking server took one after all: written at once");
+            Assert.That(OfficialCheck.Load(path)!.ServerId, Is.EqualTo("shutoko-1"));
+
+            // A server the ranking server did not confirm at the start never writes it
+            OfficialCheck.Delete(path);
+            var unconfirmed = new OfficialRecord(new DrivingParams { Enabled = true, Ranking = OfficialRanking(), DataFolder = dir });
+            Assert.That(unconfirmed.Confirmed(t), Is.False);
+            Assert.That(File.Exists(path), Is.False);
+        }
+        finally
+        {
+            if (Directory.Exists(dir)) Directory.Delete(dir, true);
+        }
     }
 }

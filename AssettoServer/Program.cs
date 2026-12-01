@@ -5,6 +5,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using AssettoServer.Network.Http;
+using AssettoServer.Server.Driving;
 using AssettoServer.Utils;
 using Autofac.Extensions.DependencyInjection;
 using CommandLine;
@@ -115,6 +116,10 @@ internal static class Program
             {
                 Log.Information("Using preset {Preset}", preset);
             }
+
+            // Before the services are made: DrivingHud, DrivingService, the police and the slot filter read DrivingParams.IsActive,
+            // which needs the ranking server's word that it knows this server
+            await OfficialCheck.RunAsync(config.Extra.Driving, token);
 
             var host = Host.CreateDefaultBuilder()
                 .UseServiceProviderFactory(new AutofacServiceProviderFactory())

@@ -8,10 +8,17 @@ namespace AssettoServer.Server.Configuration;
 [UsedImplicitly(ImplicitUseKindFlags.Assign, ImplicitUseTargetFlags.WithMembers)]
 public class DrivingParams
 {
-    [YamlMember(Description = "Official servers only (Driving.Ranking complete, UseSteamAuth on): driver points, money, licence colours, best laps, car classes and the police (DataFolder/driving.json)")]
+    [YamlMember(Description = "Official servers only (Driving.Ranking complete and known to the ranking server, UseSteamAuth on): driver points, money, licence colours, best laps, car classes and the police (DataFolder/driving.json)")]
     public bool Enabled { get; set; } = false;
-    /// <summary>Driving runs: only on an official server. AI driver types other than police work everywhere. Null safe: the validator asks before Ranking is checked</summary>
-    [YamlIgnore] public bool IsActive => Enabled && Ranking?.IsOfficial == true;
+    /// <summary>
+    /// Driving on with a complete Driving.Ranking: the configuration claims an official server, which anyone can type in.
+    /// Null safe: the validator asks before Ranking is checked
+    /// </summary>
+    [YamlIgnore] public bool ClaimsOfficial => Enabled && Ranking?.IsOfficial == true;
+    /// <summary>The ranking server knows this server (its ServerId and Key): set at the start, before the services (OfficialCheck)</summary>
+    [YamlIgnore] public bool Registered { get; set; }
+    /// <summary>Driving runs: only on an official server the ranking server knows. AI driver types other than police work everywhere</summary>
+    [YamlIgnore] public bool IsActive => ClaimsOfficial && Registered;
     [YamlMember(Description = "Folder of driving.json, relative to the working directory")]
     public string DataFolder { get; set; } = "acg-data";
     [YamlMember(Description = "Language of the chat messages and the HUD: ja or en")]

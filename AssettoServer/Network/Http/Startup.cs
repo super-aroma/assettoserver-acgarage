@@ -79,6 +79,7 @@ public class Startup
         builder.RegisterType<ACTcpServer>().AsSelf().SingleInstance();
         builder.RegisterType<ACUdpServer>().AsSelf().SingleInstance();
         builder.RegisterType<ACServer>().AsSelf().As<IHostedService>().SingleInstance();
+        builder.RegisterType<OfficialRecord>().AsSelf().SingleInstance();
         builder.RegisterType<DrivingHud>().AsSelf().SingleInstance();
         builder.RegisterType<DrivingService>().AsSelf().As<IHostedService>().SingleInstance();
         builder.RegisterType<PoliceService>().AsSelf().As<IHostedService>().SingleInstance();
