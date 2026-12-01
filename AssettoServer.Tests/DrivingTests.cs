@@ -195,6 +195,9 @@ public class DrivingTests
             var data = new DrivingData();
             data.Drivers["76561198000000001"] = new DriverRecord { Name = "Taro", Points = 42, Money = 1234, Km = 12.5, Tiers = { "B" } };
             data.Laps[DrivingStore.LapKey("shutoko", "main", "ks_toyota_gt86")] = new() { ["76561198000000001"] = new LapRecord { Name = "Taro", Ms = 83_456 } };
+            data.PendingDrivers.Add("76561198000000001");
+            data.PendingLaps.Add("shutoko|main|ks_toyota_gt86\t76561198000000001");
+            data.RankingServerId = "shutoko-1";
             DrivingStore.Save(path, data);
             Assert.That(File.Exists(path + ".tmp"), Is.False);
 
@@ -202,6 +205,9 @@ public class DrivingTests
             var r = read.Drivers["76561198000000001"];
             Assert.That((r.Name, r.Points, r.Money, r.Km, r.Tiers.Single()), Is.EqualTo(("Taro", 42, 1234L, 12.5, "B")));
             Assert.That(read.Laps["shutoko|main|ks_toyota_gt86"]["76561198000000001"].Ms, Is.EqualTo(83_456));
+            Assert.That(read.PendingDrivers, Is.EqualTo(new[] { "76561198000000001" }), "unreported changes survive a restart");
+            Assert.That(read.PendingLaps, Is.EqualTo(new[] { "shutoko|main|ks_toyota_gt86\t76561198000000001" }));
+            Assert.That(read.RankingServerId, Is.EqualTo("shutoko-1"));
 
             File.WriteAllText(path, "{ broken");
             Assert.That(DrivingStore.Load(path).Drivers, Is.Empty);
@@ -269,6 +275,24 @@ public class DrivingTests
         Assert.That(DrivingRules.License(police, Now, P), Is.EqualTo(LicenseColor.Blue), "no longer gold");
         Assert.That(DrivingRules.PoliceContact(police, Now + 60_000, P), Is.True, "again while suspended: kicked");
         Assert.That(DrivingRules.PoliceContact(police, Now + 40 * 60_000, P), Is.False, "after the suspension");
+    }
+
+    [Test]
+    public void RankingProtocol_HashesSteamIdsAndSignsReports()
+    {
+        // Same vectors as the ranking server's tests (Python hmac)
+        Assert.That(RankingProtocol.DriverId("official-salt-0123456789", 76561198000000001), Is.EqualTo("e8ffe19b452148d111e8da4e7b666e6b"));
+        string body = RankingProtocol.Serialize(new RankingReport());
+        Assert.That(body, Is.EqualTo("{\"drivers\":[],\"laps\":[]}"));
+        Assert.That(RankingProtocol.Sign("server-key-0123456789abcdef", "shutoko-1", 1_800_000_000_000, body),
+            Is.EqualTo("3600a76beda2c36e0a0701abdf3237a7e99bd3a83a2d96a26b6f26aa93c50cef"));
+
+        string withData = RankingProtocol.Serialize(new RankingReport
+        {
+            Drivers = { new RankingDriver { Id = "ab", Name = "Taro", Points = 5, Km = 1.5, License = "blue" } },
+            Laps = { new RankingLap { Id = "ab", Name = "Taro", Track = "t", Layout = "l", Car = "c", Ms = 1000, At = 2 } }
+        });
+        Assert.That(withData, Does.Contain("\"lastSeenAt\":0").And.Contain("\"ms\":1000").And.Contain("\"license\":\"blue\""));
     }
 
     [Test]

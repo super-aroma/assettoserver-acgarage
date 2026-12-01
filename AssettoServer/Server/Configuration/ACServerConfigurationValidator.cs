@@ -22,6 +22,14 @@ public class ACServerConfigurationValidator : AbstractValidator<ACServerConfigur
                 driving.RuleFor(d => d.DataFolder).NotEmpty();
                 driving.RuleFor(d => d.Language).Must(l => l is "ja" or "en").WithMessage("Driving.Language must be ja or en");
                 driving.RuleFor(d => d.Police).NotNull();
+                driving.RuleFor(d => d.Tiers).NotNull();
+                driving.RuleFor(d => d.Ranking).NotNull().ChildRules(ranking =>
+                {
+                    ranking.RuleFor(r => r.ServerId).NotEmpty().When(r => !string.IsNullOrEmpty(r.Url));
+                    ranking.RuleFor(r => r.Key).MinimumLength(16).When(r => !string.IsNullOrEmpty(r.Url));
+                    ranking.RuleFor(r => r.Salt).MinimumLength(16).When(r => !string.IsNullOrEmpty(r.Url));
+                    ranking.RuleFor(r => r.UploadMinutes).GreaterThanOrEqualTo(1);
+                });
             });
 
             extra.RuleFor(x => x.AiParams).ChildRules(aiParams =>

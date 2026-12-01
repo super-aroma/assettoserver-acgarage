@@ -38,6 +38,9 @@ public sealed class DrivingService : BackgroundService
     private readonly Dictionary<EntryCar, (Vector3 Position, float Speed, long Time)> _samples = new();
     private readonly Dictionary<ulong, long> _lastContactMessage = new();
     private readonly Dictionary<ulong, LicenseColor> _licenses = new();
+    // Changed since the last report to the ranking server
+    private readonly HashSet<string> _changedDrivers = new();
+    private readonly HashSet<(string LapKey, string Id)> _changedLaps = new();
 
     public DrivingService(ACServerConfiguration configuration, EntryCarManager entryCarManager, SessionManager sessionManager)
     {
@@ -60,6 +63,7 @@ public sealed class DrivingService : BackgroundService
         if (!Enabled) return Task.CompletedTask;
 
         _data = DrivingStore.Load(_path);
+        LoadPendingRankingChanges();
         Log.Information("Driving: {Drivers} drivers in {Path}", _data.Drivers.Count, Path.GetFullPath(_path));
         _entryCarManager.ClientConnected += OnClientConnected;
         _entryCarManager.ClientDisconnected += OnClientDisconnected;
@@ -102,11 +106,38 @@ public sealed class DrivingService : BackgroundService
         }
     }
 
+    /// <summary>
+    /// Changes not reported before the last stop are reported now. A new ranking server (ServerId) gets everything once,
+    /// also the records from before ranking was set up
+    /// </summary>
+    private void LoadPendingRankingChanges()
+    {
+        _changedDrivers.UnionWith(_data.PendingDrivers);
+        foreach (string pending in _data.PendingLaps)
+        {
+            int tab = pending.IndexOf('\t');
+            if (tab > 0) _changedLaps.Add((pending[..tab], pending[(tab + 1)..]));
+        }
+
+        var ranking = _params.Ranking;
+        if (string.IsNullOrWhiteSpace(ranking.Url) || _data.RankingServerId == ranking.ServerId) return;
+
+        _changedDrivers.UnionWith(_data.Drivers.Keys);
+        foreach (var (lapKey, laps) in _data.Laps)
+        {
+            foreach (string id in laps.Keys) _changedLaps.Add((lapKey, id));
+        }
+        _data.RankingServerId = ranking.ServerId;
+        _dirty = true;
+    }
+
     private void Save()
     {
         lock (_lock)
         {
             if (!_dirty) return;
+            _data.PendingDrivers = _changedDrivers.ToList();
+            _data.PendingLaps = _changedLaps.Select(l => $"{l.LapKey}\t{l.Id}").ToList();
             try
             {
                 DrivingStore.Save(_path, _data);
@@ -157,6 +188,7 @@ public sealed class DrivingService : BackgroundService
         if (!string.IsNullOrEmpty(client.Name) && r.Name != client.Name) r.Name = client.Name;
         r.LastSeenAt = UnixNow;
         _dirty = true;
+        _changedDrivers.Add(key);
         return r;
     }
 
@@ -228,6 +260,7 @@ public sealed class DrivingService : BackgroundService
             if (!laps.TryGetValue(id, out var best) || lap.LapTime < best.Ms)
             {
                 laps[id] = new LapRecord { Name = r.Name, Ms = lap.LapTime, At = UnixNow };
+                _changedLaps.Add((key, id));
                 int rank = 1 + laps.Values.Count(l => l.Ms < lap.LapTime);
                 message = Messages.LapBest(lap.LapTime, client.EntryCar.Model, rank);
             }
@@ -429,6 +462,7 @@ public sealed class DrivingService : BackgroundService
             r.Tickets++;
             DrivingRules.Penalize(r, points, fine, UnixNow, true, _params);
             _dirty = true;
+            _changedDrivers.Add(Key(guid));
         }
     }
 
@@ -447,6 +481,65 @@ public sealed class DrivingService : BackgroundService
         }
 
         Send(car, message);
+    }
+
+    /// <summary>Drivers and best laps changed since the last call, for the ranking server; null if nothing changed</summary>
+    public (RankingReport Report, string[] Drivers, (string, string)[] Laps)? TakeRankingChanges(string salt)
+    {
+        lock (_lock)
+        {
+            long now = UnixNow;
+            // A licence also turns gold with time alone (GoldCleanDays), without any change to the record
+            foreach (var (key, r) in _data.Drivers)
+            {
+                if (r.ReportedLicense.Length > 0 && r.ReportedLicense != LicenseName(r, now)) _changedDrivers.Add(key);
+            }
+
+            if (_changedDrivers.Count == 0 && _changedLaps.Count == 0) return null;
+
+            var report = new RankingReport();
+            foreach (string key in _changedDrivers)
+            {
+                if (!_data.Drivers.TryGetValue(key, out var r) || !ulong.TryParse(key, out ulong guid)) continue;
+                string license = LicenseName(r, now);
+                r.ReportedLicense = license;
+                report.Drivers.Add(new RankingDriver
+                {
+                    Id = RankingProtocol.DriverId(salt, guid), Name = r.Name, Points = r.Points, Km = Math.Round(r.Km, 2),
+                    License = license, Tickets = r.Tickets, Escapes = r.Escapes, LastSeenAt = r.LastSeenAt
+                });
+            }
+
+            foreach (var (lapKey, id) in _changedLaps)
+            {
+                if (!_data.Laps.TryGetValue(lapKey, out var laps) || !laps.TryGetValue(id, out var lap) || !ulong.TryParse(id, out ulong guid)) continue;
+                var parts = lapKey.Split('|');
+                report.Laps.Add(new RankingLap
+                {
+                    Id = RankingProtocol.DriverId(salt, guid), Name = lap.Name, Track = parts[0], Layout = parts.Length > 1 ? parts[1] : "",
+                    Car = parts.Length > 2 ? parts[2] : "", Ms = lap.Ms, At = lap.At
+                });
+            }
+
+            var taken = (report, _changedDrivers.ToArray(), _changedLaps.ToArray());
+            _changedDrivers.Clear();
+            _changedLaps.Clear();
+            _dirty = true;
+            return taken;
+        }
+    }
+
+    private string LicenseName(DriverRecord r, long now) => DrivingRules.License(r, now, _params).ToString().ToLowerInvariant();
+
+    /// <summary>The report did not reach the ranking server: send these again next time</summary>
+    public void RestoreRankingChanges(string[] drivers, (string, string)[] laps)
+    {
+        lock (_lock)
+        {
+            _changedDrivers.UnionWith(drivers);
+            _changedLaps.UnionWith(laps);
+            _dirty = true;
+        }
     }
 
     public IReadOnlyList<DriverRow> TopDrivers(int limit)
