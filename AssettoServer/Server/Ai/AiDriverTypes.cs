@@ -242,14 +242,60 @@ public struct AiTailgate
 
     public readonly float Seconds(long now) => _leader == null ? 0 : (now - _since) / 1000.0f;
 
-    /// <summary>High beam on: from FlashAfterSeconds, every FlashRepeatSeconds two short flashes</summary>
+    /// <summary>
+    /// High beam on, rapid flashing in bursts (鬼パッシング): from FlashAfterSeconds a round every FlashRepeatSeconds of
+    /// FlashBurstsPerRound bursts, FlashBurstGapSeconds apart, each FlashBurstCount flashes of FlashOnSeconds with
+    /// FlashOffSeconds between them; dark for the rest of the round. Sampled at every status update of the car.
+    /// </summary>
     public readonly bool HighBeam(long now, TailgatingParams p)
     {
-        float t = Seconds(now) - p.FlashAfterSeconds;
-        if (_leader == null || t < 0) return false;
+        if (!TryGetFlashRound(now, p, out long inRound)) return false;
 
-        float inCycle = p.FlashRepeatSeconds > 0 ? t % p.FlashRepeatSeconds : t;
-        return inCycle < 0.25f || (inCycle >= 0.5f && inCycle < 0.75f);
+        var f = new FlashTiming(p);
+        long burstIndex = inRound / (f.Burst + f.Gap);
+        if (burstIndex >= f.Bursts) return false;
+
+        long inBurst = inRound - burstIndex * (f.Burst + f.Gap);
+        return inBurst < f.Burst && inBurst % (f.On + f.Off) < f.On;
+    }
+
+    /// <summary>
+    /// In the flashing part of a round, from its first flash to the end of its last, the pauses between the bursts
+    /// included: for the car ahead, which looks at the obstacle detection rate and could miss a single short flash
+    /// </summary>
+    public readonly bool Flashing(long now, TailgatingParams p) =>
+        TryGetFlashRound(now, p, out long inRound) && inRound < new FlashTiming(p).Round;
+
+    /// <summary>Time since the start of the current flash round (ms), false before FlashAfterSeconds or without a leader</summary>
+    private readonly bool TryGetFlashRound(long now, TailgatingParams p, out long inRound)
+    {
+        inRound = now - _since - Milliseconds(p.FlashAfterSeconds);
+        if (_leader == null || inRound < 0) return false;
+
+        long repeat = Milliseconds(p.FlashRepeatSeconds);
+        if (repeat > 0) inRound %= repeat;
+        return true;
+    }
+
+    private static long Milliseconds(float seconds) => (long)MathF.Round(seconds * 1000);
+
+    /// <summary>The flash pattern in whole milliseconds, so the windows are exact</summary>
+    private readonly struct FlashTiming
+    {
+        public readonly long On, Off, Gap, Burst, Round;
+        public readonly int Bursts;
+
+        public FlashTiming(TailgatingParams p)
+        {
+            On = Math.Max(1, Milliseconds(p.FlashOnSeconds));
+            Off = Math.Max(0, Milliseconds(p.FlashOffSeconds));
+            Gap = Math.Max(0, Milliseconds(p.FlashBurstGapSeconds));
+            Bursts = Math.Max(1, p.FlashBurstsPerRound);
+            int count = Math.Max(1, p.FlashBurstCount);
+            // First flash on to the end of the last one
+            Burst = count * On + (count - 1) * Off;
+            Round = Bursts * Burst + (Bursts - 1) * Gap;
+        }
     }
 
     /// <summary>Horn on: from HornAfterSeconds, half a second every HornRepeatSeconds</summary>

@@ -152,9 +152,13 @@ public class AiState
     // The car ahead that holds this one up (overtaking; Jerk: flashing, honking, passing on the slow side), and its speed
     private AiTailgate _heldUp;
     private float _heldUpSpeed;
+    // Jerk: flashing (a round of bursts) or honking at the car ahead at the last obstacle detection
+    private bool _jerkSignalling;
     // Jerk: passing the car it tailgated on the slow side, cutting back in front of it, maybe a show (AiJerkPass)
     private AiJerkPass _pass;
     private int _passTargetSpawn;
+    // Jerk passing on the slow side, until it has cut back in: its acceleration limit (PassAccelerationMs2), 0 otherwise
+    private float _passMaxAcceleration;
     // Jerk: braking late for this car ahead (CloseInAcceleration); catching up with a slower player in its lane
     private object? _closeInBrakingFor;
     private bool _approachingPlayer;
@@ -509,10 +513,12 @@ public class AiState
         _pressSignalled = false;
         _heldUp = default;
         _heldUpSpeed = 0;
+        _jerkSignalling = false;
         _onDuty = false;
         _duty = default;
         // A new driver: no target, no show cooldowns
         _pass = default;
+        _passMaxAcceleration = 0;
         _closeInBrakingFor = null;
         _approachingPlayer = false;
         _lcCutIn = false;
@@ -1414,6 +1420,9 @@ public class AiState
 
         float freeAcceleration = FreeAcceleration(speed, desiredSpeed);
         if (_onDuty) freeAcceleration = PoliceFreeAcceleration(speed, desiredSpeed, freeAcceleration);
+        // Jerk passing on the slow side: flat out
+        _passMaxAcceleration = IsJerkFlooringIt(now) ? MathF.Max(_accMaxAcceleration, Tailgating.PassAccelerationMs2) : 0;
+        if (_passMaxAcceleration > 0) freeAcceleration = JerkPassFreeAcceleration(speed, desiredSpeed, freeAcceleration);
         float acceleration = freeAcceleration;
         float targetSpeed = desiredSpeed;
         var reason = AiTraceReason.Free;
@@ -1579,7 +1588,7 @@ public class AiState
             acceleration = MathF.Min(acceleration, -Tailgating.BrakeCheckMs2);
         }
 
-        acceleration = Math.Clamp(acceleration, -EntryCar.AiDeceleration, _onDuty ? PoliceMaxAcceleration() : _accMaxAcceleration);
+        acceleration = Math.Clamp(acceleration, -EntryCar.AiDeceleration, _onDuty ? PoliceMaxAcceleration() : MathF.Max(_accMaxAcceleration, _passMaxAcceleration));
 
         if (speed == 0)
         {
@@ -2415,6 +2424,22 @@ public class AiState
     /// <summary>Jerk: desired speed while passing a car on the slow side, at least PassSpeedKph faster than that car</summary>
     private float JerkPassSpeed(float targetSpeed) => MathF.Max(InitialMaxSpeed, targetSpeed + Tailgating.PassSpeedKph / 3.6f);
 
+    /// <summary>Jerk passing on the slow side, from moving out until it has cut back in: floors it (not while squeezing, it keeps pace then)</summary>
+    private bool IsJerkFlooringIt(long now) => _driverType == AiDriverType.Jerk && _pass.IsActive(now) && !_pass.HasCutIn && !_pass.IsSqueezing(now);
+
+    // Jerk passing: flat out until this close below its passing speed (m/s), then lifting off
+    private const float PassEaseOffMs = 8 / 3.6f;
+
+    /// <summary>
+    /// Jerk passing on the slow side (TailgatingParams.PassAccelerationMs2): flat out until PassEaseOffMs below its passing
+    /// speed, then less and less, down to the IDM free road term (that one lifts off far below the desired speed)
+    /// </summary>
+    private float JerkPassFreeAcceleration(float speed, float desiredSpeed, float freeAcceleration)
+    {
+        if (speed >= desiredSpeed) return freeAcceleration;
+        return MathF.Max(freeAcceleration, _passMaxAcceleration * MathF.Min(1, (desiredSpeed - speed) / PassEaseOffMs));
+    }
+
     private static AiJerkTarget JerkTargetInfo(object car) => car is AiState ai
         ? new AiJerkTarget(false, ai.DriverType == AiDriverType.Police, ai.CurrentSpeed)
         : new AiJerkTarget(true, ((EntryCar)car).IsPoliceSlot, ((EntryCar)car).Status.Velocity.Length());
@@ -2833,14 +2858,16 @@ public class AiState
         _heldUp.Update(now, heldUpBy);
         if (heldUpBy != null) _heldUpSpeed = heldUpSpeed;
 
-        if (jerk && (_heldUp.HighBeam(now, tailgating) || _heldUp.Horn(now, tailgating)))
+        bool signalling = jerk && (_heldUp.Flashing(now, tailgating) || _heldUp.Horn(now, tailgating));
+        if (signalling)
         {
-            bool first = SignalAt == 0 || now - SignalAt > 1000;
             SignalAt = now;
             SignalTarget = _heldUp.Leader as AiState;
-            if (first && _trace.Enabled)
+            // Traced when a round of flashes or a honk starts
+            if (!_jerkSignalling && _trace.Enabled)
                 _trace.Event("jerk_signal", this, $"\"pt\":{CurrentSplinePointId},\"ai\":{SignalTarget?.TraceId ?? -1},\"pl\":{(_heldUp.Leader as EntryCar)?.SessionId ?? -1},\"held\":{AiTrace.F(_heldUp.Seconds(now))}");
         }
+        _jerkSignalling = signalling;
     }
 
     /// <summary>
@@ -3368,8 +3395,9 @@ public class AiState
         var visualParams = _configuration.Extra.AiParams.Visuals;
         if (visualParams.Enabled)
         {
+            // Jerk passing: full throttle at PassAccelerationMs2
             _visuals.Update(visualParams, EntryCar, tangent, moveMeters, dt / 1000.0f, CurrentSpeed, Acceleration,
-                AccEnabled ? _accMaxAcceleration : EntryCar.AiAcceleration, brakeLights, currentTime);
+                AccEnabled ? MathF.Max(_accMaxAcceleration, _passMaxAcceleration) : EntryCar.AiAcceleration, brakeLights, currentTime);
             Status.SteerAngle = _visuals.SteerAngle;
             Status.WheelAngle = _visuals.WheelAngle;
             Status.EngineRpm = _visuals.EngineRpm;

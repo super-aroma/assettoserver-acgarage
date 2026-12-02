@@ -157,6 +157,34 @@ public class AiTrafficScenarioTests
         Assert.That(sim.Contacts, Is.Empty);
     }
 
+    [TestCase(3, 90)]
+    [TestCase(2, 250)]
+    public void Jerk_PassesOnTheSlowSide_FlatOut(int lanes, float slowLaneSpacing)
+    {
+        var (sim, jerk, player) = JerkBehindPlayer(lanes, slowLaneSpacing);
+        using var _ = sim;
+        var tailgating = sim.AiParams.DriverTypes.Tailgating;
+        float carAcceleration = sim.AiParams.DefaultAcceleration;
+
+        var samples = new List<(long Time, float Acceleration, float Advantage, byte Gas)>();
+        sim.Run(50, () => samples.Add((sim.Now, jerk.Acceleration, jerk.CurrentSpeed - player.Speed, jerk.Status.Gas)));
+
+        string events = Events(sim, jerk);
+        long passAt = Time(sim.EventsOf("jerk_pass", jerk).Single());
+        long cutInAt = Time(sim.EventsOf("lc_start", jerk).Single(e => Int(e, "cut") == 1));
+        long endAt = Time(sim.EventsOf("jerk_pass_end", jerk).Single());
+        var passing = samples.Where(s => s.Time >= passAt && s.Time < cutInAt).ToList();
+
+        // Its own acceleration before and after, PassAccelerationMs2 from moving out until it has cut back in
+        Assert.That(samples.Where(s => s.Time < passAt).Max(s => s.Acceleration), Is.LessThanOrEqualTo(carAcceleration + 0.001f), events);
+        Assert.That(samples.Where(s => s.Time > endAt).Max(s => s.Acceleration), Is.LessThanOrEqualTo(carAcceleration + 0.001f));
+        Assert.That(passing.Max(s => s.Acceleration), Is.InRange(tailgating.PassAccelerationMs2 - 0.05f, tailgating.PassAccelerationMs2 + 0.001f), events);
+        Assert.That(passing.Count(s => s.Acceleration >= tailgating.PassAccelerationMs2 - 0.05f), Is.GreaterThanOrEqualTo(10), "flat out for a second or more");
+        Assert.That(Kmh(passing.Max(s => s.Advantage)), Is.GreaterThan(tailgating.PassSpeedKph - 3), "up to PassSpeedKph faster than the player");
+        Assert.That(passing.Max(s => s.Gas), Is.GreaterThanOrEqualTo(250), "full throttle");
+        Assert.That(sim.Contacts, Is.Empty);
+    }
+
     [Test]
     public void Jerk_Squeeze_KeepsItsDistanceToTheSide()
     {
