@@ -15,6 +15,7 @@ using AssettoServer.Server.CMContentProviders;
 using AssettoServer.Server.Configuration;
 using AssettoServer.Server.Driving;
 using AssettoServer.Server.GeoParams;
+using AssettoServer.Server.Navi;
 using AssettoServer.Server.OpenSlotFilters;
 using AssettoServer.Server.Plugin;
 using AssettoServer.Server.TrackParams;
@@ -86,6 +87,7 @@ public class Startup
         builder.RegisterType<RankingUploader>().AsSelf().As<IHostedService>().SingleInstance();
         builder.RegisterType<OnlineWallet>().AsSelf().SingleInstance();
         builder.RegisterType<OnlineLobby>().AsSelf().As<IHostedService>().SingleInstance();
+        builder.RegisterType<NaviService>().AsSelf().SingleInstance().AutoActivate();
         builder.RegisterType<OpenSlotFilterChain>().AsSelf().SingleInstance();
         builder.RegisterType<WhitelistSlotFilter>().As<IOpenSlotFilter>();
         builder.RegisterType<GuidSlotFilter>().As<IOpenSlotFilter>();

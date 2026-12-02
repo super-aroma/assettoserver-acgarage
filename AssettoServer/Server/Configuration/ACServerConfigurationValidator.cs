@@ -52,6 +52,17 @@ public class ACServerConfigurationValidator : AbstractValidator<ACServerConfigur
                 });
             });
 
+            extra.RuleFor(x => x.Navi).NotNull().ChildRules(navi =>
+            {
+                navi.RuleFor(n => n.Teleport).IsInEnum();
+                navi.RuleFor(n => n.TeleportCooldownSeconds).GreaterThanOrEqualTo(0);
+                navi.RuleFor(n => n.TeleportAfterContactSeconds).GreaterThanOrEqualTo(0);
+                navi.RuleFor(n => n.RadioStations).NotNull();
+                // The players' games open these addresses
+                navi.RuleForEach(n => n.RadioStations).Must(s => s != null && HttpUrl(s.Url))
+                    .WithMessage("Navi.RadioStations: every station needs a Url that is an http or https address");
+            });
+
             extra.RuleFor(x => x.AiParams).ChildRules(aiParams =>
             {
                 aiParams.RuleFor(ai => ai.MinSpawnDistancePoints).LessThanOrEqualTo(ai => ai.MaxSpawnDistancePoints);

@@ -29,7 +29,7 @@ public class ACClientAuthenticationHandler : AuthenticationHandler<ACClientAuthe
             return Task.FromResult(AuthenticateResult.Fail("Header Not Found."));
         }
 
-        if (!int.TryParse(carIdHdr, out var carId))
+        if (!int.TryParse(carIdHdr, out var carId) || carId < 0 || carId >= _entryCarManager.EntryCars.Length)
         {
             return Task.FromResult(AuthenticateResult.Fail("Invalid car id."));
         }
