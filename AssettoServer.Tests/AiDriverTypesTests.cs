@@ -145,16 +145,12 @@ public class AiDriverTypesTests
         Assert.That(t.Leader, Is.SameAs(leader));
 
         // nothing before FlashAfterSeconds (2.5 s)
-        Assert.That(t.HighBeam(3000, p), Is.False);
-        Assert.That(t.HasSignalled(3000, p), Is.False);
-        // two short flashes: 0-0.25 s and 0.5-0.75 s after 2.5 s
-        Assert.That(t.HighBeam(3600, p), Is.True);
-        Assert.That(t.HighBeam(3850, p), Is.False);
-        Assert.That(t.HighBeam(4100, p), Is.True);
-        Assert.That(t.HighBeam(4400, p), Is.False);
-        Assert.That(t.HasSignalled(3600, p), Is.True);
-        // again FlashRepeatSeconds (4 s) later
-        Assert.That(t.HighBeam(7600, p), Is.True);
+        Assert.That(t.HighBeam(3499, p), Is.False);
+        Assert.That(t.HasSignalled(3499, p), Is.False);
+        // then rapid flashing (Tailgate_FlashesInRapidBursts), again FlashRepeatSeconds later
+        Assert.That(t.HighBeam(3500, p), Is.True);
+        Assert.That(t.HasSignalled(3500, p), Is.True);
+        Assert.That(t.HighBeam(3500 + (long)(p.FlashRepeatSeconds * 1000), p), Is.True);
 
         // horn from 6 s for half a second
         Assert.That(t.Horn(6900, p), Is.False);
@@ -176,6 +172,104 @@ public class AiDriverTypesTests
         Assert.That(t.WantsUndertake(20000, p), Is.False);
     }
 
+    /// <summary>On and off times (ms) of the high beam from <paramref name="from"/> to <paramref name="to"/>, sampled every millisecond</summary>
+    private static List<(long On, long Off)> Flashes(AiTailgate t, TailgatingParams p, long from, long to)
+    {
+        var flashes = new List<(long On, long Off)>();
+        long on = -1;
+        for (long now = from; now < to; now++)
+        {
+            bool highBeam = t.HighBeam(now, p);
+            if (highBeam && on < 0) on = now;
+            else if (!highBeam && on >= 0)
+            {
+                flashes.Add((on, now));
+                on = -1;
+            }
+        }
+
+        if (on >= 0) flashes.Add((on, to));
+        return flashes;
+    }
+
+    [Test]
+    public void Tailgate_FlashesInRapidBursts()
+    {
+        // 鬼パッシング: パッパッパッパッ…パッパッパッパッ, dark until the next round
+        var p = new TailgatingParams
+        {
+            FlashAfterSeconds = 2, FlashRepeatSeconds = 3, FlashBurstCount = 4, FlashBurstsPerRound = 2,
+            FlashOnSeconds = 0.12f, FlashOffSeconds = 0.12f, FlashBurstGapSeconds = 0.45f
+        };
+        var t = new AiTailgate();
+        t.Update(1000, new object());
+
+        // Rounds from 2 s after being held up (3000), every 3 s. A burst: 4 x 120 ms on with 120 ms off between them, 840 ms
+        // from the first flash to the end of the last; the second burst 450 ms after the end of the first
+        var expected = new List<(long On, long Off)>();
+        foreach (long round in new long[] { 3000, 6000 })
+        foreach (long burst in new long[] { 0, 840 + 450 })
+        for (int flash = 0; flash < 4; flash++)
+        {
+            long on = round + burst + flash * 240;
+            expected.Add((on, on + 120));
+        }
+
+        Assert.That(Flashes(t, p, 1000, 9000), Is.EqualTo(expected));
+        Assert.That(t.HighBeam(8999, p), Is.False, "dark until the third round");
+        Assert.That(t.HighBeam(9000, p), Is.True);
+
+        // The round as a whole for the car ahead: from its first flash to the end of its last, the pause included
+        Assert.That(t.Flashing(2999, p), Is.False);
+        Assert.That(t.Flashing(3000, p), Is.True);
+        Assert.That(t.Flashing(3000 + 840 + 200, p), Is.True, "between the bursts");
+        Assert.That(t.Flashing(3000 + 2129, p), Is.True);
+        Assert.That(t.Flashing(3000 + 2130, p), Is.False);
+        Assert.That(t.Flashing(6000, p), Is.True);
+
+        // Without a leader no flashing
+        t.Update(6000 + AiTailgate.GraceMilliseconds + 1, null);
+        Assert.That(t.HighBeam(9000, p), Is.False);
+        Assert.That(t.Flashing(9000, p), Is.False);
+    }
+
+    /// <summary>
+    /// The clients see an AI car only at the server's update rate: AiUpdater moves it and sets its status flags (high beam)
+    /// in the main loop at CLIENT_SEND_INTERVAL_HZ, and the same loop sends it to every client within NetworkBubbleDistance
+    /// at once (ACServer.MainLoop, ticks every 1000 / Hz ms: 55 ms at the 18 Hz of AC Garage, 50 ms at the 20 Hz default of
+    /// AssettoServer; outside the bubble 4 Hz, too far away to matter). A flash of 80 ms gets one or two updates there: uneven,
+    /// and gone with one lost packet. The defaults (120 ms) get at least two updates for every flash and every pause between
+    /// two flashes, whatever the phase of the ticks, also with the timer jitter of Windows (about 15 ms) mostly.
+    /// </summary>
+    [TestCase(18)]
+    [TestCase(20)]
+    public void Tailgate_FlashesSurviveTheClientUpdateRate(int hz)
+    {
+        var p = new TailgatingParams();
+        int interval = 1000 / hz;
+        int flashes = p.FlashBurstCount * p.FlashBurstsPerRound;
+        long round = (long)(p.FlashRepeatSeconds * 1000);
+        long start = (long)(p.FlashAfterSeconds * 1000);
+
+        for (int phase = 0; phase < interval; phase++)
+        {
+            var t = new AiTailgate();
+            t.Update(0, new object());
+
+            // Runs of equal high beam states in the updates of one round
+            var runs = new List<(bool On, int Updates)>();
+            for (long now = start + phase; now < start + round; now += interval)
+            {
+                bool on = t.HighBeam(now, p);
+                if (runs.Count > 0 && runs[^1].On == on) runs[^1] = (on, runs[^1].Updates + 1);
+                else runs.Add((on, 1));
+            }
+
+            Assert.That(runs.Count(r => r.On), Is.EqualTo(flashes), $"{hz} Hz, phase {phase} ms: every flash shows");
+            Assert.That(runs.Min(r => r.Updates), Is.GreaterThanOrEqualTo(2), $"{hz} Hz, phase {phase} ms: two updates per flash and pause");
+        }
+    }
+
     [Test]
     public void Defaults_MatchTheIntendedTypes()
     {
@@ -193,5 +287,8 @@ public class AiDriverTypesTests
         Assert.That(tailgating.FlashAfterSeconds, Is.LessThan(tailgating.HornAfterSeconds));
         Assert.That(tailgating.HornAfterSeconds, Is.LessThan(tailgating.UndertakeAfterSeconds));
         Assert.That(tailgating.UndertakeAfterSeconds, Is.EqualTo(6));
+        // rapid flashing in bursts, and flat out past the car it tailgated
+        Assert.That(tailgating.FlashBurstCount * tailgating.FlashBurstsPerRound, Is.EqualTo(8));
+        Assert.That(tailgating.PassAccelerationMs2, Is.GreaterThan(new AiParams().DefaultAcceleration));
     }
 }
