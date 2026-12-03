@@ -197,6 +197,28 @@ public class NaviRadioRelayTests
         });
     }
 
+    /// <summary>A playlist with an end: the MP3 is encoded to its last frame before the stream ends, even when the whole playlist came at once</summary>
+    [Test]
+    public async Task Mp3_OfAPlaylistWithAnEnd_IsEncodedToTheEnd()
+    {
+        string root = NaviRadioFixtures.RequireRoot();
+        await using var server = await NaviRadioTestServer.StartAsync(root);
+        using var relay = Relay(Params(Station(server.Url("ts/index.m3u8"))));
+
+        using var listener = relay.Join(Player, relay.OwnerSource(0)!, NaviRadioRelayFormat.Mp3);
+        var chunks = await ReadAll(listener);
+        var (samples, errors) = Decode(chunks.SelectMany(c => c.Data).ToArray(), "mp3");
+        Assert.Multiple(() =>
+        {
+            Assert.That(chunks.All(c => c.Codec == NaviRadioCodec.Mpeg));
+            // ffmpeg holds back its last frames until its input ends (without them about 0.1 s was missing); the MP3
+            // is a little longer than the AAC: the decoder's and the encoder's delay, the last frame padded
+            Assert.That(chunks.Sum(c => c.Seconds), Is.InRange(12.0, 12.15), "all 12 s of the playlist");
+            Assert.That(samples / 44100.0, Is.InRange(12.0, 12.15));
+            Assert.That(errors, Is.Empty);
+        });
+    }
+
     [Test]
     public async Task Listeners_ShareOneUpstream_WhichStopsAfterTheyLeave()
     {

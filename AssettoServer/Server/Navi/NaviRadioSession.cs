@@ -282,10 +282,23 @@ internal sealed class NaviRadioSession
         try
         {
             await FollowAsync(token);
-            lock (_gate) _ended = true;
+            // The playlist ended: the MP3 listeners first get what ffmpeg still holds (its last frames come out only
+            // once its input ends)
+            NaviMp3Encoder? draining;
+            lock (_gate) draining = _encoder;
+            if (draining != null) await draining.FinishAsync(TimeSpan.FromSeconds(5)).WaitAsync(token);
             List<NaviRadioListener> listeners;
-            lock (_gate) listeners = _listeners.ToList();
+            NaviMp3Encoder? encoder;
+            lock (_gate)
+            {
+                _ended = true;
+                listeners = _listeners.ToList();
+                encoder = _encoder;
+                _encoder = null;
+            }
+
             foreach (var listener in listeners) listener.End();
+            if (encoder != null) _ = encoder.DisposeAsync().AsTask();
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {

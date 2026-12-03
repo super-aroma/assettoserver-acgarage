@@ -27,6 +27,7 @@ public sealed class NaviMp3Encoder : IAsyncDisposable
     private readonly Task _writer, _reader, _errors;
     private string _lastError = "";
     private int _disposed;
+    private volatile bool _finishing;
 
     /// <summary>The program to start: the owner's path, else ffmpeg on PATH</summary>
     public static string Program(string? configured) => string.IsNullOrWhiteSpace(configured) ? "ffmpeg" : configured.Trim();
@@ -94,6 +95,24 @@ public sealed class NaviMp3Encoder : IAsyncDisposable
 
     /// <summary>ADTS AAC to encode; never blocks</summary>
     public void Feed(byte[] adts) => _input.Writer.TryWrite(adts);
+
+    /// <summary>
+    /// No more AAC (the playlist ended): ffmpeg encodes what it still holds and ends. Waits at most
+    /// <paramref name="timeout"/> for its last frames; its end is then not reported as a failure
+    /// </summary>
+    public async Task FinishAsync(TimeSpan timeout)
+    {
+        _finishing = true;
+        _input.Writer.TryComplete();
+        try
+        {
+            await _reader.WaitAsync(timeout);
+        }
+        catch (TimeoutException)
+        {
+            // ffmpeg doesn't end: what came out so far is all there is
+        }
+    }
 
     private async Task WriteAsync()
     {
@@ -167,7 +186,7 @@ public sealed class NaviMp3Encoder : IAsyncDisposable
             _lastError = ex.Message;
         }
 
-        if (!_stop.IsCancellationRequested)
+        if (!_stop.IsCancellationRequested && !_finishing)
         {
             await _errors.WaitAsync(TimeSpan.FromSeconds(2)).ContinueWith(_ => { });
             _ended(this, string.IsNullOrEmpty(_lastError) ? "ffmpeg ended" : $"ffmpeg ended: {_lastError}");
