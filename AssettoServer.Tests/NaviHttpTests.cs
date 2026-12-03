@@ -199,6 +199,29 @@ public class NaviHttpTests
     }
 
     [Test]
+    public void Chime_IsAnsweredWithOrWithoutAVoicePack()
+    {
+        var navi = Service();
+        Assert.That(navi.Voice, Is.Null, "no voice pack");
+        var controller = Controller(navi);
+        var result = (FileContentResult)controller.GetChime(NaviChime.Revision);
+        var info = Json(Controller(navi).GetInfo()).GetProperty("chime");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.ContentType, Is.EqualTo("audio/wav"));
+            Assert.That(result.FileContents, Is.EqualTo(NaviChime.Wav));
+            Assert.That(controller.Response.Headers.CacheControl.ToString(), Does.Contain("immutable"), "the address carries its rev");
+            Assert.That(info.GetProperty("url").GetString(), Is.EqualTo("/acg/navi/chime.wav"));
+            Assert.That(info.GetProperty("rev").GetString(), Is.EqualTo(NaviChime.Revision));
+            var stale = Controller(navi);
+            stale.GetChime("old");
+            Assert.That(stale.Response.Headers.CacheControl.ToString(), Is.EqualTo("no-cache"));
+            Assert.That(Controller(Service(new NaviParams())).GetChime(), Is.InstanceOf<NotFoundResult>(), "navi off");
+        });
+    }
+
+    [Test]
     public void Graph_IsTheRoadMapInCompactLists()
     {
         var navi = Service();
@@ -297,7 +320,7 @@ public class NaviHttpTests
         {
             Assert.That(((FileContentResult)lua).ContentType, Is.EqualTo("text/x-lua"));
             // What stringify.parse of the script reads: tables for lists and objects, no JSON punctuation
-            Assert.That(table, Does.StartWith("{version=1,hash=\"" + navi.GraphHash + "\","));
+            Assert.That(table, Does.StartWith("{version=2,hash=\"" + navi.GraphHash + "\","));
             Assert.That(table, Does.Contain("nodeKinds={\"pass\",\"lanes\","));
             Assert.That(table, Does.Contain("edges={{0,1,2,0,1002,{0,0,3,2004,0,0},\"22\"},"));
             Assert.That(table, Does.Not.Contain("[").And.Not.Contain(":"));

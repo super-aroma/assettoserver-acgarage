@@ -60,6 +60,7 @@ public static class NaviJson
         ManoeuvreKind.MergeCaution => "merge-caution",
         ManoeuvreKind.LaneDrop => "lane-drop",
         ManoeuvreKind.Toll => "toll",
+        ManoeuvreKind.Turn => "turn",
         _ => "arrive"
     };
 
@@ -70,6 +71,10 @@ public static class NaviJson
         ManoeuvreSide.Center => "center",
         ManoeuvreSide.Keep => "keep",
         ManoeuvreSide.Ahead => "ahead",
+        ManoeuvreSide.Straight => "straight",
+        ManoeuvreSide.BearLeft => "bear-left",
+        ManoeuvreSide.BearRight => "bear-right",
+        ManoeuvreSide.UTurn => "uturn",
         _ => ""
     };
 
@@ -128,8 +133,9 @@ public static class NaviJson
     /// <summary>The graph answer: the head (everything but the edges) and one piece of JSON per edge</summary>
     public sealed record GraphPieces(string Hash, byte[] Head, byte[][] Edges);
 
-    public static GraphPieces Graph(RoadGraph g, string track, NaviAnnotations? notes)
+    public static GraphPieces Graph(RoadGraph g, string track, NaviAnnotations? notes, RoadClasses? classes = null)
     {
+        classes ??= RoadClasses.Of(g, notes);
         var edges = new byte[g.EdgeCount][];
         var buffer = new ArrayBufferWriter<byte>();
         var levels = new StringBuilder();
@@ -142,7 +148,7 @@ public static class NaviJson
                 w.WriteNumberValue(g.EdgeFrom[e]);
                 w.WriteNumberValue(g.EdgeTo[e]);
                 w.WriteNumberValue(g.EdgeLanes[e]);
-                w.WriteNumberValue((int)g.EdgeFlags[e]);
+                w.WriteNumberValue((int)(g.EdgeFlags[e] | (classes.Surface[e] ? RoadEdgeFlags.Surface : 0)));
                 w.WriteNumberValue((int)MathF.Round(g.EdgeLength[e]));
                 WriteLine(w, g.EdgeLine[e], GraphScale);
                 levels.Clear();
@@ -173,6 +179,7 @@ public static class NaviJson
                 w.WriteStartObject("edgeFlags");
                 w.WriteNumber("ramp", (int)RoadEdgeFlags.Ramp);
                 w.WriteNumber("deadEnd", (int)RoadEdgeFlags.DeadEnd);
+                w.WriteNumber("surface", (int)RoadEdgeFlags.Surface);
                 w.WriteEndObject();
                 w.WriteNumber("laneWidth", Round(g.LaneWidth));
                 w.WriteNumber("edgeCount", g.EdgeCount);
@@ -321,7 +328,7 @@ public static class NaviJson
     ];
 
     public static byte[] Info(NaviParams p, string track, bool official, RoadGraph? graph, string? graphHash, int graphBytes, NaviAnnotations? notes, IReadOnlyList<NaviLandmark> landmarks,
-        NaviVoice? voice = null)
+        NaviVoice? voice = null, RoadClasses? classes = null, NaviRadioRelay? relay = null)
     {
         var buffer = new ArrayBufferWriter<byte>();
         using (var w = new Utf8JsonWriter(buffer, Options))
@@ -358,6 +365,9 @@ public static class NaviJson
             w.WriteNumber("edges", graph?.EdgeCount ?? 0);
             w.WriteNumber("km", Math.Round((graph?.TotalLengthMeters ?? 0) / 1000, 1));
             w.WriteNumber("bytes", graphBytes);
+            // Surface streets the guidance turns at intersections on
+            w.WriteNumber("streetEdges", classes?.SurfaceEdges ?? 0);
+            w.WriteNumber("intersections", classes?.Intersections ?? 0);
             w.WriteEndObject();
 
             w.WriteStartObject("teleport");
@@ -393,6 +403,14 @@ public static class NaviJson
 
             w.WriteEndObject();
 
+            // The tone before guidance: the server's own, with or without a voice pack. The voice starts "lead" after it
+            w.WriteStartObject("chime");
+            w.WriteString("url", NaviChime.Path);
+            w.WriteString("rev", NaviChime.Revision);
+            w.WriteNumber("ms", NaviChime.Milliseconds);
+            w.WriteNumber("lead", NaviChime.LeadMilliseconds);
+            w.WriteEndObject();
+
             w.WriteStartArray("radio");
             if (p.Radio)
             {
@@ -404,11 +422,25 @@ public static class NaviJson
                     w.WriteStartObject();
                     w.WriteString("name", string.IsNullOrWhiteSpace(station.Name) ? station.Url : station.Name);
                     w.WriteString("url", station.Url);
+                    if (relay?.RelayId(station) is { } id) w.WriteNumber("relay", id);
                     w.WriteEndObject();
                 }
             }
 
             w.WriteEndArray();
+
+            // HLS through this server: /acg/navi/radio/<car id>/<the player's key>/<relay id of a station>.<format> (or
+            // url.<format>?u=<address> with mode any); the key is in the path as the media player sends no headers
+            var relayMode = relay?.Mode ?? NaviRadioRelayMode.Off;
+            w.WriteStartObject("radioRelay");
+            w.WriteString("mode", relayMode.ToString().ToLowerInvariant());
+            w.WriteStartArray("formats");
+            if (relay != null)
+                foreach (string format in relay.Formats)
+                    w.WriteStringValue(format);
+            w.WriteEndArray();
+            w.WriteString("format", relay == null || relayMode == NaviRadioRelayMode.Off ? "aac" : NaviRadioRelay.FormatName(relay.DefaultFormat));
+            w.WriteEndObject();
 
             // For the diagnostics page of the window: more addresses to try (other formats than the stations')
             w.WriteStartArray("testStreams");
@@ -418,6 +450,7 @@ public static class NaviJson
                 w.WriteStartObject();
                 w.WriteString("name", string.IsNullOrWhiteSpace(stream.Name) ? stream.Url : stream.Name);
                 w.WriteString("url", stream.Url);
+                if (relay?.RelayId(stream) is { } id) w.WriteNumber("relay", id);
                 w.WriteEndObject();
             }
 
@@ -545,6 +578,8 @@ public static class NaviJson
         w.WriteNumber("lanesBefore", m.LanesBefore);
         w.WriteNumber("lanesTaken", m.LanesTaken);
         w.WriteBoolean("announce", m.Announce);
+        if (m.Surface) w.WriteBoolean("surface", true);
+        w.WriteNumber("angle", (int)MathF.Round(m.Angle));
         w.WriteString("tpl", m.Template);
         WriteStrings(w, "clips", m.Clips);
         WriteStrings(w, "short", m.Short);

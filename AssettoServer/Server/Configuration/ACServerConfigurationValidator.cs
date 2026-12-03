@@ -34,6 +34,45 @@ public class ACServerConfigurationValidator : AbstractValidator<ACServerConfigur
                 driving.RuleFor(d => d.DataFolder).NotEmpty();
                 driving.RuleFor(d => d.Language).Must(l => l is "ja" or "en").WithMessage("Driving.Language must be ja or en");
                 driving.RuleFor(d => d.Police).NotNull();
+                driving.RuleFor(d => d.Courtesy).NotNull().ChildRules(courtesy =>
+                {
+                    courtesy.RuleFor(c => c.LetInBehindMeters).GreaterThan(0);
+                    courtesy.RuleFor(c => c.CutInBrakingMs2).GreaterThan(0);
+                    courtesy.RuleFor(c => c.CutInWatchSeconds).GreaterThanOrEqualTo(0);
+                    courtesy.RuleFor(c => c.MadeWayAheadMeters).GreaterThan(0);
+                    courtesy.RuleFor(c => c.MadeWayPassSeconds).GreaterThan(0);
+                    courtesy.RuleFor(c => c.HazardMinSeconds).GreaterThanOrEqualTo(0).LessThanOrEqualTo(c => c.HazardMaxSeconds);
+                    courtesy.RuleFor(c => c.HazardWithinSeconds).GreaterThan(0);
+                    courtesy.RuleFor(c => c.ThankerPoints).GreaterThanOrEqualTo(0);
+                    courtesy.RuleFor(c => c.ThankedPoints).GreaterThanOrEqualTo(0);
+                    courtesy.RuleFor(c => c.ThankedMoney).GreaterThanOrEqualTo(0);
+                    courtesy.RuleFor(c => c.AiThanksPoints).GreaterThanOrEqualTo(0);
+                    courtesy.RuleFor(c => c.SamePairMinutes).GreaterThanOrEqualTo(0);
+                    courtesy.RuleFor(c => c.MaxPerHour).GreaterThanOrEqualTo(0);
+                    courtesy.RuleFor(c => c.MinSpeedKph).GreaterThanOrEqualTo(0);
+                    courtesy.RuleFor(c => c.NoContactSeconds).GreaterThanOrEqualTo(0);
+                });
+                driving.RuleFor(d => d.Closures).NotNull().ChildRules(closures =>
+                {
+                    closures.RuleFor(c => c.BreakdownMinMinutes).GreaterThan(0).LessThanOrEqualTo(c => c.BreakdownMaxMinutes);
+                    closures.RuleFor(c => c.RoadworksMinMinutes).GreaterThan(0).LessThanOrEqualTo(c => c.RoadworksMaxMinutes);
+                    closures.RuleFor(c => c.IntervalMinMinutes).GreaterThan(0).LessThanOrEqualTo(c => c.IntervalMaxMinutes);
+                    closures.RuleFor(c => c.MaxClosures).InclusiveBetween(1, 10);
+                    closures.RuleFor(c => c.KmPerClosure).GreaterThan(0);
+                    closures.RuleFor(c => c.MinSpacingMeters).GreaterThanOrEqualTo(0);
+                    closures.RuleFor(c => c.AwayFromJunctionsMeters).GreaterThanOrEqualTo(0);
+                    closures.RuleFor(c => c.MinRadiusMeters).GreaterThanOrEqualTo(0);
+                    closures.RuleFor(c => c.StartAwayMeters).GreaterThanOrEqualTo(0);
+                    closures.RuleFor(c => c.EndAwayMeters).GreaterThanOrEqualTo(0);
+                    closures.RuleFor(c => c.EndMaxWaitMinutes).GreaterThanOrEqualTo(0);
+                    // The cars leave the lane before it: at least the length of a lane change
+                    closures.RuleFor(c => c.MergeBeforeMeters).GreaterThanOrEqualTo(100);
+                    closures.RuleFor(c => c.PassMinKph).GreaterThan(0).LessThanOrEqualTo(c => c.PassMaxKph);
+                    closures.RuleFor(c => c.NoticeMeters).GreaterThanOrEqualTo(0);
+                    closures.RuleFor(c => c.PassBonusMaxKph).GreaterThan(0);
+                    closures.RuleFor(c => c.PassBonusPoints).GreaterThanOrEqualTo(0);
+                    closures.RuleFor(c => c.ShoulderMeters).InclusiveBetween(0, 2);
+                });
                 driving.RuleFor(d => d.Tiers).NotNull();
                 driving.RuleFor(d => d.Ranking).NotNull().ChildRules(ranking =>
                 {
@@ -67,6 +106,15 @@ public class ACServerConfigurationValidator : AbstractValidator<ACServerConfigur
                 navi.RuleFor(n => n.TestStreams).NotNull();
                 navi.RuleForEach(n => n.TestStreams).Must(s => s != null && HttpUrl(s.Url))
                     .WithMessage("Navi.TestStreams: every stream needs a Url that is an http or https address");
+                navi.RuleFor(n => n.RadioRelay).IsInEnum();
+                navi.RuleFor(n => n.RadioRelayFormat).IsInEnum();
+                navi.RuleFor(n => n.RadioRelayFfmpeg).NotNull();
+                navi.RuleFor(n => n.RadioRelayMp3Kbps).InclusiveBetween(32, 320);
+                navi.RuleFor(n => n.RadioRelayMaxStations).InclusiveBetween(1, 32);
+                navi.RuleFor(n => n.RadioRelayMaxListenersPerPlayer).InclusiveBetween(1, 4);
+                navi.RuleFor(n => n.RadioRelayDenyHosts).NotNull();
+                navi.RuleForEach(n => n.RadioRelayDenyHosts).Must(h => h != null && System.Text.RegularExpressions.Regex.IsMatch(h.Trim(), @"^[A-Za-z0-9*][A-Za-z0-9*.-]*$"))
+                    .WithMessage("Navi.RadioRelayDenyHosts: every entry is a host name (example.com) or a pattern with * (*.example.com), without scheme, port or path");
             });
 
             extra.RuleFor(x => x.AiParams).ChildRules(aiParams =>

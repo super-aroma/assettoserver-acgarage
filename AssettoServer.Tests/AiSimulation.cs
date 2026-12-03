@@ -37,6 +37,7 @@ internal sealed class AiSimulation : IDisposable
     private readonly AiMerges _merges;
     private readonly AiTrace _trace;
     private readonly PoliceService _police;
+    private readonly ClosureService _closures;
     private readonly Channel<string> _traceLines;
     private readonly List<EntryCar> _cars = new();
     private readonly int _pointsPerLane;
@@ -105,6 +106,7 @@ internal sealed class AiSimulation : IDisposable
         _traceLines = (Channel<string>)typeof(AiTrace).GetField("_lines", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(_trace)!;
         var driving = new DrivingService(Configuration, null!, null!, [], new DrivingHud(Configuration, null!, null!, null!));
         _police = new PoliceService(Configuration, _manager, _session, [Spline], driving);
+        _closures = new ClosureService(Configuration, _manager, _session, [Spline], [_merges], driving);
     }
 
     private static MutableAiSpline BuildRoad(int lanes, int pointsPerLane, float laneWidth)
@@ -164,7 +166,7 @@ internal sealed class AiSimulation : IDisposable
         _cars.Add(car);
         SetEntryCars();
 
-        var state = new AiState(car, _session, _weather, Configuration, _manager, Spline, _trace, _playerLanes, _merges, _police);
+        var state = new AiState(car, _session, _weather, Configuration, _manager, Spline, _trace, _playerLanes, _merges, _police, _closures);
         state.Teleport(PointAt(lane, x));
         Ai.Add(state);
         DrainTrace();

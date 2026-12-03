@@ -194,6 +194,23 @@ public partial class EntryCar
         }
     }
 
+    /// <summary>
+    /// Lane closures: adds the AI states of this slot that stay (not beyond the overbooking, which goes at its next
+    /// spawn) to <paramref name="into"/> (any thread)
+    /// </summary>
+    public void CopyUsableAiStates(List<AiState> into)
+    {
+        _aiStatesLock.EnterReadLock();
+        try
+        {
+            for (int i = 0; i < _aiStates.Count && i < TargetAiStateCount; i++) into.Add(_aiStates[i]);
+        }
+        finally
+        {
+            _aiStatesLock.ExitReadLock();
+        }
+    }
+
     public void AiUpdate()
     {
         _aiStatesLock.EnterReadLock();

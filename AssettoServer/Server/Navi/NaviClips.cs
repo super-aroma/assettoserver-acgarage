@@ -30,6 +30,17 @@ public static class NaviClips
     public const string Keep = "dir.keep";
     public const string KeepMid = "dir.keep_mid";
     public const string Center = "dir.center";
+    /// <summary>At an intersection: 「交差点を、」, then 「左折です。」 or, before a sign, 「左折、」</summary>
+    public const string Cross = "br.cross";
+    public const string TurnLeft = "dir.turn_left";
+    public const string TurnRight = "dir.turn_right";
+    public const string TurnLeftMid = "dir.turn_left_mid";
+    public const string TurnRightMid = "dir.turn_right_mid";
+    public const string Straight = "dir.straight";
+    public const string StraightMid = "dir.straight_mid";
+    public const string BearLeft = "dir.bear_left";
+    public const string BearRight = "dir.bear_right";
+    public const string UTurn = "dir.uturn";
     public const string MergeFromLeft = "mg.from_left";
     public const string MergeFromRight = "mg.from_right";
     public const string MergeCaution = "mg.caution";
@@ -62,7 +73,8 @@ public static class NaviClips
     {
         var all = new List<string>
         {
-            Fork, Junction, Toward, Exit, Entrance, Pa, Left, Right, LeftMid, RightMid, Keep, KeepMid, Center, MergeFromLeft, MergeFromRight, MergeCaution,
+            Fork, Junction, Toward, Exit, Entrance, Pa, Left, Right, LeftMid, RightMid, Keep, KeepMid, Center, Cross, TurnLeft, TurnRight, TurnLeftMid, TurnRightMid,
+            Straight, StraightMid, BearLeft, BearRight, UTurn, MergeFromLeft, MergeFromRight, MergeCaution,
             Join, JoinLeft, JoinRight, JoinSoon, LaneDrop, LaneDropLeft, LaneDropRight, TollAhead, TollSoon, ArriveSoon, ArriveDone, ArriveLeft, ArriveRight,
             Start, StartCaution, NoRoute, RemainingLead, EtaLead
         };
@@ -130,6 +142,14 @@ public static class NaviClips
                 m.Short = [last];
                 m.Fallback = [place, m.Side == ManoeuvreSide.Center ? Keep : last];
                 break;
+            case ManoeuvreKind.Turn:
+                FillTurn(m);
+                break;
+            case ManoeuvreKind.Enter when m.Side == ManoeuvreSide.Straight:
+                // 「直進、入口です。」
+                m.Clips = [StraightMid, m.NameClip ?? Entrance];
+                m.Short = [StraightMid, m.NameClip ?? Entrance];
+                break;
             case ManoeuvreKind.Exit or ManoeuvreKind.Pa or ManoeuvreKind.Enter when mid != null && last != null && m.Side is ManoeuvreSide.Left or ManoeuvreSide.Right:
                 string what = m.Kind switch
                 {
@@ -185,5 +205,55 @@ public static class NaviClips
                 m.Fallback = [ArriveSoon];
                 break;
         }
+    }
+
+    /// <summary>
+    /// 「交差点を、左折です。」 (the intersection's name when it has one), 「交差点を、左折、渋谷、方面です。」 toward the
+    /// signs; the last call is 「左折です。」 alone. A U-turn, and a street that parts without an intersection, are
+    /// said without the place
+    /// </summary>
+    private static void FillTurn(NaviManoeuvre m)
+    {
+        string? last = m.Side switch
+        {
+            ManoeuvreSide.Left => TurnLeft,
+            ManoeuvreSide.Right => TurnRight,
+            ManoeuvreSide.BearLeft => BearLeft,
+            ManoeuvreSide.BearRight => BearRight,
+            ManoeuvreSide.Straight => Straight,
+            ManoeuvreSide.UTurn => UTurn,
+            _ => null
+        };
+        string? mid = m.Side switch
+        {
+            ManoeuvreSide.Left => TurnLeftMid,
+            ManoeuvreSide.Right => TurnRightMid,
+            ManoeuvreSide.BearLeft => LeftMid,
+            ManoeuvreSide.BearRight => RightMid,
+            ManoeuvreSide.Straight => StraightMid,
+            _ => null
+        };
+        if (last == null) return;
+
+        m.Clips = m.NameClip != null ? [m.NameClip] : m.IsJunction && m.Side != ManoeuvreSide.UTurn ? [Cross] : [];
+        if (m.Toward.Count > 0 && mid != null)
+        {
+            m.Clips.Add(mid);
+            foreach (var name in m.Toward) m.Clips.Add(TowardPrefix + name.Id);
+            m.Clips.Add(Toward);
+        }
+        else
+        {
+            m.Clips.Add(last);
+        }
+
+        m.Short = [last];
+        // The first pack has the two sides only: 「左方向です。」
+        m.Fallback = m.Side switch
+        {
+            ManoeuvreSide.Left or ManoeuvreSide.BearLeft => [Left],
+            ManoeuvreSide.Right or ManoeuvreSide.BearRight => [Right],
+            _ => []
+        };
     }
 }

@@ -28,7 +28,7 @@ public class NaviLargeTests
     /// turn, as many south or north. At every crossing a car can turn from either street into the other (junction
     /// records between the left lanes, 10 m before and after the middle of the crossing).
     /// </summary>
-    private static (SplinePoint[] Points, SplineJunction[] Junctions) Town(int streets, int lengthMeters)
+    internal static (SplinePoint[] Points, SplineJunction[] Junctions) Town(int streets, int lengthMeters)
     {
         int perLane = lengthMeters + 1;
         var points = new SplinePoint[streets * 2 * 2 * perLane];
@@ -117,6 +117,7 @@ public class NaviLargeTests
         var graph = RoadGraphBuilder.Build(points, junctions, 3);
         var buildWatch = Stopwatch.StartNew();
         var navi = NaviRouteTests.Navi(graph);
+        var classes = navi.Classes!;
         int bytes = navi.GraphAnswer(false, false)!.Bytes.Length;
         buildWatch.Stop();
 
@@ -136,7 +137,7 @@ public class NaviLargeTests
 
         TestContext.Out.WriteLine($"{points.Length} points, {junctions.Length} junctions: graph in {graph.BuildMilliseconds} ms, {graph.EdgeCount} edges, {graph.NodeCount} nodes, " +
                                   $"{graph.TotalLengthMeters / 1000:F0} km; answer {bytes / 1024} KB in {buildWatch.ElapsedMilliseconds} ms; route {answer!.Route?.Length / 1000:F1} km, " +
-                                  $"{answer.Route?.Path.Edges.Length} edges, {answer.Route?.Manoeuvres.Count} manoeuvres in {best:F2} ms");
+                                  $"{answer.Route?.Path.Edges.Length} edges, {answer.Route?.Manoeuvres.Count} manoeuvres in {best:F2} ms; {classes.Crossings} crossings, {classes.Intersections} intersections");
 
         Assert.Multiple(() =>
         {
@@ -148,10 +149,12 @@ public class NaviLargeTests
             // 230 m east, 7500 m south, 150 m west; the turns cut the corners a little
             Assert.That(answer.Route!.Length, Is.InRange(7800, 7900));
             Assert.That(answer.Route.Path.Edges.Length, Is.GreaterThan(30), "an edge between any two crossings");
-            // The two turns. At the second both ways end within a block: the route's is an exit, and it is said
-            // although the street going straight on is only a stub
-            Assert.That(answer.Route.Manoeuvres.Where(m => m.Side is ManoeuvreSide.Left or ManoeuvreSide.Right && m.Kind is ManoeuvreKind.Fork or ManoeuvreKind.Exit)
-                .Select(m => (m.Kind, m.Side)).ToArray(), Is.EqualTo(new[] { (ManoeuvreKind.Fork, ManoeuvreSide.Right), (ManoeuvreKind.Exit, ManoeuvreSide.Right) }));
+            // Streets that cross at grade: the two turns are 右折 at intersections, and straight on with the street
+            // at the fifteen crossings between them is nothing to say
+            Assert.That(classes.Crossings, Is.EqualTo(16 * 16), "one crossing per pair of streets");
+            Assert.That(answer.Route.Manoeuvres.Where(m => m.Kind != ManoeuvreKind.Arrive).Select(m => (m.Kind, m.Side)).ToArray(),
+                Is.EqualTo(new[] { (ManoeuvreKind.Turn, ManoeuvreSide.Right), (ManoeuvreKind.Turn, ManoeuvreSide.Right) }));
+            Assert.That(answer.Route.Manoeuvres[0].Clips, Is.EqualTo(new[] { "br.cross", "dir.turn_right" }));
             Assert.That(best, Is.LessThan(50), "a route request, with its answer written");
         });
     }
@@ -181,6 +184,7 @@ public class NaviLargeTests
             Assert.That(json.Gzip.Length, Is.LessThan(100_000));
             Assert.That(lua.Bytes.Length, Is.LessThan(300_000));
             Assert.That(coarse, Is.LessThan(vertices * 0.7), "the level for the whole map is much lighter");
+            Assert.That(navi.Classes!.SurfaceEdges, Is.Zero, "expressway loops never cross at grade: no streets");
 
             // In parts: no line of the answer is too long for a frame of the script
             var lines = System.Text.Encoding.UTF8.GetString(parts.Bytes).Split('\n');

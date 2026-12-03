@@ -27,6 +27,9 @@ public class DrivingHudTests
     [TestCase(typeof(HudToastPacket), "int money;int points;int value;uint16_t rank;uint16_t speed;uint8_t flags;uint8_t kind;uint8_t license;uint8_t licenseBefore;uint8_t other;//ACG_DrivingToast")]
     [TestCase(typeof(HudStopPacket), "int fine;uint16_t cap;uint16_t distance;uint16_t speed;uint16_t ticketPoints;uint16_t timeLeft;uint16_t timeTotal;uint8_t flags;uint8_t hold;uint8_t holdTotal;uint8_t license;uint8_t licenseAfter;uint8_t phase;//ACG_PoliceStop")]
     [TestCase(typeof(HudRadioPacket), "uint16_t duty;uint16_t kph0;uint16_t kph1;uint16_t kph2;uint16_t kph3;uint16_t requestMeters;uint8_t id0;uint8_t id1;uint8_t id2;uint8_t id3;uint8_t next;uint8_t stopId;uint8_t stopPhase;//ACG_PoliceRadio")]
+    // acg_closures.lua (lane closures, the cones)
+    [TestCase(typeof(ClosureHelloPacket), "uint8_t version;//ACG_ClosuresHello")]
+    [TestCase(typeof(ClosureConesPacket), "vec3 arrow;vec3 cones[12];uint16_t age;uint8_t count;uint8_t id;//ACG_Closure")]
     public void Packets_HaveTheLayoutsOfTheScript(Type type, string expected)
     {
         Assert.That(Structure(type), Is.EqualTo(expected));
@@ -68,6 +71,45 @@ public class DrivingHudTests
             string key = type.GetCustomAttribute<OnlineEventAttribute>()!.Key!;
             Assert.That(structures[key], Is.EqualTo(Structure(type)), key);
         }
+    }
+
+    /// <summary>The cones script (acg_closures.lua, with vec3 and an array of vec3) declares the same fields as its packets</summary>
+    [Test]
+    public void ConesScript_DeclaresTheSameFieldsAsThePackets()
+    {
+        using var stream = typeof(ClosureHud).Assembly.GetManifestResourceStream("AssettoServer.Server.Driving.acg_closures.lua")!;
+        string lua = new StreamReader(stream).ReadToEnd();
+        var types = new Dictionary<string, (string Type, int Size)> { ["byte"] = ("uint8_t", 1), ["uint16"] = ("uint16_t", 2), ["vec3"] = ("vec3", 12) };
+        var events = Regex.Matches(lua, @"ac\.OnlineEvent\(\{\s*ac\.StructItem\.key\('(?<key>[^']+)'\),(?<body>.*?)\}, function", RegexOptions.Singleline);
+        var structures = new Dictionary<string, string>();
+        foreach (Match e in events)
+        {
+            // name = ac.StructItem.type() or name = ac.StructItem.array(ac.StructItem.type(), count): ordered by the element size, then the name
+            var fields = Regex.Matches(e.Groups["body"].Value, @"(?<name>\w+) = ac\.StructItem\.(?:array\(ac\.StructItem\.(?<type>\w+)\(\), (?<count>\d+)\)|(?<type>\w+)\(\))")
+                .Select(f => (Name: f.Groups["name"].Value, Type: types[f.Groups["type"].Value], Count: f.Groups["count"].Value))
+                .OrderByDescending(f => f.Type.Size).ThenBy(f => f.Name, StringComparer.Ordinal)
+                .Select(f => $"{f.Type.Type} {f.Name}{(f.Count != "" ? $"[{f.Count}]" : "")};");
+            structures[e.Groups["key"].Value] = string.Concat(fields) + "//" + e.Groups["key"].Value;
+        }
+
+        Assert.That(structures, Has.Count.EqualTo(2));
+        foreach (var type in new[] { typeof(ClosureHelloPacket), typeof(ClosureConesPacket) })
+        {
+            string key = type.GetCustomAttribute<OnlineEventAttribute>()!.Key!;
+            Assert.That(structures[key], Is.EqualTo(Structure(type)), key);
+        }
+        Assert.That(lua, Does.Contain($"local MAX_CONES = {ClosureConesPacket.MaxCones}"));
+        Assert.That(lua, Does.Contain($"local CONES_SECONDS = {ClosureService.ConesMilliseconds / 1000}"));
+    }
+
+    [Test]
+    public void ConesPacket_FitsInAnOnlineEvent()
+    {
+        var buffer = new byte[512];
+        int length = new PacketWriter(buffer).WritePacket(new ClosureConesPacket { Count = 12, Id = 3, Age = 30 });
+        // CSP: 175 bytes at most for an online event of the original server; 9 bytes of header
+        Assert.That(length, Is.LessThanOrEqualTo(175));
+        Assert.That(length, Is.EqualTo(9 + 12 + 12 * 12 + 2 + 1 + 1));
     }
 
     [Test]

@@ -43,6 +43,15 @@ public class AiDriverTypesTests
     }
 
     [Test]
+    public void Work_ATagForRoadworks_OrdinaryTrafficOtherwise()
+    {
+        Assert.That(AiDriverTypes.Parse("work"), Is.EqualTo(new[] { AiDriverType.Work }));
+        Assert.That(AiDriverTypes.Name(AiDriverType.Work), Is.EqualTo("work"));
+        Assert.That(AiDriverTypes.Effective(AiDriverType.Work, policeEnabled: true), Is.EqualTo(AiDriverType.Normal));
+        Assert.That(AiDriverTypes.Effective(AiDriverType.Work, policeEnabled: false), Is.EqualTo(AiDriverType.Normal));
+    }
+
+    [Test]
     public void Pick_FollowsSharesAmongTheAllowedTypes()
     {
         AiDriverType[] all = [AiDriverType.Reserved, AiDriverType.Normal, AiDriverType.Fast, AiDriverType.Sunday, AiDriverType.Jerk];

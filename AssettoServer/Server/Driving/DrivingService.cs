@@ -175,7 +175,7 @@ public sealed class DrivingService : BackgroundService
 
         if (dropped.Count > 0)
         {
-            Log.Warning("Driving: Driving.Ranking.ServerId changed from {Before} to {ServerId}: dropped {Count} money entries ({Total} yen in all) not acknowledged yet, the ranking server would apply them again under the new ServerId",
+            Log.Warning("Driving: Driving.Ranking.ServerId changed from {Before} to {ServerId}: dropped {Count} money entries ({Total} Cr in all) not acknowledged yet, the ranking server would apply them again under the new ServerId",
                 before, ranking.ServerId, dropped.Count, dropped.Sum(m => m.Delta));
         }
 
@@ -666,6 +666,28 @@ public sealed class DrivingService : BackgroundService
 
         Notify(police, DrivingNotice.PoliceTicketDone, Messages.PoliceTicketDone(driverName, reward.Points, reward.Money),
             HudPackets.Toast(HudToastKind.PoliceTicketDone, reward.Points, reward.Money, other: driver));
+    }
+
+    /// <summary>
+    /// Points and money (Cr) for good manners (thank-you hazards, passing a lane closure slowly), with the toast or the
+    /// chat message; <paramref name="chat"/> gets the points the player has then
+    /// </summary>
+    public void Reward(EntryCar car, int points, long money, DrivingNotice notice, Func<int, string> chat, HudToastPacket toast)
+    {
+        if (car.Client is not { HasSentFirstUpdate: true } client || (points == 0 && money == 0)) return;
+        string? message;
+        LicenseChange change;
+        lock (_lock)
+        {
+            var r = Record(client);
+            r.Points += points;
+            r.Money += money;
+            ToWallet(Key(client.Guid), money, MoneyReasons.Reward);
+            change = UpdateLicense(client.Guid, r);
+            message = WithLicenseChange(chat(r.Points), change);
+        }
+
+        Notify(car, notice, message, toast, change);
     }
 
     public void Send(EntryCar car, string message)
