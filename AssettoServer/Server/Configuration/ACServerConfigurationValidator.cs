@@ -34,6 +34,45 @@ public class ACServerConfigurationValidator : AbstractValidator<ACServerConfigur
                 driving.RuleFor(d => d.DataFolder).NotEmpty();
                 driving.RuleFor(d => d.Language).Must(l => l is "ja" or "en").WithMessage("Driving.Language must be ja or en");
                 driving.RuleFor(d => d.Police).NotNull();
+                driving.RuleFor(d => d.Courtesy).NotNull().ChildRules(courtesy =>
+                {
+                    courtesy.RuleFor(c => c.LetInBehindMeters).GreaterThan(0);
+                    courtesy.RuleFor(c => c.CutInBrakingMs2).GreaterThan(0);
+                    courtesy.RuleFor(c => c.CutInWatchSeconds).GreaterThanOrEqualTo(0);
+                    courtesy.RuleFor(c => c.MadeWayAheadMeters).GreaterThan(0);
+                    courtesy.RuleFor(c => c.MadeWayPassSeconds).GreaterThan(0);
+                    courtesy.RuleFor(c => c.HazardMinSeconds).GreaterThanOrEqualTo(0).LessThanOrEqualTo(c => c.HazardMaxSeconds);
+                    courtesy.RuleFor(c => c.HazardWithinSeconds).GreaterThan(0);
+                    courtesy.RuleFor(c => c.ThankerPoints).GreaterThanOrEqualTo(0);
+                    courtesy.RuleFor(c => c.ThankedPoints).GreaterThanOrEqualTo(0);
+                    courtesy.RuleFor(c => c.ThankedMoney).GreaterThanOrEqualTo(0);
+                    courtesy.RuleFor(c => c.AiThanksPoints).GreaterThanOrEqualTo(0);
+                    courtesy.RuleFor(c => c.SamePairMinutes).GreaterThanOrEqualTo(0);
+                    courtesy.RuleFor(c => c.MaxPerHour).GreaterThanOrEqualTo(0);
+                    courtesy.RuleFor(c => c.MinSpeedKph).GreaterThanOrEqualTo(0);
+                    courtesy.RuleFor(c => c.NoContactSeconds).GreaterThanOrEqualTo(0);
+                });
+                driving.RuleFor(d => d.Closures).NotNull().ChildRules(closures =>
+                {
+                    closures.RuleFor(c => c.BreakdownMinMinutes).GreaterThan(0).LessThanOrEqualTo(c => c.BreakdownMaxMinutes);
+                    closures.RuleFor(c => c.RoadworksMinMinutes).GreaterThan(0).LessThanOrEqualTo(c => c.RoadworksMaxMinutes);
+                    closures.RuleFor(c => c.IntervalMinMinutes).GreaterThan(0).LessThanOrEqualTo(c => c.IntervalMaxMinutes);
+                    closures.RuleFor(c => c.MaxClosures).InclusiveBetween(1, 10);
+                    closures.RuleFor(c => c.KmPerClosure).GreaterThan(0);
+                    closures.RuleFor(c => c.MinSpacingMeters).GreaterThanOrEqualTo(0);
+                    closures.RuleFor(c => c.AwayFromJunctionsMeters).GreaterThanOrEqualTo(0);
+                    closures.RuleFor(c => c.MinRadiusMeters).GreaterThanOrEqualTo(0);
+                    closures.RuleFor(c => c.StartAwayMeters).GreaterThanOrEqualTo(0);
+                    closures.RuleFor(c => c.EndAwayMeters).GreaterThanOrEqualTo(0);
+                    closures.RuleFor(c => c.EndMaxWaitMinutes).GreaterThanOrEqualTo(0);
+                    // The cars leave the lane before it: at least the length of a lane change
+                    closures.RuleFor(c => c.MergeBeforeMeters).GreaterThanOrEqualTo(100);
+                    closures.RuleFor(c => c.PassMinKph).GreaterThan(0).LessThanOrEqualTo(c => c.PassMaxKph);
+                    closures.RuleFor(c => c.NoticeMeters).GreaterThanOrEqualTo(0);
+                    closures.RuleFor(c => c.PassBonusMaxKph).GreaterThan(0);
+                    closures.RuleFor(c => c.PassBonusPoints).GreaterThanOrEqualTo(0);
+                    closures.RuleFor(c => c.ShoulderMeters).InclusiveBetween(0, 2);
+                });
                 driving.RuleFor(d => d.Tiers).NotNull();
                 driving.RuleFor(d => d.Ranking).NotNull().ChildRules(ranking =>
                 {

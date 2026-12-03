@@ -270,5 +270,7 @@ public enum AiTraceReason
     /// <summary>Merges: slows down or waits at the end of an on-ramp to let a car of the main lane pass</summary>
     MergeYield = 8,
     /// <summary>Police: stays behind or stops behind the player it asked to stop (Driving.Police)</summary>
-    Police = 9
+    Police = 9,
+    /// <summary>A car of a lane closure stops in its place (Driving.Closures)</summary>
+    Closure = 10
 }

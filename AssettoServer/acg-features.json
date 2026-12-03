@@ -1,4 +1,4 @@
 {
   "_": "ACGarage edition: features this build understands, read by AC Garage before it writes extra_cfg.yml (unknown keys stop the server)",
-  "features": ["driver-types", "driving", "tiers", "player-police", "ranking", "driving-hud", "online", "navi", "navi-window", "navi-radio-relay"]
+  "features": ["driver-types", "driving", "tiers", "player-police", "ranking", "driving-hud", "online", "navi", "navi-window", "navi-radio-relay", "courtesy", "closures"]
 }

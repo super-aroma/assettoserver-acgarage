@@ -363,7 +363,7 @@ public class OnlineTests
         Assert.That(new DrivingMessages("ja").BuyInApp(), Is.EqualTo("クラスは AC Garage アプリで購入してください"));
         Assert.That(new DrivingMessages("en").BuyInApp(), Is.EqualTo("Buy classes in the AC Garage app"));
         Assert.That(new DrivingMessages("ja").TierLocked("B", 50000, 1200, inApp: true),
-            Is.EqualTo("B クラスは未購入です（50,000 円、所持金 1,200 円）。クラスは AC Garage アプリで購入してください"));
+            Is.EqualTo("B クラスは未購入です（50,000 Cr、所持金 1,200 Cr）。クラスは AC Garage アプリで購入してください"));
         Assert.That(new DrivingMessages("en").TierLocked("B", 50000, 1200), Does.EndWith("type /buy B in the chat"));
     }
 

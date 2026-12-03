@@ -222,6 +222,18 @@ public class AiState
     private readonly AiPlayerLanes _playerLanes;
     private readonly AiMerges _merges;
     private readonly PoliceService _policeService;
+    private readonly ClosureService _closures;
+    // Lane closures (Driving.Closures): the closure this car blocks a lane for, null for ordinary traffic
+    private volatile ClosureCar? _closure;
+    // Lane closures: the hazards of a closure car are on; the closure ahead of this car at the last obstacle detection
+    private bool _closureHazards;
+    // Lane closures: a broken-down car pulls over towards the edge of the road near its place
+    private bool _closureShoulder;
+    private ClosureAhead _closureAhead;
+    // Lane closures: speed this driver passes a closure at (m/s)
+    private float _closurePassSpeed;
+    // Thank-you hazards: flashing the hazards to thank a player that let it in, until then
+    private long _thanksUntil;
     // Police: the stop this car takes part in (Driving.Police), from the obstacle detection
     private bool _onDuty;
     private PoliceAssignment _duty;
@@ -248,9 +260,10 @@ public class AiState
         Color.FromArgb(18, 46, 43)
     ];
 
-    public AiState(EntryCar entryCar, SessionManager sessionManager, WeatherManager weatherManager, ACServerConfiguration configuration, EntryCarManager entryCarManager, AiSpline spline, AiTrace trace, AiPlayerLanes playerLanes, AiMerges merges, PoliceService policeService)
+    public AiState(EntryCar entryCar, SessionManager sessionManager, WeatherManager weatherManager, ACServerConfiguration configuration, EntryCarManager entryCarManager, AiSpline spline, AiTrace trace, AiPlayerLanes playerLanes, AiMerges merges, PoliceService policeService, ClosureService closures)
     {
         _policeService = policeService;
+        _closures = closures;
         EntryCar = entryCar;
         _sessionManager = sessionManager;
         _weatherManager = weatherManager;
@@ -275,6 +288,7 @@ public class AiState
         }
 
         Initialized = false;
+        _closure = null;
         lock (_moveLock)
         {
             ResetLaneChange();
@@ -333,8 +347,17 @@ public class AiState
 
     /// <summary>Driver type of this car (DriverTypeParams)</summary>
     public AiDriverType DriverType => _driverType;
-    /// <summary>Police taking part in a stop: not recycled for other players until the stop ends (escape, ticket)</summary>
-    public bool IsOnDuty => _driverType == AiDriverType.Police && _policeService.TryGetAssignment(this, out _);
+    /// <summary>
+    /// Police taking part in a stop, or a car of a lane closure: not recycled for other players until the stop ends
+    /// (escape, ticket) or the car drives off
+    /// </summary>
+    public bool IsOnDuty => _closure != null || (_driverType == AiDriverType.Police && _policeService.TryGetAssignment(this, out _));
+    /// <summary>Lane closures: the closure this car blocks a lane for, null for ordinary traffic</summary>
+    public ClosureCar? Closure => _closure;
+    /// <summary>Lane closures: a car of a closure standing in its place, an obstacle to go around</summary>
+    public bool IsClosureStopped => _closure is { StoppedAt: > 0 } && CurrentSpeed < StandingSpeed;
+    /// <summary>Thank-you hazards: this car thanks a player that let it in (not Jerk drivers, police on duty or closure cars)</summary>
+    public bool CanThank => Initialized && _driverType != AiDriverType.Jerk && !_onDuty && _closure == null;
     /// <summary>Jerk: braking in front of the car it cut in on (a contact from behind is not that car's fault)</summary>
     public bool IsBrakeChecking => _sessionManager.ServerTimeMilliseconds < _brakeCheckUntil;
     /// <summary>Police standing behind the player it stopped: an obstacle to go around</summary>
@@ -367,6 +390,8 @@ public class AiState
     private AiDriverType PickDriverType()
     {
         var aiParams = _configuration.Extra.AiParams;
+        // A broken-down car or a work vehicle: an ordinary driver
+        if (_closure != null) return AiDriverType.Normal;
         if (!aiParams.DriverTypes.Enabled || !AccEnabled || !aiParams.LaneChanges.Enabled) return AiDriverType.Normal;
         return AiDriverTypes.Effective(AiDriverTypes.Pick(EntryCar.DriverTypes, aiParams.DriverTypes, Random.Shared.NextSingle()), _policeService.Enabled);
     }
@@ -429,6 +454,9 @@ public class AiState
         _accIntegrate = false;
         _accBrakeLightsOn = false;
 
+        var closures = _configuration.Extra.Driving.Closures;
+        _closurePassSpeed = RandomRange(closures.PassMinKph, closures.PassMaxKph) / 3.6f;
+
         var lcParams = _configuration.Extra.AiParams.LaneChanges;
         _lcPoliteness = RandomRange(lcParams.MinPoliteness, lcParams.MaxPoliteness);
         _lcAggressive = Random.Shared.NextSingle() < (DriverSettings.AggressiveShare ?? lcParams.AggressiveDriverShare);
@@ -457,6 +485,55 @@ public class AiState
         {
             TeleportLocked(pointId, timeHeadway);
         }
+    }
+
+    /// <summary>AiBehavior: (re)spawns this state as traffic; false when a lane closure took it meanwhile</summary>
+    public bool TrySpawn(int pointId, float? timeHeadway)
+    {
+        lock (_moveLock)
+        {
+            if (_closure != null) return false;
+            TeleportLocked(pointId, timeHeadway);
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Lane closures: this state drives from <paramref name="pointId"/> as the car <paramref name="car"/> of a closure,
+    /// if it is still free (<paramref name="isFree"/>, checked with the spawns of AiBehavior held off)
+    /// </summary>
+    public bool TryStartClosure(ClosureCar car, int pointId, Func<AiState, bool> isFree)
+    {
+        lock (_moveLock)
+        {
+            if (_closure != null || !isFree(this)) return false;
+            _closure = car;
+            try
+            {
+                TeleportLocked(pointId, null);
+            }
+            catch
+            {
+                _closure = null;
+                throw;
+            }
+            car.State = this;
+            car.Spawn = SpawnCounter;
+            if (_trace.Enabled)
+                _trace.Event("closure", this, $"\"pt\":{pointId},\"stop\":{car.StopPointId},\"kind\":{(int)car.Closure.Kind}");
+            return true;
+        }
+    }
+
+    /// <summary>Lane closures: drives on as ordinary traffic (the closure ended or was given up)</summary>
+    public void EndClosure()
+    {
+        if (_closure == null) return;
+        _closure = null;
+        _closureHazards = false;
+        _closureShoulder = false;
+        _indicator = 0;
+        _driftTarget = 0;
     }
 
     private void TeleportLocked(int pointId, float? timeHeadway)
@@ -501,6 +578,10 @@ public class AiState
             (int)Math.Round(maxDist * (1.0f / _configuration.Extra.AiParams.TrafficDensity)));
         _stoppedForCollisionUntil = 0;
         _hazardsUntil = 0;
+        _thanksUntil = 0;
+        _closureHazards = false;
+        _closureShoulder = false;
+        _closureAhead = default;
         _touchBrakeUntil = 0;
         _obstacleAhead = null;
         _obstacleGap = 0;
@@ -653,6 +734,9 @@ public class AiState
         if (!IsAllowedLaneCount(spawnPointId))
             return false;
         if (!IsAllowedLane(in spawnPoint))
+            return false;
+        // Not in a lane closed ahead or beside a closure
+        if (_closures.IsClosedLane(spawnPointId))
             return false;
         if (!IsKeepingSafetyDistances(in spawnPoint, previousAi, nextAi))
             return false;
@@ -1327,7 +1411,7 @@ public class AiState
                     gap = lookahead.PlayerGap;
                 }
             }
-            else if (lookahead.Ai is { } ai && (ai.IsCrashed || ai.IsPoliceStopped || (ai.IsBlockedByObstacle && ai.CurrentSpeed < StandingSpeed)))
+            else if (lookahead.Ai is { } ai && (ai.IsCrashed || ai.IsPoliceStopped || ai.IsClosureStopped || (ai.IsBlockedByObstacle && ai.CurrentSpeed < StandingSpeed)))
             {
                 obstacle = ai;
                 gap = lookahead.AiGap;
@@ -1337,7 +1421,7 @@ public class AiState
         if (obstacle != null && _obstacleAhead != obstacle && _trace.Enabled)
         {
             var obstacleAi = obstacle as AiState;
-            string kind = obstacleAi == null ? "player" : obstacleAi.IsCrashed ? "crash" : "queue";
+            string kind = obstacleAi == null ? "player" : obstacleAi.IsCrashed ? "crash" : obstacleAi.IsClosureStopped ? "closure" : "queue";
             int player = obstacle is EntryCar car ? car.SessionId : -1;
             _trace.Event("obstacle", this, $"\"pt\":{CurrentSplinePointId},\"kind\":\"{kind}\",\"lead\":{obstacleAi?.TraceId ?? -1},\"pl\":{player},\"gap\":{AiTrace.F(gap)},\"v\":{AiTrace.F(CurrentSpeed)}");
         }
@@ -1409,6 +1493,11 @@ public class AiState
         _onDuty = _driverType == AiDriverType.Police && _policeService.TryGetAssignment(this, out _duty);
         if (!_onDuty) _duty = default;
         float desiredSpeed = _onDuty ? PoliceDesiredSpeed() : DesiredSpeed(now);
+        // Lane closures: slows down to its pass speed before a closure, until past it (not a car of the closure)
+        var closureCar = _closure;
+        _closureAhead = closureCar == null ? _closures.Ahead(CurrentSplinePointId) : default;
+        float closureCap = !_onDuty && _closureAhead.Found ? ClosureSpeedCap(in _closureAhead) : float.MaxValue;
+        desiredSpeed = MathF.Min(desiredSpeed, closureCap);
 
         var lookahead = AccLookahead(desiredSpeed);
         bool crashed = IsCrashed;
@@ -1423,6 +1512,7 @@ public class AiState
         // Jerk passing on the slow side: flat out
         _passMaxAcceleration = IsJerkFlooringIt(now) ? MathF.Max(_accMaxAcceleration, Tailgating.PassAccelerationMs2) : 0;
         if (_passMaxAcceleration > 0) freeAcceleration = JerkPassFreeAcceleration(speed, desiredSpeed, freeAcceleration);
+        if (closureCap < float.MaxValue) freeAcceleration = MathF.Min(freeAcceleration, ClosureSlowAcceleration(speed, in _closureAhead));
         float acceleration = freeAcceleration;
         float targetSpeed = desiredSpeed;
         var reason = AiTraceReason.Free;
@@ -1503,6 +1593,38 @@ public class AiState
             {
                 // Beside or just past the player it asked to stop (it braked hard): holds back until it is behind again
                 PoliceFollow(0.1f, playerSpeed);
+            }
+        }
+
+        // Lane closures: a car of a closure stops in its place and stands there until the closure ends, then indicates
+        // towards the open lane and drives off as traffic
+        bool closureStopping = false;
+        if (closureCar != null && !crashed)
+        {
+            long leaveAt = closureCar.LeaveAt;
+            if (leaveAt > 0 && (closureCar.StoppedAt == 0 || speed > ClosureReleaseSpeed || now >= leaveAt + ClosureReleaseMilliseconds))
+            {
+                EndClosure();
+            }
+            else
+            {
+                if (leaveAt > 0) _indicator = OpenLaneIndicator();
+                if (leaveAt == 0 || now < leaveAt + ClosureLeaveIndicatorMilliseconds)
+                {
+                    float toStop = DistanceAlongLane(closureCar.StopPointId, ClosureStopSearchMeters);
+                    // Past its place (a late start, pushed): stops where it is
+                    Follow(toStop < 0 ? 0.1f : MathF.Max(0.1f, toStop + _accStandstillGap), 0, 0, AiTraceReason.Closure);
+                    closureStopping = true;
+                    _closureHazards = leaveAt == 0 && (toStop < 0 || toStop <= closureCar.HazardsMeters);
+                    // Pulling over in the last metres, staying there until it drives off
+                    _closureShoulder = closureCar.Shoulder && (toStop < 0 || toStop <= ClosurePullOverMeters);
+                    if (closureCar.StoppedAt == 0 && speed < AccStandstillSpeed && toStop < ClosureStopToleranceMeters) closureCar.StoppedAt = now;
+                }
+                else
+                {
+                    _closureHazards = false;
+                    _closureShoulder = false;
+                }
             }
         }
 
@@ -1615,8 +1737,8 @@ public class AiState
         }
 
         TraceReason = reason;
-        // The stop after a crash doesn't count towards IgnoreObstaclesAfterSeconds, nor does the police stop (no honking)
-        if (policeStopping)
+        // The stop after a crash doesn't count towards IgnoreObstaclesAfterSeconds, nor does the police stop or a closure car (no honking)
+        if (policeStopping || closureStopping)
         {
             _stoppedForObstacle = false;
         }
@@ -1632,10 +1754,96 @@ public class AiState
 
         _driftTarget = DriftTarget(now);
 
-        if (_configuration.Extra.AiParams.LaneChanges.Enabled)
+        // A car of a lane closure keeps its lane
+        if (_configuration.Extra.AiParams.LaneChanges.Enabled && _closure == null)
         {
             UpdateLaneChange();
         }
+    }
+
+    // Lane closures: slowing down before a closure at this deceleration (m/s^2) to be at the pass speed this far before it (m)
+    private const float ClosureSlowDecelerationMs2 = 1.0f;
+    private const float ClosureSlowMarginMeters = 20.0f;
+    // Beside a closure, faster than the pass speed: back to it within about this long (s)
+    private const float ClosureSettleSeconds = 1.0f;
+    // A closure car: looks for its place this far ahead (m), stands in it within this distance (m)
+    private const float ClosureStopSearchMeters = 1500.0f;
+    private const float ClosureStopToleranceMeters = 3.0f;
+    // A broken-down car moves towards the edge of the road from this far before its place (m)
+    private const float ClosurePullOverMeters = 40.0f;
+    // A closure car driving off: indicates this long before it moves (ms); ordinary traffic again above this speed or this long after (ms)
+    private const long ClosureLeaveIndicatorMilliseconds = 3000;
+    private const float ClosureReleaseSpeed = 30 / 3.6f;
+    private const long ClosureReleaseMilliseconds = 20_000;
+    // Thank-you hazards of an AI car: two flashes (ms)
+    private const long ThanksMilliseconds = 1600;
+
+    /// <summary>
+    /// Desired speed near a lane closure (m/s): its pass speed beside it and after it, more before it so that it slows down
+    /// at ClosureSlowDecelerationMs2; no limit further than MergeBeforeMeters before it
+    /// </summary>
+    private float ClosureSpeedCap(in ClosureAhead ahead)
+    {
+        float distance = ahead.Distance;
+        if (distance > _closures.Params.MergeBeforeMeters || distance < -(ahead.Closure!.LengthMeters + ClosureService.AfterMeters)) return float.MaxValue;
+        return MathF.Sqrt(_closurePassSpeed * _closurePassSpeed + 2 * ClosureSlowDecelerationMs2 * MathF.Max(0, distance - ClosureSlowMarginMeters));
+    }
+
+    /// <summary>
+    /// Braking to be at its pass speed ClosureSlowMarginMeters before a closure and to keep it beside it: the IDM free road
+    /// term alone comes down to a lower desired speed only slowly. No limit at or below the pass speed
+    /// </summary>
+    private float ClosureSlowAcceleration(float speed, in ClosureAhead ahead)
+    {
+        if (speed <= _closurePassSpeed) return float.MaxValue;
+        float distance = ahead.Distance - ClosureSlowMarginMeters;
+        float needed = distance > 1
+            ? (speed * speed - _closurePassSpeed * _closurePassSpeed) / (2 * distance)
+            : (speed - _closurePassSpeed) / ClosureSettleSeconds;
+        return -MathF.Min(_accComfortableDeceleration, needed);
+    }
+
+    /// <summary>The own lane is closed ahead within MergeBeforeMeters: the car wants out of it like before an obstacle</summary>
+    private bool ClosedAhead => _closureAhead is { Found: true, ClosedLane: true } && _closureAhead.Distance > 0
+                                && _closureAhead.Distance <= _closures.Params.MergeBeforeMeters;
+
+    /// <summary>Distance along the own lane (m) from the car to a point ahead, -1 if it isn't within <paramref name="maxMeters"/></summary>
+    private float DistanceAlongLane(int targetPointId, float maxMeters)
+    {
+        var points = _spline.Points;
+        int current = CurrentSplinePointId;
+        float distance = -_currentVecProgress;
+        for (int steps = 0; distance <= maxMeters && steps < 100_000; steps++)
+        {
+            if (current == targetPointId) return distance;
+            int next = points[current].NextId;
+            if (next < 0) return -1;
+            distance += points[current].Length;
+            current = next;
+        }
+        return -1;
+    }
+
+    /// <summary>The indicator towards the lane next to this one (a closure lane is an edge lane: there is one)</summary>
+    private CarStatusFlags OpenLaneIndicator() => GetNeighbor(CurrentSplinePointId, -1) >= 0 ? CarStatusFlags.IndicateLeft
+        : GetNeighbor(CurrentSplinePointId, 1) >= 0 ? CarStatusFlags.IndicateRight : 0;
+
+    /// <summary>Sign along LateralNormal towards the lane next to this one, 0 without one</summary>
+    private float OpenLaneSign()
+    {
+        var forward = Vector3.Normalize(_spline.Operations.GetForwardVector(CurrentSplinePointId));
+        var normal = LateralNormal(forward);
+        var points = _spline.Points;
+        int neighbor = GetNeighbor(CurrentSplinePointId, -1);
+        if (neighbor < 0) neighbor = GetNeighbor(CurrentSplinePointId, 1);
+        return neighbor < 0 ? 0 : MathF.Sign(Vector3.Dot(points[neighbor].Position - points[CurrentSplinePointId].Position, normal));
+    }
+
+    /// <summary>Thank-you hazards: flashes the hazards twice for a player that let it in</summary>
+    public void ThankWithHazards(long now)
+    {
+        _thanksUntil = now + ThanksMilliseconds;
+        if (_trace.Enabled) _trace.Event("thanks", this, $"\"pt\":{CurrentSplinePointId}");
     }
 
     private struct MergeResult
@@ -2104,6 +2312,11 @@ public class AiState
         // Don't change into an on-ramp or a lane that ends soon
         if (_merges.HasYieldAhead(_spline, targetPointId, _configuration.Extra.AiParams.Merges.NoLaneChangeIntoMergeMeters))
             return false;
+        // Lane closures: not into a lane closed ahead or beside a closure
+        if (_closures.IsClosedLane(targetPointId))
+            return false;
+        // Lane closures: the own lane is closed ahead, the car wants out of it like before an obstacle
+        bool closedAhead = ClosedAhead;
 
         float speed = CurrentSpeed;
         int laneCount = _spline.GetLanes(currentPointId).Length;
@@ -2128,11 +2341,11 @@ public class AiState
         float opening = pass.Overtake || yielding ? lcParams.OpeningGapSeconds : 0;
         var tailgating = Tailgating;
         // Going around: the own lane is blocked, whatever the gap to the obstacle
-        if (_obstacleAhead != null) ownAcceleration = MathF.Min(ownAcceleration, -_accComfortableDeceleration);
+        if (_obstacleAhead != null || closedAhead) ownAcceleration = MathF.Min(ownAcceleration, -_accComfortableDeceleration);
         eval.Gain = changedAcceleration - ownAcceleration;
         // Going around: only safety counts, not the disadvantage of the cars behind, and no bias towards the slow lane.
         // Slow drivers don't move over for faster cars either: queues form behind them
-        float politeness = _obstacleAhead != null || _accSlowDriver ? 0 : _lcPoliteness;
+        float politeness = _obstacleAhead != null || closedAhead || _accSlowDriver ? 0 : _lcPoliteness;
 
         bool safe = true;
         string why = "";
@@ -2155,7 +2368,7 @@ public class AiState
             float leaderGapAtMove = leader.Gap + (leader.Speed - speed) * indicatorSeconds;
             if (leaderGapAtMove < AiOvertaking.MinLaneChangeGap(_accStandstillGap, speed, leader.Speed, leaderGapSeconds, opening)) Unsafe("leader_gap");
             // Keeping to the slow lane, not pressed: not behind a slower car it would soon have to overtake again
-            if (direction == SlowLaneDirection && _obstacleAhead == null && !yielding && !pass.Overtake && !pass.Forceful
+            if (direction == SlowLaneDirection && _obstacleAhead == null && !closedAhead && !yielding && !pass.Overtake && !pass.Forceful
                 && AiOvertaking.WouldSoonBeHeldUp(leader.Gap, leader.Speed, InitialMaxSpeed, lcParams.KeepSlowLaneMinSeconds, DriverTypeParams))
                 Unsafe("slower_ahead");
         }
@@ -2196,7 +2409,7 @@ public class AiState
             if (target.FollowerGap - MathF.Max(0, followerSpeedNow - speed) * indicatorSeconds < minGap) Unsafe("follower_gap");
             // Towards the passing lane: some driver types want the lane clear behind for a while
             float returnClear = DriverSettings.ReturnClearSeconds;
-            if (_obstacleAhead == null && direction != SlowLaneDirection && returnClear > 0)
+            if (_obstacleAhead == null && !closedAhead && direction != SlowLaneDirection && returnClear > 0)
             {
                 float followerSpeed = isPlayer ? target.FollowerPlayer!.Value.Speed : target.FollowerAi!.CurrentSpeed;
                 if (target.FollowerGap < followerSpeed * returnClear) Unsafe("return_gap");
@@ -2222,10 +2435,14 @@ public class AiState
             float laneDistance = Vector3.Distance(_spline.Points[currentPointId].Position, _spline.Points[targetPointId].Position);
             if (_obstacleGap < LaneChangeClearDistance(laneDistance, LaneChangeLength(speed)) + GoAroundClearMarginMeters) Unsafe("obstacle_gap");
         }
+        else if (closedAhead)
+        {
+            incentive += _configuration.Extra.AiParams.Incidents.GoAroundIncentiveMs2;
+        }
 
         // Lane preference of the driver type: + towards the slow lane, - towards the passing lane
         float laneBias = DriverSettings.LaneBiasMs2 ?? lcParams.SlowLaneBiasMs2;
-        float threshold = _obstacleAhead != null || _accSlowDriver
+        float threshold = _obstacleAhead != null || closedAhead || _accSlowDriver
             ? lcParams.ThresholdMs2
             : lcParams.ThresholdMs2 + (direction == SlowLaneDirection ? -laneBias : laneBias);
         if (_obstacleAhead == null)
@@ -2880,6 +3097,8 @@ public class AiState
         if (_pass.IsSqueezing(now)) return _squeezeSign * _squeezeOffset;
         // Police standing behind the player it stopped: towards the shoulder
         if (_onDuty && _duty.Phase == PursuitPhase.Stopped && CurrentSpeed < 5) return -PassingSideSign() * _policeService.Params.ShoulderMeters;
+        // A broken-down car pulling over near its place: towards the edge of the road, away from the open lane (still in its lane)
+        if (_closureShoulder && _closure != null) return -OpenLaneSign() * _closures.Params.ShoulderMeters;
         if (_driverType == AiDriverType.Jerk && _heldUp.Leader != null && !_pass.IsActive(now)) return PassingSideSign() * Tailgating.DriftMeters;
         return 0;
     }
@@ -3424,9 +3643,14 @@ public class AiState
             if (_heldUp.HighBeam(nowMs, Tailgating)) lights = (lights | CarStatusFlags.LightsOn) & ~CarStatusFlags.HighBeamsOff;
             jerkHorn = _heldUp.Horn(nowMs, Tailgating);
         }
+        long flagsNow = _sessionManager.ServerTimeMilliseconds;
+        bool hazards = flagsNow < _stoppedForCollisionUntil || flagsNow < _hazardsUntil || _lcCrashHoldSince > 0 || CurrentSpeed < 20 / 3.6f || PoliceLightsOn
+                       || _closureHazards || flagsNow < _thanksUntil;
+        // A lane closure car driving off: hazards off, indicating
+        if (_closure is { LeaveAt: > 0 }) hazards = false;
         Status.StatusFlag = lights
                             | (jerkHorn ? CarStatusFlags.Horn : 0)
-                            | (_sessionManager.ServerTimeMilliseconds < _stoppedForCollisionUntil || _sessionManager.ServerTimeMilliseconds < _hazardsUntil || _lcCrashHoldSince > 0 || CurrentSpeed < 20 / 3.6f || PoliceLightsOn ? CarStatusFlags.HazardsOn : 0)
+                            | (hazards ? CarStatusFlags.HazardsOn : 0)
                             | (brakeLights ? CarStatusFlags.BrakeLightsOn : 0)
                             | (_stoppedForObstacle && _sessionManager.ServerTimeMilliseconds > _obstacleHonkStart && _sessionManager.ServerTimeMilliseconds < _obstacleHonkEnd ? CarStatusFlags.Horn : 0)
                             | GetWiperSpeed(_weatherManager.CurrentWeather.RainIntensity)

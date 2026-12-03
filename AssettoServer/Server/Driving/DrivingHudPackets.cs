@@ -89,7 +89,15 @@ public enum HudToastKind : byte
     PoliceTicketDone = 11,
     PoliceEscaped = 12,
     /// <summary>The police car can't come to the player (or is gone): the stop is cancelled, no ticket</summary>
-    StopCancelled = 13
+    StopCancelled = 13,
+    /// <summary>Thank-you hazards: the player thanked Other (Flags Player) or an AI car; Points</summary>
+    Courtesy = 14,
+    /// <summary>Thank-you hazards: Other thanked the player (Flags Player), else an AI car; Points, Money</summary>
+    CourtesyThanked = 15,
+    /// <summary>A lane closure ahead: Value = distance (m), Rank = <see cref="ClosureKind"/>, Flags Right = the right lane (else the left)</summary>
+    ClosureAhead = 16,
+    /// <summary>Passed a lane closure slowly and without a contact: Points, Speed = the most it may be (km/h)</summary>
+    ClosurePassed = 17
 }
 
 [Flags]
@@ -101,7 +109,9 @@ public enum HudToastFlags : byte
     /// <summary>Contact: with a police car</summary>
     Police = 2,
     /// <summary>Contact: fault shared (half the points)</summary>
-    Shared = 4
+    Shared = 4,
+    /// <summary>Lane closure: the right lane is closed (else the left)</summary>
+    Right = 8
 }
 
 /// <summary>One event: points, money, a lap, a licence change, a ticket</summary>
@@ -160,7 +170,7 @@ public enum HudStopFlags : byte
 [OnlineEvent(Key = "ACG_PoliceStop")]
 public class HudStopPacket : OnlineEvent<HudStopPacket>
 {
-    /// <summary>Expected fine (yen)</summary>
+    /// <summary>Expected fine (Cr)</summary>
     [OnlineEventField(Name = "fine")]
     public int Fine;
     /// <summary>Measured speed of the violation and the limit (km/h)</summary>
