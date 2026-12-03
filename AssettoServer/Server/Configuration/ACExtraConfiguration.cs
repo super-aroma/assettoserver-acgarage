@@ -111,6 +111,8 @@ public partial class ACExtraConfiguration : ObservableObject
     public AiParams AiParams { get; init; } = new();
     [YamlMember(Description = "ACGarage: driver points, money, licence colours, best laps and the police")]
     public DrivingParams Driving { get; init; } = new();
+    [YamlMember(Description = "ACGarage: in-game car navigation (road map, routes, guidance)")]
+    public NaviParams Navi { get; init; } = new();
 
     [YamlIgnore] public int MaxAfkTimeMilliseconds => MaxAfkTimeMinutes * 60_000;
     [YamlIgnore] public string Path { get; private set; } = null!;
