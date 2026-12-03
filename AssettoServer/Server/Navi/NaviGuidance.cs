@@ -74,6 +74,11 @@ public sealed class NaviManoeuvre
     public bool Surface { get; init; }
     /// <summary>How much the route turns there (degrees, right positive): forks and turns</summary>
     public float Angle { get; init; }
+    /// <summary>
+    /// A Y whose way bends further on: the turn is said at the Y, unless a turn at a node of that corner follows (the
+    /// turn lane is an edge of its own) and says it
+    /// </summary>
+    internal bool CornerAhead { get; init; }
     /// <summary>"call": the script says a distance clip first; "whole": the clips are a sentence</summary>
     public string Template { get; set; } = NaviClips.TemplateCall;
     /// <summary>The sentence, the short form of the last call, and the form that needs no name and no clip beyond the first voice pack</summary>
@@ -376,6 +381,8 @@ public static class NaviGuidance
     private const float SameCornerMeters = 60;
     /// <summary>A lane that parts from the street this far before the corner it turns at is that turn's lane</summary>
     private const float TurnLaneMeters = 100;
+    // As far as the look along a turn lane reaches (TurnLaneMeters and the stretch its direction is taken from)
+    private const float CornerAheadMeters = TurnLaneMeters + 50;
 
     /// <summary>A place on the streets: an intersection, or a fork between two streets. A junction the annotation calls an expressway's is not</summary>
     private static bool OnStreets(RoadGraph graph, NaviAnnotations? notes, RoadClasses classes, int x, int y)
@@ -440,6 +447,7 @@ public static class NaviGuidance
         int taken = all.FindIndex(w => w.Edge == y);
         if (taken < 0) return;
         float angle = RoadClasses.TurnDegrees(graph, x, y);
+        bool cornerAhead = false;
         NaviJunctionNote? note = null;
         notes?.Junctions.TryGetValue(node, out note);
         bool entrance = note?.Entry.Kind.Equals("entrance", StringComparison.OrdinalIgnoreCase) == true;
@@ -464,12 +472,21 @@ public static class NaviGuidance
         else
         {
             // Two ways about as straight (a street that parts in a Y): the side, by where the way is. Unless the way
-            // is the lane of a turn just ahead, where the turn is said
+            // is the lane of a turn just ahead, where the turn is said (here, or at a node of that corner further on)
             bool otherStraight = all.Any(w => w.Edge != y && MathF.Abs(RoadClasses.TurnDegrees(graph, x, w.Edge)) < BearDegrees);
             if (otherStraight)
             {
-                if (MathF.Abs(RoadClasses.TurnDegrees(graph, x, y, TurnLaneMeters)) >= TurnDegrees) return;
-                side = taken == 0 ? ManoeuvreSide.BearLeft : taken == all.Count - 1 ? ManoeuvreSide.BearRight : ManoeuvreSide.Straight;
+                float ahead = RoadClasses.TurnDegrees(graph, x, y, TurnLaneMeters);
+                if (MathF.Abs(ahead) >= TurnDegrees)
+                {
+                    cornerAhead = true;
+                    angle = ahead;
+                    side = SideOfTurn(ahead);
+                }
+                else
+                {
+                    side = taken == 0 ? ManoeuvreSide.BearLeft : taken == all.Count - 1 ? ManoeuvreSide.BearRight : ManoeuvreSide.Straight;
+                }
             }
             else
             {
@@ -493,6 +510,7 @@ public static class NaviGuidance
             LanesTaken = index >= 0 ? graph.OutLaneCount[index] : 0,
             Surface = true,
             Angle = angle,
+            CornerAhead = cornerAhead,
             IsJunction = classes.Intersection[node]
         };
 
@@ -518,6 +536,15 @@ public static class NaviGuidance
     /// </summary>
     private static void DropTurnsOfTheSameCorner(List<NaviManoeuvre> manoeuvres)
     {
+        // A Y whose way bends further on: a turn the same way at a node of that bend says it there
+        for (int i = 0; i < manoeuvres.Count; i++)
+        {
+            var y = manoeuvres[i];
+            if (!y.CornerAhead) continue;
+            if (manoeuvres.Skip(i + 1).Any(m => m.Kind == ManoeuvreKind.Turn && m.Surface && m.Distance - y.Distance <= CornerAheadMeters && MathF.Sign(m.Angle) == MathF.Sign(y.Angle)))
+                manoeuvres.RemoveAt(i--);
+        }
+
         NaviManoeuvre? last = null;
         for (int i = 0; i < manoeuvres.Count; i++)
         {
