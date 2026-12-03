@@ -170,7 +170,7 @@ public enum HudStopFlags : byte
 [OnlineEvent(Key = "ACG_PoliceStop")]
 public class HudStopPacket : OnlineEvent<HudStopPacket>
 {
-    /// <summary>Expected fine (yen)</summary>
+    /// <summary>Expected fine (Cr)</summary>
     [OnlineEventField(Name = "fine")]
     public int Fine;
     /// <summary>Measured speed of the violation and the limit (km/h)</summary>

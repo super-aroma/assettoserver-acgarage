@@ -175,7 +175,7 @@ public sealed class DrivingService : BackgroundService
 
         if (dropped.Count > 0)
         {
-            Log.Warning("Driving: Driving.Ranking.ServerId changed from {Before} to {ServerId}: dropped {Count} money entries ({Total} yen in all) not acknowledged yet, the ranking server would apply them again under the new ServerId",
+            Log.Warning("Driving: Driving.Ranking.ServerId changed from {Before} to {ServerId}: dropped {Count} money entries ({Total} Cr in all) not acknowledged yet, the ranking server would apply them again under the new ServerId",
                 before, ranking.ServerId, dropped.Count, dropped.Sum(m => m.Delta));
         }
 

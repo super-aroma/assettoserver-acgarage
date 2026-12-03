@@ -108,7 +108,7 @@ public class OnlineParams
 public class TierParams
 {
     public string Id { get; set; } = "";
-    [YamlMember(Description = "Price in yen")]
+    [YamlMember(Description = "Price in Cr (credits)")]
     public long Price { get; set; }
 }
 
@@ -147,7 +147,7 @@ public class PoliceParams
     public float EscapeSeconds { get; set; } = 10;
     [YamlMember(Description = "Driving off faster than this (km/h) before the ticket: escaped")]
     public float DriveOffKph { get; set; } = 20;
-    [YamlMember(Description = "Ticket: points and fine (yen), plus the per 10 km/h amounts above SpeedCapKph")]
+    [YamlMember(Description = "Ticket: points and fine (Cr), plus the per 10 km/h amounts above SpeedCapKph")]
     public int TicketPoints { get; set; } = 20;
     public int TicketPointsPer10Kph { get; set; } = 5;
     public int TicketFine { get; set; } = 15000;

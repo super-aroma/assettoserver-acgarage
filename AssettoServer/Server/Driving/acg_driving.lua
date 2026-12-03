@@ -117,10 +117,6 @@ local function fmtInt(n)
   return (n < 0 and '−' or '') .. out
 end
 
-local function fmtYen(n)
-  n = tonumber(n) or 0
-  return (n < 0 and '−' or '') .. '¥' .. fmtInt(math.abs(n))
-end
 local function fmtCr(n)
   n = tonumber(n) or 0
   return (n < 0 and '−' or '') .. fmtInt(math.abs(n)) .. ' Cr'
@@ -748,12 +744,12 @@ local function drawStatus(x1, y1, w, a)
     groups = {
       { label = t.policeLabel, kind = 'duty', value = dutyText, color = dutyColor },
       { label = t.ticketsToday, value = tostring(st.ticketsToday), unit = '/ ' .. st.ticketsLimit },
-      { label = t.money, value = fmtYen(shown.money) },
+      { label = t.money, value = fmtCr(shown.money) },
     }
   else
     groups = {
       { label = t.points, value = fmtInt(math.floor(shown.points + 0.5)), unit = t.unit },
-      { label = t.money, value = fmtYen(shown.money) },
+      { label = t.money, value = fmtCr(shown.money) },
       { label = t.licenseLabel, kind = 'license', value = t.license[st.license] or '', license = st.license },
     }
   end
@@ -836,14 +832,14 @@ local function drawCompact(x1, y1, a, dry)
     x = x + px(3)
     put('/ ' .. st.ticketsLimit, 13.5, S.label, fNum('Medium'))
     sep()
-    put(fmtYen(shown.money), 18, S.text, fNum('SemiBold'))
+    put(fmtCr(shown.money), 18, S.text, fNum('SemiBold'))
   else
     sep()
     put(fmtInt(math.floor(shown.points + 0.5)), 18, S.text, fNum('SemiBold'))
     x = x + px(3)
     put(t.unit, 13.5, S.label, fNum('Medium'))
     sep()
-    put(fmtYen(shown.money), 18, S.text, fNum('SemiBold'))
+    put(fmtCr(shown.money), 18, S.text, fNum('SemiBold'))
     sep()
     dot(licenseColor(st.license))
     put(t.license[st.license] or '', 15, S.text, fText('SemiBold'))
@@ -881,7 +877,7 @@ local function toastContent(d)
   local k = d.kind
   if k == 1 then
     local km = string.format('%g', d.value / 10)
-    return S.blue, S.text, fmtSigned(d.points), t.unit, t.streak(km), t.streakSub(km), '+' .. fmtYen(d.money)
+    return S.blue, S.text, fmtSigned(d.points), t.unit, t.streak(km), t.streakSub(km), '+' .. fmtCr(d.money)
   elseif k == 2 then
     local shared = math.floor(d.flags / 4) % 2 == 1
     return S.red, S.text, fmtSigned(-d.points), t.unit, shared and t.contactShared or t.contact,
@@ -906,7 +902,7 @@ local function toastContent(d)
     return S.red, S.text, nil, t.tagPolice, t.targetStopped(nameOf(d.other)), t.targetStoppedSub
   elseif k == 11 then
     if d.points > 0 or d.money > 0 then
-      return S.blue, S.text, fmtSigned(d.points), t.unit, t.ticketDone(nameOf(d.other)), '', '+' .. fmtYen(d.money)
+      return S.blue, S.text, fmtSigned(d.points), t.unit, t.ticketDone(nameOf(d.other)), '', '+' .. fmtCr(d.money)
     end
     return S.yellow, S.onLight, nil, t.tagNotice, t.ticketDone(nameOf(d.other)), t.noReward
   elseif k == 12 then
@@ -1029,7 +1025,7 @@ local function drawStop(x1, y1, w, a)
   hline(L, R, y1 + px(204), S.hair, a)
   local pb = y1 + px(234)
   local px1 = L + textAt(t.afterStop, ls, L, pb, fade(S.label, a), fLabel()) + px(14)
-  px1 = px1 + textAt(fmtYen(s.fine), 18, px1, pb + px(1), fade(S.text, a), fNum('SemiBold')) + px(14)
+  px1 = px1 + textAt(fmtCr(s.fine), 18, px1, pb + px(1), fade(S.text, a), fNum('SemiBold')) + px(14)
   textAt(fmtSigned(-s.ticketPoints) .. ' pt', 18, px1, pb + px(1), fade(S.negText, a), fNum('SemiBold'))
   local lx = R
   lx = lx - badge(t.license[s.licenseAfter] or '', lx, y1 + px(217), px(24), licenseColor(s.licenseAfter), a, 14, 1)
@@ -1140,9 +1136,9 @@ local function drawTicket(x1, y1, w, a)
 
   -- The fine, and the money left
   textAt(t.fine, 15, L, y1 + px(302), fade(S.label, a), fText('Medium'))
-  textAt(fmtYen(k.fine), S.sizeBig, R, y1 + px(282.5), fade(S.text, a), fNum('SemiBold'), 1)
+  textAt(fmtCr(k.fine), S.sizeBig, R, y1 + px(282.5), fade(S.text, a), fNum('SemiBold'), 1)
   if status then
-    local mw = textAt(fmtYen(status.money), 13.5, R, y1 + px(309), fade(S.label, a), fNum('Medium'), 1)
+    local mw = textAt(fmtCr(status.money), 13.5, R, y1 + px(309), fade(S.label, a), fNum('Medium'), 1)
     textAt(t.money, 13.5, R - mw - px(4), y1 + px(309), fade(S.label, a), fText('Medium'), 1)
   end
 end

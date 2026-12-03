@@ -119,7 +119,7 @@ public class DrivingTests
         Assert.That(r.Km, Is.EqualTo(2.5).Within(1e-9));
 
         earned = DrivingRules.AddDistance(r, 8000, P);
-        // 10.5 km in all: 8 more points and 800 yen, one clean streak (+10 pt, +1000 yen)
+        // 10.5 km in all: 8 more points and 800 Cr, one clean streak (+10 pt, +1000 Cr)
         Assert.That(earned, Is.EqualTo((18, 1800L, 1)));
         Assert.That(r.Points, Is.EqualTo(20));
         Assert.That(r.Money, Is.EqualTo(2050));
@@ -481,7 +481,7 @@ public class DrivingTests
         Assert.That(new DrivingMessages("en", slowSideLeft: false).StopRequest(212, 180),
             Is.EqualTo("[Police] Speeding: measured 212 km/h (limit 180 km/h). Pull over to the right and stop."));
         Assert.That(new DrivingMessages("en", slowSideLeft: false).MoveOver(), Is.EqualTo("[Police] Stop in the rightmost lane or on the shoulder."));
-        Assert.That(new DrivingMessages("ja").Ticket(203, 180, 30, 25000, 270), Does.Contain("測定 203 km/h、上限 180 km/h").And.Contain("反則金 25,000 円"));
+        Assert.That(new DrivingMessages("ja").Ticket(203, 180, 30, 25000, 270), Does.Contain("測定 203 km/h、上限 180 km/h").And.Contain("反則金 25,000 Cr"));
         Assert.That(new DrivingMessages("ja").StopCancelled(), Does.Contain("取り消します").And.Contain("反則はありません"));
     }
 
