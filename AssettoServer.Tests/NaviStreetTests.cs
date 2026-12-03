@@ -155,6 +155,33 @@ public class NaviStreetTests
         });
     }
 
+    /// <summary>
+    /// The southbound street parts in a Y 100 m before it crosses the other street; the left way leaves it at about
+    /// 15° and bends east about 60 m after the ways part, within the same lane, with no node at the bend
+    /// </summary>
+    private static TestRoad YWithABendInTheLane() => new TestRoad()
+        .Lane("e", P(0, 298.5f), P(4000, 298.5f))
+        .Lane("w", P(4000, 301.5f), P(0, 301.5f))
+        .Lane("s", P(1601.5f, 0), P(1601.5f, 1000))
+        .Lane("n", P(1598.5f, 1000), P(1598.5f, 0))
+        .Lane("y", P(1602, 202), P(1622.5f, 280), P(1630, 282), P(2400, 282))
+        .Junction("s", P(1601.5f, 200), "y");
+
+    [Test]
+    public void YWhoseWayBendsWithinTheLane_IsStillATurn()
+    {
+        var navi = Navi(YWithABendInTheLane().Graph());
+        var route = Route(navi, P(1601.5f, 100), South, P(2200, 282));
+        var turn = route.Manoeuvres.FirstOrDefault(m => m.Kind == ManoeuvreKind.Turn);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(Kinds(route), Does.StartWith("turn:left"), "the way bends left 60 m on: the turn is said at the Y, not left out");
+            Assert.That(turn?.Distance, Is.EqualTo(124).Within(5), "where the ways part, before the bend (about 180 m)");
+            Assert.That(turn?.Angle, Is.LessThan(-60), "the bend's angle, not the Y's");
+        });
+    }
+
     [Test]
     public void NamedIntersection_IsSaidWithItsNameAndSigns()
     {
