@@ -25,6 +25,8 @@ public class NaviAnnotationFile
     public List<NaviJunctionEntry> Junctions { get; set; } = [];
     public List<NaviMergeEntry> Merges { get; set; } = [];
     public List<NaviTollEntry> Tolls { get; set; } = [];
+    /// <summary>Where the roads are streets, or are not, whatever the geometry says</summary>
+    public List<NaviAreaEntry> Areas { get; set; } = [];
     /// <summary>GROUP of [TELEPORT_DESTINATIONS] to its names</summary>
     public Dictionary<string, NaviLandmarkEntry> Landmarks { get; set; } = new();
 
@@ -49,6 +51,7 @@ public class NaviAnnotationFile
         Junctions = Junctions?.Where(j => j != null).ToList() ?? [];
         Merges = Merges?.Where(m => m != null).ToList() ?? [];
         Tolls = Tolls?.Where(t => t != null).ToList() ?? [];
+        Areas = Areas?.Where(a => a != null).ToList() ?? [];
         foreach (var route in Routes)
         {
             route.Id ??= "";
@@ -69,6 +72,11 @@ public class NaviAnnotationFile
 
         foreach (var merge in Merges) merge.At ??= [];
         foreach (var toll in Tolls) toll.At ??= [];
+        foreach (var area in Areas)
+        {
+            area.At ??= [];
+            area.Road ??= "surface";
+        }
     }
 }
 
@@ -106,10 +114,12 @@ public class NaviJunctionEntry
 {
     /// <summary>Where the roads part: x, z and optionally the height</summary>
     public List<float> At { get; set; } = [];
-    /// <summary>jct, exit, pa, entrance, toll or fork</summary>
+    /// <summary>jct, exit, pa, entrance, toll, fork, or cross (an intersection of streets)</summary>
     public string Kind { get; set; } = "jct";
     public string? Name { get; set; }
     public string? Clip { get; set; }
+    /// <summary>cross only: every place within this many metres where the roads part is the intersection (one per approach)</summary>
+    public float? Radius { get; set; }
     public List<NaviBranchEntry> Branches { get; set; } = [];
 }
 
@@ -140,6 +150,17 @@ public class NaviTollEntry
 }
 
 [UsedImplicitly(ImplicitUseKindFlags.Assign, ImplicitUseTargetFlags.WithMembers)]
+public class NaviAreaEntry
+{
+    /// <summary>The middle: x, z and optionally the height (then only the roads at about that height)</summary>
+    public List<float> At { get; set; } = [];
+    public float Radius { get; set; } = 150;
+    /// <summary>surface (streets: turns at intersections) or expressway</summary>
+    public string Road { get; set; } = "surface";
+    public string? Note { get; set; }
+}
+
+[UsedImplicitly(ImplicitUseKindFlags.Assign, ImplicitUseTargetFlags.WithMembers)]
 public class NaviLandmarkEntry
 {
     public string? Ja { get; set; }
@@ -151,6 +172,9 @@ public class NaviLandmarkEntry
 
 /// <summary>A name as the answers carry it</summary>
 public sealed record NaviName(string Id, string? Ja, string? Kana, string? En);
+
+/// <summary>An annotated area laid on the graph: the edges with a point in it and the nodes in it</summary>
+public sealed record NaviArea(NaviAreaEntry Entry, bool Surface, int[] Edges, int[] Nodes);
 
 /// <summary>An annotated place where roads part, with the entries of the roads leaving it by edge</summary>
 public sealed class NaviJunctionNote
@@ -171,6 +195,8 @@ public sealed class NaviAnnotations
     /// <summary>Two candidates closer to each other than this (in their distance to the entry) can't be told apart</summary>
     public const float AmbiguousMeters = 10;
     private const float BranchAheadMeters = 400;
+    /// <summary>An intersection's approaches part this far from its middle, unless the entry says</summary>
+    public const float CrossRadiusMeters = 40;
 
     public NaviAnnotationFile File { get; }
     /// <summary>By node</summary>
@@ -178,6 +204,7 @@ public sealed class NaviAnnotations
     /// <summary>By node</summary>
     public Dictionary<int, NaviMergeEntry> Merges { get; } = new();
     public List<(int Edge, float Offset, NaviTollEntry Toll)> Tolls { get; } = [];
+    public List<NaviArea> Areas { get; } = [];
     /// <summary>Per edge: index into the file's routes, -1 for none</summary>
     public int[] EdgeRoute { get; }
     public List<string> Report { get; } = [];
@@ -208,6 +235,12 @@ public sealed class NaviAnnotations
             if (!TryPosition(entry.At, out var at, out bool hasHeight))
             {
                 Miss(what, "has no position");
+                continue;
+            }
+
+            if (entry.Kind.Equals("cross", StringComparison.OrdinalIgnoreCase))
+            {
+                MatchCross(graph, entry, at, hasHeight, outOfNode, what);
                 continue;
             }
 
@@ -263,8 +296,91 @@ public sealed class NaviAnnotations
             Hit(what, $"edge {near[0].Edge}");
         }
 
+        for (int i = 0; i < file.Areas.Count; i++) MatchArea(graph, file.Areas[i], $"area {i} ({file.Areas[i].Note ?? file.Areas[i].Road})");
+
         var router = new NaviRouter(graph);
         for (int i = 0; i < file.Routes.Count; i++) MatchRoute(graph, router, i);
+    }
+
+    private static bool Near(Vector3 p, Vector3 at, bool hasHeight, float radius) =>
+        (p.X - at.X) * (p.X - at.X) + (p.Z - at.Z) * (p.Z - at.Z) <= radius * radius && (!hasHeight || MathF.Abs(p.Y - at.Y) <= MatchHeightMeters);
+
+    /// <summary>An intersection has a place where the roads part for each way into it: all of them within the radius</summary>
+    private void MatchCross(RoadGraph graph, NaviJunctionEntry entry, Vector3 at, bool hasHeight, List<int>?[] outOfNode, string what)
+    {
+        float radius = entry.Radius is > 0 and var r ? r * (File.Frame.Scale > 0 ? File.Frame.Scale : 1) : CrossRadiusMeters;
+        int nodes = 0;
+        for (int v = 0; v < graph.NodeCount; v++)
+        {
+            if (outOfNode[v] is not { Count: > 1 } outs || !Near(graph.NodePosition[v], at, hasHeight, radius) || Junctions.ContainsKey(v)) continue;
+            var note = new NaviJunctionNote { Entry = entry };
+            Junctions[v] = note;
+            nodes++;
+            // Each approach has its own roads out: a sign goes to the one that leads to it, quietly where none does
+            foreach (var branch in entry.Branches)
+            {
+                if (!TryPosition(branch.Toward, out var toward, out _)) continue;
+                int best = -1;
+                float bestDistance = MatchMeters;
+                foreach (int edge in outs)
+                {
+                    float distance = DistanceToWayAhead(graph, edge, toward);
+                    if (distance < bestDistance)
+                    {
+                        bestDistance = distance;
+                        best = edge;
+                    }
+                }
+
+                if (best >= 0) note.Branches.TryAdd(best, branch);
+            }
+        }
+
+        if (nodes > 0) Hit(what, $"{nodes} nodes");
+        else Miss(what, $"has no place where roads part within {radius:F0} m");
+    }
+
+    private void MatchArea(RoadGraph graph, NaviAreaEntry entry, string what)
+    {
+        if (!TryPosition(entry.At, out var at, out bool hasHeight))
+        {
+            Miss(what, "has no position");
+            return;
+        }
+
+        string road = entry.Road.ToLowerInvariant();
+        if (road is not ("surface" or "expressway"))
+        {
+            Miss(what, $"has road '{entry.Road}' (surface or expressway)");
+            return;
+        }
+
+        float radius = entry.Radius * (File.Frame.Scale > 0 ? File.Frame.Scale : 1);
+        var edges = new List<int>();
+        for (int e = 0; e < graph.EdgeCount; e++)
+        {
+            foreach (var p in graph.EdgeLine[e])
+            {
+                if (!Near(p, at, hasHeight, radius)) continue;
+                edges.Add(e);
+                break;
+            }
+        }
+
+        var nodes = new List<int>();
+        for (int v = 0; v < graph.NodeCount; v++)
+        {
+            if (Near(graph.NodePosition[v], at, hasHeight, radius)) nodes.Add(v);
+        }
+
+        if (edges.Count == 0)
+        {
+            Miss(what, $"has no road within {radius:F0} m");
+            return;
+        }
+
+        Areas.Add(new NaviArea(entry, road == "surface", edges.ToArray(), nodes.ToArray()));
+        Hit(what, $"{edges.Count} edges");
     }
 
     public NaviName? Name(string? id) =>

@@ -173,11 +173,35 @@ public class NaviScriptFixtureTests
           "Bayshore - Oi": { ja: 湾岸線・大井, kana: おおい }
         """;
 
+    /// <summary>The intersection of the streets' fixture (<see cref="NaviRoads.Interchange"/>) by name, with a sign for the way east</summary>
+    public const string StreetNames = """
+        track: test_streets
+        version: 1
+        names:
+          ekimae: { ja: 駅前, kana: えきまえ, en: Ekimae }
+          minato: { ja: 港, kana: みなと, en: Minato }
+        junctions:
+          - at: [1600, 300]
+            kind: cross
+            name: ekimae
+            clip: cr.ekimae
+            branches:
+              - toward: [1800, 298.5]
+                signs: [minato]
+        """;
+
     /// <summary>The clips of the voice pack of the fixtures: every fixed one, and the names the town's guidance uses but for one (tw.ueno), so a fallback is needed</summary>
     internal static IEnumerable<string> PackClips() => NaviClips.Fixed()
-        .Concat(["dist.5km", "dist.3km", "dist.2km", "dist.1km", "dist.700m", "dist.500m", "dist.300m", "dist.soon", "dist.ahead", "dist.then",
+        .Concat(["dist.5km", "dist.3km", "dist.2km", "dist.1km", "dist.700m", "dist.500m", "dist.300m", "dist.200m", "dist.100m", "dist.soon", "dist.ahead", "dist.then",
             "rr.off", "rr.new", "rr.search", "st.long", "sys.cancel", "sys.dest_set", "jct.edobashi", "pa.shibaura", "tw.haneda", "tw.oi", "tw.ginza", "rt.wangan", "rt.c1_out",
-            "lm.shibaura_pa", "lm.kitanomaru"]);
+            "lm.shibaura_pa", "lm.kitanomaru", "cr.ekimae", "tw.minato"]);
+
+    /// <summary>The streets' fixture: on the expressway heading east, off at the exit, left at the intersection, along the street past the on-ramp</summary>
+    internal static readonly Vector3 StreetStart = P(100, 1.5f, 10);
+    internal static readonly Vector3 StreetDestination = P(2500, 298.5f);
+    /// <summary>And from the street that comes down from the exit (heading south): left at the intersection, up the on-ramp, onto the expressway</summary>
+    internal static readonly Vector3 EntranceStart = P(1601.5f, 100);
+    internal static readonly Vector3 EntranceDestination = P(4000, 1.5f, 10);
 
     /// <summary>A voice pack folder with silent clips of a tenth of a second each</summary>
     internal static string WritePack(string root, string id, IEnumerable<string> clips, string format = "mp3", string? fallback = null, string name = "標準（合成音声）")
@@ -296,6 +320,20 @@ public class NaviScriptFixtureTests
             Write("route_again", NaviJson.Route(again));
             Write("route_none", NaviJson.Route(new NaviRouteAnswer { Error = NaviRouteAnswer.NoRoute, From = Start, To = pin }));
 
+            // The streets: an exit down to an intersection, a turn, an entrance; the intersection without a name and with one
+            var streets = new NaviService(new NaviParams { Enabled = true }, "test_streets", false, NaviRoads.Interchange().Graph(), null, [], voice);
+            var namedStreets = new NaviService(new NaviParams { Enabled = true }, "test_streets", false, NaviRoads.Interchange().Graph(), NaviAnnotationFile.Parse(StreetNames), [], voice);
+            var east = new Vector3(1, 0, 0);
+            var toStreet = streets.Route(StreetStart, true, east, StreetDestination, true, false);
+            var toNamed = namedStreets.Route(StreetStart, true, east, StreetDestination, true, false);
+            var onto = streets.Route(EntranceStart, true, new Vector3(0, 0, 1), EntranceDestination, true, false);
+            Write("info_street", streets.Info());
+            File.WriteAllBytes(Path.Join(folder, "graph_street.lua"), streets.GraphAnswer(true, true)!.Bytes);
+            File.WriteAllBytes(Path.Join(folder, "graph_street.json"), streets.GraphAnswer(false, false)!.Bytes);
+            Write("route_street", NaviJson.Route(toStreet));
+            Write("route_street_named", NaviJson.Route(toNamed));
+            Write("route_street_enter", NaviJson.Route(onto));
+
             File.WriteAllText(Path.Join(folder, "meta.lua"),
                 FormattableString.Invariant($"{{start={{{Start.X:F2},{Start.Y:F2},{Start.Z:F2}}},heading={{{StartHeading.X:F4},0,{StartHeading.Z:F4}}},") +
                 FormattableString.Invariant($"pin={{{pin.X:F2},0,{pin.Z:F2}}},missed={{{missed.X:F2},{missed.Y:F2},{missed.Z:F2}}},hash=\"{navi.GraphHash}\",rev=\"{voice.Revision(voice.Pack!)}\"}}"));
@@ -312,7 +350,12 @@ public class NaviScriptFixtureTests
                 Assert.That(Encoding.UTF8.GetString(NaviJson.ToLua(voice.Manifest(voice.Pack))), Does.Contain("[\"sys.start\"]="), "clip ids as keys of the Lua table");
                 string graph = Encoding.UTF8.GetString(navi.GraphAnswer(true, true)!.Bytes);
                 Assert.That(graph.Split('\n').Length, Is.GreaterThanOrEqualTo(2));
-                Assert.That(graph, Does.StartWith("{version=1,hash=\""));
+                Assert.That(graph, Does.StartWith("{version=2,hash=\""));
+                Assert.That(info, Does.Contain($"chime={{url=\"{NaviChime.Path}\",rev=\"{NaviChime.Revision}\""));
+                Assert.That(Kinds(toStreet.Route!), Does.Match("^exit:right@[0-9]+ turn:left@[0-9]+ arrive:"), Kinds(toStreet.Route!));
+                Assert.That(Kinds(onto.Route!), Does.Match("^turn:left@[0-9]+ enter:left@[0-9]+ join:left@"), Kinds(onto.Route!));
+                Assert.That(toStreet.Route!.Manoeuvres.First(m => m.Kind == ManoeuvreKind.Turn).Clips, Is.EqualTo(new[] { "br.cross", "dir.turn_left" }));
+                Assert.That(toNamed.Route!.Manoeuvres.First(m => m.Kind == ManoeuvreKind.Turn).Clips, Is.EqualTo(new[] { "cr.ekimae", "dir.turn_left_mid", "tw.minato", "br.toward" }));
             });
         }
         finally

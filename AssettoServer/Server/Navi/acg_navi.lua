@@ -192,6 +192,7 @@ local T = {
     noRadio = 'このサーバーではラジオを使えません', noPlayer = 'この CSP では音声を再生できません', badUrl = 'http(s) の URL ではありません',
     connecting = '接続中…', noSound = '音が出ていないようです', preset = '標準', mine = '自分の局',
     voice = '音声案内', voiceVol = '案内の音量', radioVol = 'ラジオの音量', mapMode = '地図の向き', units = '距離の単位', cautions = '合流・車線の注意',
+    chime = '案内チャイム',
     strip = '閉じている間の案内表示', reset = '既定に戻す', on = 'オン', off = 'オフ', key = '切り替えキー', show = 'ナビを表示',
     voiceNone = '音声パックがありません（文字で案内します）', voiceFailed = '音声が出ていないようです（文字の案内は出ます）',
     voiceCredit = function(c) return '音声合成: ' .. c end,
@@ -229,6 +230,7 @@ local T = {
     noRadio = 'No radio on this server', noPlayer = 'This CSP cannot play audio', badUrl = 'Not an http(s) URL',
     connecting = 'Connecting…', noSound = 'No sound yet, it seems', preset = 'Preset', mine = 'My stations',
     voice = 'Voice guidance', voiceVol = 'Voice volume', radioVol = 'Radio volume', mapMode = 'Map', units = 'Units', cautions = 'Merge and lane cautions',
+    chime = 'Guidance chime',
     strip = 'Guidance strip while closed', reset = 'Defaults', on = 'On', off = 'Off', key = 'Key', show = 'Show the navi',
     voiceNone = 'No voice pack (text only)', voiceFailed = 'The voice does not seem to play (the text is shown)',
     voiceCredit = function(c) return 'Voice: ' .. c end,
@@ -253,6 +255,9 @@ local CLIP_TEXT = {
     ['dist.200m'] = 'およそ200メートル先、', ['dist.100m'] = 'およそ100メートル先、', ['dist.soon'] = 'まもなく、', ['dist.ahead'] = 'この先、', ['dist.then'] = 'その先、',
     ['dir.left'] = '左方向です。', ['dir.right'] = '右方向です。', ['dir.left_mid'] = '左方向、', ['dir.right_mid'] = '右方向、',
     ['dir.keep'] = 'そのまま、道なりです。', ['dir.keep_mid'] = 'そのまま、', ['dir.center'] = '中央方向です。',
+    ['dir.turn_left'] = '左折です。', ['dir.turn_right'] = '右折です。', ['dir.turn_left_mid'] = '左折、', ['dir.turn_right_mid'] = '右折、',
+    ['dir.straight'] = '直進です。', ['dir.straight_mid'] = '直進、', ['dir.bear_left'] = '斜め左方向です。', ['dir.bear_right'] = '斜め右方向です。',
+    ['dir.uturn'] = 'Uターンです。', ['br.cross'] = '交差点を、',
     ['br.fork'] = '分岐を、', ['br.jct'] = 'ジャンクションを、', ['br.toward'] = '方面です。', ['br.exit'] = '出口です。', ['br.entrance'] = '入口です。',
     ['br.pa'] = 'パーキングエリアです。',
     ['mg.from_left'] = 'この先、左から合流があります。', ['mg.from_right'] = 'この先、右から合流があります。', ['mg.caution'] = '合流する車にご注意ください。',
@@ -273,6 +278,9 @@ local CLIP_TEXT = {
     ['dist.200m'] = 'In about 200 m, ', ['dist.100m'] = 'In about 100 m, ', ['dist.soon'] = 'Soon, ', ['dist.ahead'] = 'Ahead, ', ['dist.then'] = 'Then, ',
     ['dir.left'] = 'keep left.', ['dir.right'] = 'keep right.', ['dir.left_mid'] = 'keep left: ', ['dir.right_mid'] = 'keep right: ',
     ['dir.keep'] = 'stay on the road.', ['dir.keep_mid'] = 'stay on the road: ', ['dir.center'] = 'take the middle.',
+    ['dir.turn_left'] = 'turn left.', ['dir.turn_right'] = 'turn right.', ['dir.turn_left_mid'] = 'turn left: ', ['dir.turn_right_mid'] = 'turn right: ',
+    ['dir.straight'] = 'go straight on.', ['dir.straight_mid'] = 'go straight on: ', ['dir.bear_left'] = 'bear left.', ['dir.bear_right'] = 'bear right.',
+    ['dir.uturn'] = 'make a U-turn.', ['br.cross'] = 'at the intersection, ',
     ['br.fork'] = 'at the fork, ', ['br.jct'] = 'at the junction, ', ['br.toward'] = '', ['br.exit'] = 'the exit.', ['br.entrance'] = 'the entrance.',
     ['br.pa'] = 'the parking area.',
     ['mg.from_left'] = 'Ahead, traffic joins from the left.', ['mg.from_right'] = 'Ahead, traffic joins from the right.', ['mg.caution'] = 'Mind the joining traffic.',
@@ -314,6 +322,7 @@ local function clipText(id, context)
   end
   local name = nameOf(context.name)
   if prefix == 'jct' then return ja and ((name or '') .. 'ジャンクションを、') or ('at ' .. (name or 'the') .. ' junction, ') end
+  if prefix == 'cr' then return ja and ((name or '') .. '交差点を、') or ('at ' .. (name or 'the') .. ' intersection, ') end
   if prefix == 'ic' then return ja and ((name or '') .. '出口です。') or ((name or 'the') .. ' exit.') end
   if prefix == 'pa' then return ja and ((name or '') .. 'パーキングエリアです。') or ((name or 'the') .. ' parking area.') end
   if prefix == 'rt' then
@@ -344,10 +353,10 @@ end
 local OPTION_DEFAULTS = {
   open = false, x = -1, y = -1, w = S.winW, mode = 'north', span = 1200, voice = true, voiceVol = 0.8, radioVol = 0.5,
   streamer = false, cautions = true, strip = true, units = 'km', station = '', stations = '', canvas = true, join = true,
-  capture = 'flag', runs = 0,
+  capture = 'flag', runs = 0, chime = true,
 }
 -- What "reset" in the settings puts back (not the window's place, the stations or the diagnostics' switches)
-local RESETTABLE = { 'mode', 'span', 'voice', 'voiceVol', 'radioVol', 'streamer', 'cautions', 'strip', 'units' }
+local RESETTABLE = { 'mode', 'span', 'voice', 'voiceVol', 'radioVol', 'streamer', 'cautions', 'strip', 'units', 'chime' }
 local CAPTURES = { flag = true, window = true, off = true }
 
 -- A stored value as the navi can use it: anything unexpected falls back to the default
@@ -546,6 +555,7 @@ function Info.apply(data)
   Info.features = type(data.features) == 'table' and data.features or {}
   Info.teleport = type(data.teleport) == 'table' and data.teleport or {}
   Info.voice = type(data.voice) == 'table' and data.voice or {}
+  Info.chime = type(data.chime) == 'table' and data.chime or {}
   Info.csp = type(data.csp) == 'table' and data.csp or {}
   Info.official = data.official == true
   Info.radio = {}
@@ -629,6 +639,7 @@ function Graph.addEdge(raw)
   local flags = tonumber(raw[4]) or 0
   local e = {
     from = (tonumber(raw[1]) or 0) + 1, to = (tonumber(raw[2]) or 0) + 1, lanes = tonumber(raw[3]) or 1, ramp = flags % 2 == 1,
+    surface = math.floor(flags / 4) % 2 == 1,
     length = tonumber(raw[5]) or 0, n = n, x = xs, y = ys, z = zs,
     lod = { [0] = false, Graph.levelIndices(levels, 1, n), Graph.levelIndices(levels, 2, n) },
   }
@@ -1045,11 +1056,11 @@ function Roads.draw(tf, level, wx1, wz1, wx2, wz2, inside)
   local tmp = D.tmp
   local lineTo, stroke = ui.pathLineTo, ui.pathStroke
   local drawn = 0
-  -- Wide roads get a dark edge when there is room for it; the ramps first so the roads lie over their ends
+  -- Wide roads get a dark edge when there is room for it; the ramps and streets first so the expressways lie over them
   for pass = 1, 2 do
     for index = 1, Graph.count do
       local e = Graph.edges[index]
-      local isRamp = e.ramp or e.lanes <= 1
+      local isRamp = e.ramp or e.lanes <= 1 or e.surface
       local visible
       if inside then
         visible = e.minX >= wx1 and e.maxX <= wx2 and e.minZ >= wz1 and e.maxZ <= wz2
@@ -1231,6 +1242,65 @@ end
 -- too, the prompt is only shown: its text is the caption under the guidance panel either way. Prompts never overlap:
 -- they wait in a short queue, a prompt that would come too late is dropped, an urgent one stops what is playing.
 
+-- The chime: the tone before a guidance sentence (the "ポーン" of a car navi). The server makes it, so it is the same
+-- with any pack and with none. It has a player of its own (the voice's two load the sentence meanwhile); the sentence
+-- starts when the tone has died away (Info.chime.lead), and the radio is down from the tone on.
+
+local Chime = { player = nil, loaded = nil, played = 0 }
+
+function Chime.url()
+  local c = Info.chime
+  if type(c) ~= 'table' or type(c.url) ~= 'string' or not c.url:match('^/acg/navi/[%w%._%-/]+$') then return nil end
+  return Net.base .. c.url .. (c.rev and ('?r=' .. tostring(c.rev)) or '')
+end
+
+function Chime.usable() return opts.voice and opts.chime and ui.MediaPlayer ~= nil and Chime.player ~= false and Chime.url() ~= nil end
+
+-- Seconds from the tone to the sentence
+function Chime.lead() return clamp((tonumber(Info.chime and Info.chime.lead) or 1000) / 1000, 0, 3) end
+
+function Chime.get()
+  if Chime.player == nil then
+    local ok, created = pcall(ui.MediaPlayer)
+    Chime.player = ok and created or false
+    if not Chime.player then logOnce('chime', 'no media player for the chime: ' .. tostring(created)) end
+  end
+  return Chime.player or nil
+end
+
+-- Loaded once, played from its start each time
+function Chime.preload()
+  if not Chime.usable() then return end
+  local player, url = Chime.get(), Chime.url()
+  if player and Chime.loaded ~= url then
+    method(player, 'setSource', url)
+    Chime.loaded = url
+  end
+end
+
+function Chime.play()
+  if not Chime.usable() then return false end
+  Chime.preload()
+  local player = Chime.get()
+  if not player then return false end
+  method(player, 'setCurrentTime', 0)
+  method(player, 'setVolume', opts.voiceVol)
+  method(player, 'play')
+  Chime.played = Chime.played + 1
+  return true
+end
+
+function Chime.stop()
+  if Chime.player then method(Chime.player, 'pause') end
+end
+
+-- The navi switched itself off: the player lets go of the file
+function Chime.release()
+  Chime.stop()
+  if Chime.player then method(Chime.player, 'setSource', nil) end
+  Chime.loaded = nil
+end
+
 local Voice = {
   state = 'none', clips = nil, pack = nil, rev = '', format = 'mp3', queue = {}, current = nil, lastEnd = -100,
   players = {}, loaded = {}, active = 1, speaking = false, failures = 0, suspect = false, history = {}, played = 0,
@@ -1251,6 +1321,8 @@ function Voice.update()
     Voice.warmed = true
     Voice.player(1)
   end
+  -- The chime is there with a pack and without one
+  if Info.state == 'ready' and not Chime.loaded and Chime.usable() then Chime.preload() end
   if Voice.state ~= 'none' or Info.state ~= 'ready' then return end
   local v = Info.voice
   if not (v.available and type(v.pack) == 'string' and v.pack:match('^[%w%._%-]+$')) or not ui.MediaPlayer then
@@ -1347,7 +1419,7 @@ function Voice.prepare(clips, fallback)
 end
 
 -- Queues a prompt: { clips, fallback, context (for the text), urgent, expires (it must start by then), gap (seconds
--- after the prompt before it), tag }. Returns the prompt
+-- after the prompt before it), chime (the tone first: a guidance sentence), tag }. Returns the prompt
 function Voice.say(p)
   p.text = p.text or clipsText(p.clips, p.context)
   p.spoken = Voice.canSpeak() and Voice.resolve(p.clips, p.fallback) or nil
@@ -1399,8 +1471,12 @@ function Voice.start(p)
   p.startedAt = now
   Voice.caption, Voice.captionAt = p.text, now
   Voice.note(p, 'started')
-  if p.spoken then Voice.playPart(p, 1) end
-  Voice.speaking = p.spoken ~= nil
+  -- The tone first, then the sentence when it has died away (one that would start too late goes without it)
+  local lead = p.chime and not p.noChime and Chime.lead() or 0
+  if lead > 0 and Chime.play() then Voice.note(p, 'chime') else lead = 0 end
+  p.lead, p.sayAt = lead, now + lead
+  if p.spoken and lead == 0 then Voice.playPart(p, 1) end
+  Voice.speaking = p.spoken ~= nil or lead > 0
 end
 
 function Voice.finish(event)
@@ -1416,7 +1492,8 @@ end
 function Voice.stopCurrent()
   local p = Voice.current
   if not p then return end
-  if p.spoken then
+  if now < (p.sayAt or 0) then Chime.stop() end
+  if p.spoken and p.part then
     method(Voice.players[Voice.active] or nil, 'pause')
     -- The player holds half a sentence: it is loaded again before it is used
     Voice.loaded[Voice.active] = nil
@@ -1433,7 +1510,16 @@ end
 
 function Voice.tick()
   local p = Voice.current
-  if p and p.spoken then
+  -- After the chime: the sentence
+  if p and p.spoken and not p.part and now >= p.sayAt then Voice.playPart(p, 1) end
+  if p then Voice.speaking = p.spoken ~= nil or now < p.sayAt end
+  if p and now < p.sayAt then
+    -- The chime sounds
+    if p.volume ~= opts.voiceVol then
+      p.volume = opts.voiceVol
+      method(Chime.player or nil, 'setVolume', p.volume)
+    end
+  elseif p and p.spoken then
     -- A part is over when its length (the manifest's) has passed since it began to sound. What the player says
     -- about itself is only used to tell when that was: its "ended" may still be the file before
     local player = Voice.players[Voice.active] or nil
@@ -1468,7 +1554,7 @@ function Voice.tick()
         Voice.finish()
       end
     end
-  elseif p and now - p.startedAt >= p.seconds then
+  elseif p and now - p.sayAt >= p.seconds then
     Voice.finish()
   end
 
@@ -1484,6 +1570,8 @@ function Voice.tick()
         table.remove(Voice.queue, 1)
         -- The voice may have been switched off since the prompt was queued
         if nextPrompt.spoken and not Voice.canSpeak() then nextPrompt.spoken = nil end
+        -- Its time is when the sentence starts: one that would be late after the chime goes without it
+        if nextPrompt.chime and nextPrompt.expires and now + Chime.lead() > nextPrompt.expires then nextPrompt.noChime = true end
         Voice.start(nextPrompt)
         break
       end
@@ -1802,7 +1890,7 @@ function Route.decode(data)
       r.man[#r.man + 1] = {
         kind = tostring(m.kind or ''), side = tostring(m.side or ''), at = clamp(tonumber(m.at) or 0, 0, r.length), announce = m.announce ~= false,
         tpl = m.tpl or 'call', clips = m.clips or {}, short = m.short or {}, fallback = m.fallback or {}, name = m.name, toward = m.toward,
-        route = m.route, stage = 0,
+        route = m.route, surface = m.surface == true, angle = tonumber(m.angle) or 0, stage = 0,
       }
     end
   end
@@ -1923,10 +2011,13 @@ end
 -- Ten times a second: where the car is along the route's line, whether it left the route, whether it arrived, and
 -- what is to be said. A manoeuvre is called up to three times, planned in time rather than distance (at 200 km/h,
 -- 500 m is nine seconds): early (a minute before), middle (25 s) and last (8 s, "まもなく"), each naming the distance
--- at that moment in a round figure there is a clip for.
+-- at that moment in a round figure there is a clip for. A turn in the streets is called twice, nearer: 300 to 700 m
+-- before ("およそ300メートル先、交差点を、左折です。") and 80 to 200 m ("まもなく、左折です。"). Each call starts
+-- with the chime.
 
 local EARLY = { { 5000, 'dist.5km' }, { 3000, 'dist.3km' }, { 2000, 'dist.2km' }, { 1000, 'dist.1km' } }
 local MIDDLE = { { 1000, 'dist.1km' }, { 700, 'dist.700m' }, { 500, 'dist.500m' }, { 300, 'dist.300m' } }
+local STREET = { { 700, 'dist.700m' }, { 500, 'dist.500m' }, { 300, 'dist.300m' }, { 200, 'dist.200m' }, { 100, 'dist.100m' } }
 
 Guide.offMeters = 25
 Guide.offHeight = 4
@@ -1941,10 +2032,15 @@ function Guide.lead(list, dist)
   return best[2]
 end
 
--- When the calls of a manoeuvre are due, as distances before it at a speed
-function Guide.triggers(v)
+-- When the calls of a manoeuvre are due, as distances before it at a speed. In the streets there is no early call
+-- (nil): the next corner is never far
+function Guide.triggers(v, street)
+  if street then return nil, clamp(18 * v, 300, 700), clamp(6 * v, 80, 200) end
   return 60 * v, 25 * v, clamp(8 * v, 150, 600)
 end
+
+-- The nearest a middle call may be (its round figure would be too near the last call's)
+function Guide.middleMin(street) return street and 150 or 300 end
 
 local function append(list, more)
   for _, item in ipairs(more) do list[#list + 1] = item end
@@ -1955,9 +2051,10 @@ end
 function Guide.chained(i, v)
   local r = Guide.route
   local m = r.man[i]
+  local within = m.surface and math.max(150, 8 * v) or math.max(400, 12 * v)
   for j = i + 1, #r.man do
     local other = r.man[j]
-    if other.at - m.at >= math.max(400, 12 * v) then return nil end
+    if other.at - m.at >= within then return nil end
     if other.announce and other.tpl == 'call' and other.side ~= 'keep' and #other.short > 0 then return other end
   end
   return nil
@@ -1978,7 +2075,7 @@ function Guide.callClips(i, stage, dist, v)
     end
     return clips, append({ 'dist.soon' }, #m.fallback > 0 and m.fallback or m.short), text
   end
-  local lead = Guide.lead(stage == 1 and EARLY or MIDDLE, dist)
+  local lead = Guide.lead(stage == 1 and EARLY or m.surface and STREET or MIDDLE, dist)
   return append({ lead }, m.clips), #m.fallback > 0 and append({ lead }, m.fallback) or nil
 end
 
@@ -2092,7 +2189,7 @@ function Guide.arrive()
   Guide.active, Guide.route, Guide.rerouting = false, nil, false
   Guide.arrivedAt = now
   local clips = last and last.tpl == 'arrive' and #last.short > 0 and last.short or { 'ar.done' }
-  if not Guide.quiet then Voice.say({ clips = clips, fallback = { 'ar.done' }, urgent = true, tag = 'arrived' }) end
+  if not Guide.quiet then Voice.say({ clips = clips, fallback = { 'ar.done' }, urgent = true, chime = true, tag = 'arrived' }) end
   Guide.quiet = false
   Route.dest, Route.data, Route.state, Route.want = nil, nil, 'none', nil
 end
@@ -2105,7 +2202,7 @@ function Guide.consider(i, dist, v)
     -- "まもなく、目的地付近です。": 300 m or 12 s before the end
     if not m.saidSoon and dist <= math.max(300, 12 * v) and dist > 60 then
       m.saidSoon = true
-      Guide.say({ clips = m.clips, fallback = m.fallback, tag = 'arrive-soon', expires = now + math.max(0, (dist - 60) / v) })
+      Guide.say({ clips = m.clips, fallback = m.fallback, tag = 'arrive-soon', chime = true, expires = now + math.max(0, (dist - 60) / v) })
     end
     return
   end
@@ -2123,25 +2220,26 @@ function Guide.consider(i, dist, v)
     if m.stage == 0 and dist <= trigger then
       m.stage = 2
       if dist >= 80 and #m.clips > 0 and (m.kind == 'join' or m.kind == 'toll' or Guide.cautionAllowed(i, v)) then
-        Guide.say({ clips = m.clips, fallback = #m.fallback > 0 and m.fallback or nil, context = m, tag = m.kind, expires = now + math.max(1, (dist - 60) / v) })
+        Guide.say({ clips = m.clips, fallback = #m.fallback > 0 and m.fallback or nil, context = m, tag = m.kind, chime = true, expires = now + math.max(1, (dist - 60) / v) })
       end
     end
     local _, _, last = Guide.triggers(v)
     if m.stage == 2 and #m.short > 0 and dist <= last and dist > 20 then
       m.stage = 3
-      Guide.say({ clips = m.short, context = m, tag = m.kind .. '-soon', expires = now + dist / v })
+      Guide.say({ clips = m.short, context = m, tag = m.kind .. '-soon', chime = true, expires = now + dist / v })
     end
     return
   end
 
   if dist <= 0 then return end
-  local early, middle, last = Guide.triggers(v)
-  local stage = dist <= last and 3 or dist <= middle and 2 or dist <= early and 1 or 0
+  local early, middle, last = Guide.triggers(v, m.surface)
+  local nearest = Guide.middleMin(m.surface)
+  local stage = dist <= last and 3 or dist <= middle and 2 or early and dist <= early and 1 or 0
   -- A few seconds before a call is due its sentence is asked for
-  local nextStage = m.stage < 1 and dist > early and 1 or m.stage < 2 and dist > middle and 2 or m.stage < 3 and dist > last and 3 or nil
+  local nextStage = m.stage < 1 and early and dist > early and 1 or m.stage < 2 and dist > middle and 2 or m.stage < 3 and dist > last and 3 or nil
   if nextStage and nextStage > stage and m.prepared ~= nextStage then
     local at = nextStage == 1 and early or nextStage == 2 and middle or last
-    if dist - at < 4 * v and (nextStage == 3 or at >= (nextStage == 1 and 1000 or 300)) and not (m.side == 'keep' and m.stage > 0) then
+    if dist - at < 4 * v and (nextStage == 3 or at >= (nextStage == 1 and 1000 or nearest)) and not (m.side == 'keep' and m.stage > 0) then
       m.prepared = nextStage
       local clips, fallback = Guide.callClips(i, nextStage, at, v)
       Voice.prepare(clips, fallback)
@@ -2153,16 +2251,16 @@ function Guide.consider(i, dist, v)
   if m.side == 'keep' and m.called then return end
   -- Too near for the round figures of this call: the next one says it
   if stage == 1 and dist < 1000 then return end
-  if stage == 2 and dist < 300 then return end
+  if stage == 2 and dist < nearest then return end
   local clips, fallback, text = Guide.callClips(i, stage, dist, v)
   m.called = true
   if stage == 3 then
     -- The last call is never dropped: it stops whatever is being said
-    Guide.say({ clips = clips, fallback = fallback, context = m, text = text, urgent = true, tag = 'last' })
+    Guide.say({ clips = clips, fallback = fallback, context = m, text = text, urgent = true, chime = true, tag = 'last' })
   else
     -- Dropped if it could not end 3 s before the manoeuvre; not right on top of the sentence before it
     local seconds = Voice.canSpeak() and Voice.seconds(Voice.resolve(clips, fallback) or {}) or 3
-    Guide.say({ clips = clips, fallback = fallback, context = m, gap = 1.5, tag = stage == 1 and 'early' or 'middle', expires = now + dist / v - 3 - seconds })
+    Guide.say({ clips = clips, fallback = fallback, context = m, gap = 1.5, chime = true, tag = stage == 1 and 'early' or 'middle', expires = now + dist / v - 3 - seconds })
   end
 end
 
@@ -2456,7 +2554,27 @@ function Icon.manoeuvre(m, cx, cy, r, color)
     D.polyline({ cx + from * r * 0.8, cy + r, cx + from * r * 0.8, cy + r * 0.3, cx, cy - r * 0.3 }, fade(color, 0.6), t)
     return
   end
-  local dir = side == 'left' and -1 or side == 'right' and 1 or 0
+  if kind == 'turn' and (side == 'left' or side == 'right') then
+    -- A turn in the streets: up to the crossing road (dim), then along it
+    local turn = side == 'left' and -1 or 1
+    D.polyline({ cx - r, cy - r * 0.2, cx + r, cy - r * 0.2 }, fade(color, 0.32), t)
+    D.polyline({ cx - turn * r * 0.45, cy + r, cx - turn * r * 0.45, cy - r * 0.2, cx + turn * r * 0.2, cy - r * 0.2 }, color, t)
+    Icon.arrow(cx + turn * r * 0.38, cy - r * 0.2, r * 0.6, turn * math.pi / 2, color)
+    return
+  end
+  if kind == 'turn' and side == 'uturn' then
+    -- Up, round to the right (the far side of the road in Japan) and back down
+    local pts = { cx - r * 0.4, cy + r }
+    for k = 0, 6 do
+      local a = math.pi - k * math.pi / 6
+      pts[#pts + 1], pts[#pts + 2] = cx + math.cos(a) * r * 0.4, cy - r * 0.3 - math.sin(a) * r * 0.4
+    end
+    pts[#pts + 1], pts[#pts + 2] = cx + r * 0.4, cy + r * 0.2
+    D.polyline(pts, color, t)
+    Icon.arrow(cx + r * 0.4, cy + r * 0.38, r * 0.6, math.pi, color)
+    return
+  end
+  local dir = (side == 'left' or side == 'bear-left') and -1 or (side == 'right' or side == 'bear-right') and 1 or 0
   if dir == 0 then
     D.polyline({ cx, cy + r, cx, cy - r * 0.35 }, color, t)
     Icon.arrow(cx, cy - r * 0.45, r * 0.62, 0, color)
@@ -2487,16 +2605,24 @@ function Win.manoeuvreTexts(m)
     local side = m.side == 'left' and (ja and '左側' or 'on the left') or m.side == 'right' and (ja and '右側' or 'on the right') or ''
     return ja and '目的地' or 'Destination', side
   end
-  local way = m.side == 'left' and (ja and '左方向' or 'Keep left') or m.side == 'right' and (ja and '右方向' or 'Keep right')
+  local turn = m.kind == 'turn'
+  local way = turn and m.side == 'left' and (ja and '左折' or 'Turn left') or turn and m.side == 'right' and (ja and '右折' or 'Turn right')
+    or m.side == 'left' and (ja and '左方向' or 'Keep left') or m.side == 'right' and (ja and '右方向' or 'Keep right')
+    or m.side == 'bear-left' and (ja and '斜め左' or 'Bear left') or m.side == 'bear-right' and (ja and '斜め右' or 'Bear right')
+    or m.side == 'straight' and (ja and '直進' or 'Straight on') or m.side == 'uturn' and (ja and 'Uターン' or 'U-turn')
     or m.side == 'center' and (ja and '中央' or 'Middle') or (ja and 'そのまま' or 'Stay on')
+  local first = type(m.clips) == 'table' and m.clips[1] or ''
+  -- A turn says where: at an intersection, or (between the junctions of a street) nothing
+  local crossing = turn and (first == 'br.cross' or first:match('^cr%.') ~= nil)
   local what = m.kind == 'exit' and (ja and '出口' or 'Exit') or m.kind == 'pa' and (ja and 'パーキングエリア' or 'Parking area')
-    or m.kind == 'enter' and (ja and '入口' or 'Entrance') or m.kind == 'join' and (ja and '合流' or 'Merge') or (ja and '分岐' or 'Fork')
+    or m.kind == 'enter' and (ja and '入口' or 'Entrance') or m.kind == 'join' and (ja and '合流' or 'Merge')
+    or turn and (crossing and (ja and '交差点' or 'Intersection') or '') or (ja and '分岐' or 'Fork')
   local name = nameOf(m.name)
   if name then
-    local first = type(m.clips) == 'table' and m.clips[1] or ''
     local space = ja and '' or ' '
     local suffix = m.kind == 'exit' and (ja and '出口' or ' exit') or m.kind == 'pa' and (name:find('PA') and '' or (space .. 'PA'))
-      or (first:match('^jct%.') and (name:find('JCT') and '' or (space .. 'JCT')) or '')
+      or (first:match('^jct%.') and (name:find('JCT') and '' or (space .. 'JCT')))
+      or (first:match('^cr%.') and ((name:find('交差点') or name:lower():find('intersection')) and '' or (ja and '交差点' or ' intersection'))) or ''
     what = name .. suffix
   end
   if type(m.toward) == 'table' and #m.toward > 0 then
@@ -3055,6 +3181,8 @@ function Diag.lines()
   add('media players: %s (Media Foundation: %s)', ui.MediaPlayer and 'yes' or 'no', Diag.media)
   add('voice: %s%s, sentences %s, played %d, last start %s, failures %d', Voice.state, Voice.suspect and ' (no sound reported)' or '', opts.join and 'joined' or 'clip by clip', Voice.played,
     Voice.latencyMs and string.format('%.0f ms after play()', Voice.latencyMs) or 'not measured', Voice.failures)
+  add('chime: %s, %s, played %d', opts.chime and 'on' or 'off', Chime.player == false and 'no player' or not Chime.url() and 'none from the server'
+    or Chime.loaded and 'loaded' or 'not loaded', Chime.played)
   add('radio: %s%s', Radio.state, Radio.heardAfter and Radio.state == 'playing' and string.format(', heard after %.1f s', Radio.heardAfter) or '')
   for _, s in ipairs(Diag.streamList()) do
     local result = Diag.streams[s.url]
@@ -3127,7 +3255,7 @@ end
 function Win.drawSettings(x1, y1, x2, y2)
   local t = tr()
   local rowH = D.px(S.rowH)
-  local rows = 9
+  local rows = 10
   local y = Win.beginList('settings', x1, y1, x2, y2)
   local top = y
   local right = x2 - D.px(14)
@@ -3160,6 +3288,7 @@ function Win.drawSettings(x1, y1, x2, y2)
 
   toggle(t.voice, 'voice')
   if not opts.voice and (Voice.current or #Voice.queue > 0) and Voice.speaking then Voice.clear() end
+  toggle(t.chime, 'chime')
   level(t.voiceVol, 'voiceVol')
   level(t.radioVol, 'radioVol')
   choice(t.mapMode, 'mode', { 'north', 'heading' }, { t.north, t.heading })
@@ -3575,6 +3704,7 @@ local function giveUp(err)
   sayHello(0)
   if Menu.remove then pcall(Menu.remove) end
   pcall(Voice.clear)
+  pcall(Chime.release)
   pcall(Radio.stop)
 end
 
@@ -3609,5 +3739,6 @@ if type(hook) == 'table' then
   hook.S, hook.cfg, hook.opts, hook.setOption, hook.Stations, hook.Net, hook.Info, hook.Graph, hook.Geo, hook.Map, hook.Roads, hook.Canvas = S, cfg, opts, setOption,
     Stations, Net, Info, Graph, Geo, Map, Roads, Canvas
   hook.Voice, hook.Radio, hook.Tele, hook.Route, hook.Guide, hook.Win, hook.Diag, hook.Menu, hook.clipsText = Voice, Radio, Tele, Route, Guide, Win, Diag, Menu, clipsText
+  hook.Chime = Chime
   hook.state = function() return { now = now, broken = broken, supported = supported, helloTries = helloTries } end
 end

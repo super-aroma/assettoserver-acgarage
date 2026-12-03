@@ -142,6 +142,16 @@ public class NaviController : ControllerBase
         return PhysicalFile(System.IO.Path.GetFullPath(path), found.ContentType, enableRangeProcessing: true);
     }
 
+    /// <summary>The tone before guidance (<see cref="NaviChime"/>), with or without a voice pack. For anyone; with r=&lt;its rev in info&gt; it may be cached for good</summary>
+    [HttpGet("chime.wav")]
+    public IActionResult GetChime(string? r = null)
+    {
+        if (!_navi.Enabled) return NotFound();
+        Response.Headers.CacheControl = r == NaviChime.Revision ? Forever : "no-cache";
+        Response.Headers.ETag = $"\"{NaviChime.Revision}\"";
+        return File(NaviChime.Wav, "audio/wav", enableRangeProcessing: true);
+    }
+
     /// <summary>Who made the voice, as the pack says it</summary>
     [HttpGet("voice/{pack}/CREDITS.txt")]
     public IActionResult GetVoiceCredits(string pack)

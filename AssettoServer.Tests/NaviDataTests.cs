@@ -610,6 +610,7 @@ public class NaviDataTests
         ..("sys.start sys.caution sys.dest_set sys.searching sys.no_route sys.cancel sys.end rr.off rr.new rr.search ar.soon ar.done ar.left ar.right ar.thanks " +
            "dist.5km dist.3km dist.2km dist.1km dist.700m dist.500m dist.300m dist.200m dist.100m dist.soon dist.ahead dist.then dist.next " +
            "dir.left dir.right dir.left_mid dir.right_mid dir.keep dir.keep_mid dir.center dir.turn_left dir.turn_right dir.uturn " +
+           "dir.turn_left_mid dir.turn_right_mid dir.straight dir.straight_mid dir.bear_left dir.bear_right br.cross " +
            "br.fork br.jct br.toward br.mainline br.exit br.entrance br.pa mg.from_left mg.from_right mg.caution mg.join mg.join_left mg.join_right mg.soon " +
            "ln.reduce ln.reduce_left ln.reduce_right ln.keep_left ln.keep_right ln.2left ln.2right tg.ahead tg.soon st.long st.5km st.10km rem.lead eta.lead " +
            "cv.sharp tf.closure tf.jam tf.accident tf.closed " +

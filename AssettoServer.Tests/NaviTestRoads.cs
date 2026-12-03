@@ -173,6 +173,44 @@ internal static class NaviRoads
             : road.Lane("c", P(0, 6), P(1000, 6));
     }
 
+    /// <summary>
+    /// An expressway and the streets beside it. The expressway runs east at a height of 10 m (lanes "ea", "eb" at
+    /// z = 0 and 3, to x = 6000). A ramp leaves its right lane at x = 1000, comes down and becomes the southbound lane of a street
+    /// at x = 1601.5 ("x", to z = 1000); the northbound lane is "n" (x = 1598.5, from z = 1000 to 160). An east-west
+    /// street crosses it at grade at z = 300: "e" eastbound (z = 298.5) and "w" westbound (z = 301.5), x 1000 to 2600.
+    /// From the southbound lane a car can turn left onto "e" ("sl", from z = 290) or right onto "w" ("sr", from
+    /// z = 288). At x = 2200 an on-ramp leaves "e" to the left ("r") and joins the expressway's right lane at about
+    /// x = 2860. With <paramref name="junction"/> a second expressway runs south at x = 1495..1500, 15 m higher, and
+    /// a branch ("j") from the right lane at x = 2400 joins it.
+    /// </summary>
+    public static TestRoad Interchange(bool junction = false)
+    {
+        var road = new TestRoad()
+            .Lane("ea", P(0, 0, 10), P(6000, 0, 10))
+            .Lane("eb", P(0, 3, 10), P(6000, 3, 10))
+            .Lane("x", P(1002, 3, 10), P(1100, 9, 10), P(1300, 40, 6), P(1500, 100, 2), P(1601.5f, 160), P(1601.5f, 1000))
+            .Junction("eb", P(1000, 3, 10), "x")
+            .Lane("n", P(1598.5f, 1000), P(1598.5f, 160))
+            .Lane("e", P(1000, 298.5f), P(2600, 298.5f))
+            .Lane("w", P(2600, 301.5f), P(1000, 301.5f))
+            .Lane("sl", P(1601.5f, 290), P(1603, 295), P(1606, 297.5f), P(1611, 298.4f))
+            .Junction("x", P(1601.5f, 290), "sl")
+            .ConnectEnd("sl", "e")
+            .Lane("sr", P(1601.5f, 288), P(1600.5f, 296), P(1597, 300.5f), P(1591, 301.4f))
+            .Junction("x", P(1601.5f, 288), "sr")
+            .ConnectEnd("sr", "w")
+            .Lane("r", P(2200, 298.5f), P(2203, 290), P(2210, 250, 0.5f), P(2300, 120, 4), P(2500, 20, 9), P(2700, 7, 10), P(2800, 6, 10), P(2860, 3.5f, 10))
+            .Junction("e", P(2200, 298.5f), "r")
+            .ConnectEnd("r", "eb");
+        if (!junction) return road;
+        return road
+            .Lane("c_left", P(1500, -500, 25), P(1500, 3000, 25))
+            .Lane("c_right", P(1497, -500, 25), P(1497, 3000, 25))
+            .Lane("j", P(2402, 3, 10), P(2300, 60, 14), P(1600, 300, 22), P(1494.5f, 600, 25), P(1496.5f, 640, 25))
+            .Junction("eb", P(2400, 3, 10), "j")
+            .ConnectEnd("j", "c_right");
+    }
+
     /// <summary>A ring road: the inner carriageway runs clockwise, the outer one the other way, 10 m apart</summary>
     public static TestRoad Rings() => new TestRoad()
         .Ring("inner", 200, true)

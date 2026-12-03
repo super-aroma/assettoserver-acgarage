@@ -128,7 +128,7 @@ public class NaviHttpServerTests
             using var unzipped = new GZipStream(await cached.Content.ReadAsStreamAsync(), CompressionMode.Decompress);
             string lua = await new StreamReader(unzipped).ReadToEndAsync();
             Assert.That(lua.Split('\n'), Has.Length.EqualTo(2));
-            Assert.That(lua, Does.StartWith("{version=1,hash=\"" + hash + "\""));
+            Assert.That(lua, Does.StartWith("{version=2,hash=\"" + hash + "\""));
         });
     }
 

@@ -43,6 +43,8 @@ public sealed class NaviService
     public bool Official { get; }
     public RoadGraph? Graph { get; }
     public NaviAnnotations? Annotations { get; }
+    /// <summary>Surface streets and intersections of the graph (with the annotation's areas)</summary>
+    public RoadClasses? Classes { get; }
     public IReadOnlyList<NaviLandmark> Landmarks { get; }
     public string GraphHash => _pieces?.Hash ?? "";
     /// <summary>The voice packs of this server; null or without a pack: guidance is shown, not spoken</summary>
@@ -70,6 +72,8 @@ public sealed class NaviService
             Log.Information("Navi: voice pack {Pack} ({Name}), {Clips} clips, {Format}", pack.Id, pack.Name, Voice.ClipCount(pack), pack.Format);
         else
             Log.Information("Navi: no voice pack (navi/voice/<pack>/manifest.json), the guidance is shown but not spoken");
+        if (Classes is { Intersections: > 0 } classes)
+            Log.Information("Navi: {Intersections} intersections of surface streets ({Crossings} at-grade crossings, {Edges} street edges)", classes.Intersections, classes.Crossings, classes.SurfaceEdges);
         if (Annotations != null)
         {
             Log.Information("Navi: names from the annotation file: {Matched} matched, {Unmatched} not matched, {Ambiguous} ambiguous",
@@ -92,11 +96,13 @@ public sealed class NaviService
         {
             if (names != null) Annotations = Annotate(names, graph);
             var notes = Annotations;
-            _router = new NaviRouter(graph, notes == null ? null : e => notes.RouteOfEdge(e)?.Speed ?? 0);
-            _pieces = NaviJson.Graph(graph, track, notes);
+            var classes = Classes = RoadClasses.Of(graph, notes);
+            // The route's speed from the annotation, else a street's, else the class of the road (NaviRouter)
+            _router = new NaviRouter(graph, e => notes?.RouteOfEdge(e)?.Speed is float kph && kph > 0 ? kph : classes.Surface[e] ? RoadClasses.SurfaceKph : 0);
+            _pieces = NaviJson.Graph(graph, track, notes, classes);
         }
 
-        _info = new Lazy<byte[]>(() => NaviJson.Info(Params, Track, Official, Graph, _pieces?.Hash, GraphAnswer(false, false)?.Bytes.Length ?? 0, Annotations, Landmarks, Voice));
+        _info = new Lazy<byte[]>(() => NaviJson.Info(Params, Track, Official, Graph, _pieces?.Hash, GraphAnswer(false, false)?.Bytes.Length ?? 0, Annotations, Landmarks, Voice, Classes));
     }
 
     private static NaviAnnotations? Annotate(NaviAnnotationFile names, RoadGraph graph)
@@ -248,7 +254,7 @@ public sealed class NaviService
 
         return new NaviRouteAnswer
         {
-            Route = NaviGuidance.Build(graph, path, to, Annotations),
+            Route = NaviGuidance.Build(graph, path, to, Annotations, Classes),
             From = from,
             To = to,
             Landmark = landmark,

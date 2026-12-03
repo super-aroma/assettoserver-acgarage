@@ -25,7 +25,9 @@ public enum RoadEdgeFlags : byte
     /// <summary>One lane that leaves or joins a wider road</summary>
     Ramp = 1,
     /// <summary>Every way on from here ends within <see cref="RoadGraphBuilder.StubMeters"/>: a stub that leaves the network</summary>
-    DeadEnd = 2
+    DeadEnd = 2,
+    /// <summary>A surface street (<see cref="RoadClasses"/>): set in the graph answer, never by the builder</summary>
+    Surface = 4
 }
 
 /// <summary>A position on the graph: the lane point it was snapped to, the edge of that lane and the distance along the edge's line</summary>
@@ -40,7 +42,7 @@ public readonly record struct RoadSnap(int Point, int Edge, float Offset, float 
 public sealed class RoadGraph
 {
     /// <summary>Changes when the builder or the format of the graph answer does: part of the hash the client caches by</summary>
-    public const int Version = 1;
+    public const int Version = 2;
 
     /// <summary>Douglas-Peucker tolerances of the line levels (m): 0 is the line itself, 1 and 2 are subsets for wider zooms</summary>
     public static readonly float[] LevelTolerances = [1f, 5f, 25f];
