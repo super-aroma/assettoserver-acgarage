@@ -113,6 +113,76 @@ public class NaviController : ControllerBase
         return Answer(NaviJson.Route(answer, line != 0), null, format);
     }
 
+    private const string Forever = "public, max-age=31536000, immutable";
+
+    /// <summary>With r=&lt;rev of info&gt; the answer may be cached for good: a changed pack, or a changed fallback of it, has another rev</summary>
+    private void CacheByRevision(NaviVoice voice, NaviVoicePack pack, string? r)
+    {
+        string revision = voice.Revision(pack);
+        Response.Headers.CacheControl = r == revision ? Forever : "no-cache";
+        Response.Headers.ETag = $"\"{revision}\"";
+    }
+
+    /// <summary>The voice pack for the script: its names and its clips with their lengths in milliseconds. For anyone</summary>
+    [HttpGet("voice/{pack}/manifest.json")]
+    public IActionResult GetVoiceManifest(string pack, string? r = null, string? format = null)
+    {
+        if (!_navi.Enabled || _navi.Voice is not { } voice || voice.Find(pack) is not { } found) return NotFound();
+        CacheByRevision(voice, found, r);
+        return Answer(voice.Manifest(found), null, format);
+    }
+
+    /// <summary>One clip of a voice pack (the pack's own or its fallback's): clips/&lt;clip id&gt;.mp3 or .wav. For anyone</summary>
+    [HttpGet("voice/{pack}/clips/{file}")]
+    public IActionResult GetVoiceClip(string pack, string file, string? r = null)
+    {
+        if (!_navi.Enabled || _navi.Voice is not { } voice || voice.Find(pack) is not { } found) return NotFound();
+        if (ClipIds(file, found) is not { Length: 1 } clip || voice.ClipFile(found, clip[0]) is not { } path || !System.IO.File.Exists(path)) return NotFound();
+        CacheByRevision(voice, found, r);
+        return PhysicalFile(System.IO.Path.GetFullPath(path), found.ContentType, enableRangeProcessing: true);
+    }
+
+    /// <summary>Who made the voice, as the pack says it</summary>
+    [HttpGet("voice/{pack}/CREDITS.txt")]
+    public IActionResult GetVoiceCredits(string pack)
+    {
+        if (!_navi.Enabled || _navi.Voice?.Find(pack) is not { } found) return NotFound();
+        string path = System.IO.Path.Join(found.Folder, "CREDITS.txt");
+        if (!System.IO.File.Exists(path)) return NotFound();
+        return PhysicalFile(System.IO.Path.GetFullPath(path), "text/plain; charset=utf-8");
+    }
+
+    /// <summary>
+    /// A sentence as one audio file: the clips joined in order, say/&lt;pack&gt;/&lt;clip id&gt;,&lt;clip id&gt;,....mp3
+    /// (or .wav), at most <see cref="NaviVoice.MaxSentenceClips"/>. The script plays it with one player, without gaps
+    /// between the clips. 404 when no pack has a clip: the script only asks for clips of the manifest.
+    /// </summary>
+    [HttpGet("say/{pack}/{file}")]
+    public IActionResult GetSentence(string pack, string file, string? r = null)
+    {
+        if (!_navi.Enabled || _navi.Voice is not { } voice || voice.Find(pack) is not { } found) return NotFound();
+        if (ClipIds(file, found) is not { } clips || voice.Say(found, clips) is not { } audio) return NotFound();
+        CacheByRevision(voice, found, r);
+        return File(audio, found.ContentType, enableRangeProcessing: true);
+    }
+
+    /// <summary>The same with the pack and the clips as a query: say?v=&lt;pack&gt;&amp;c=&lt;clip id&gt;,&lt;clip id&gt;</summary>
+    [HttpGet("say")]
+    public IActionResult GetSentenceByQuery(string? v = null, string? c = null, string? r = null)
+    {
+        if (!_navi.Enabled || _navi.Voice is not { } voice || (string.IsNullOrEmpty(v) ? voice.Pack : voice.Find(v)) is not { } found) return NotFound();
+        return GetSentence(found.Id, $"{c}.{found.Format}", r);
+    }
+
+    /// <summary>"a,b.mp3": the clip ids of a file name with the pack's extension, null for anything else</summary>
+    private static string[]? ClipIds(string? file, NaviVoicePack pack)
+    {
+        string extension = "." + pack.Format;
+        if (file == null || !file.EndsWith(extension, StringComparison.OrdinalIgnoreCase)) return null;
+        var ids = file[..^extension.Length].Split(',');
+        return Array.TrueForAll(ids, NaviVoicePack.IsClipId) ? ids : null;
+    }
+
     /// <summary>"x,z" or "x,y,z"</summary>
     private static bool TryPosition(string? text, out Vector3 position, out bool hasHeight)
     {

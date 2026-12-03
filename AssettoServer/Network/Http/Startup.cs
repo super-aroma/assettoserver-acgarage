@@ -88,6 +88,7 @@ public class Startup
         builder.RegisterType<OnlineWallet>().AsSelf().SingleInstance();
         builder.RegisterType<OnlineLobby>().AsSelf().As<IHostedService>().SingleInstance();
         builder.RegisterType<NaviService>().AsSelf().SingleInstance().AutoActivate();
+        builder.RegisterType<NaviOnline>().AsSelf().SingleInstance().AutoActivate();
         builder.RegisterType<OpenSlotFilterChain>().AsSelf().SingleInstance();
         builder.RegisterType<WhitelistSlotFilter>().As<IOpenSlotFilter>();
         builder.RegisterType<GuidSlotFilter>().As<IOpenSlotFilter>();

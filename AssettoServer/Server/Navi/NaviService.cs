@@ -45,13 +45,18 @@ public sealed class NaviService
     public NaviAnnotations? Annotations { get; }
     public IReadOnlyList<NaviLandmark> Landmarks { get; }
     public string GraphHash => _pieces?.Hash ?? "";
+    /// <summary>The voice packs of this server; null or without a pack: guidance is shown, not spoken</summary>
+    public NaviVoice? Voice { get; }
+    /// <summary>The owner's setting as it holds here: no free teleport on an official server</summary>
+    public NaviTeleportMode TeleportMode => Official && Params.Teleport == NaviTeleportMode.Free ? NaviTeleportMode.Landmarks : Params.Teleport;
     public NaviRateLimiter RouteLimiter { get; } = new(burst: 3, refillMilliseconds: 2000);
 
     public NaviService(ACServerConfiguration configuration, IEnumerable<AiSpline> splines, CSPServerExtraOptions extraOptions, EntryCarManager entryCarManager)
         : this(configuration.Extra.Navi, Path.GetFileName(configuration.Server.Track), configuration.Extra.Driving.IsActive,
             configuration.Extra.Navi.Enabled ? BuildGraph(splines.FirstOrDefault(), configuration.Extra.AiParams.LaneWidthMeters) : null,
             configuration.Extra.Navi.Enabled ? LoadAnnotationFile(configuration) : null,
-            configuration.Extra.Navi.Enabled ? LoadLandmarks(configuration, extraOptions) : [])
+            configuration.Extra.Navi.Enabled ? LoadLandmarks(configuration, extraOptions) : [],
+            configuration.Extra.Navi.Enabled ? LoadVoice(configuration) : null)
     {
         if (!Enabled) return;
 
@@ -61,6 +66,10 @@ public sealed class NaviService
             Log.Information("Navi: the road map is an answer of {Bytes} bytes ({Gzip} with gzip), {Landmarks} landmarks", answer.Bytes.Length, answer.Gzip.Length, Landmarks.Count);
         else
             Log.Information("Navi: no AI splines (EnableAi), so no road map and no routes; {Landmarks} landmarks", Landmarks.Count);
+        if (Voice?.Pack is { } pack)
+            Log.Information("Navi: voice pack {Pack} ({Name}), {Clips} clips, {Format}", pack.Id, pack.Name, Voice.ClipCount(pack), pack.Format);
+        else
+            Log.Information("Navi: no voice pack (navi/voice/<pack>/manifest.json), the guidance is shown but not spoken");
         if (Annotations != null)
         {
             Log.Information("Navi: names from the annotation file: {Matched} matched, {Unmatched} not matched, {Ambiguous} ambiguous",
@@ -70,12 +79,13 @@ public sealed class NaviService
     }
 
     /// <summary>For tests and for the constructor above: everything already loaded</summary>
-    public NaviService(NaviParams parameters, string track, bool official, RoadGraph? graph, NaviAnnotationFile? names, List<NaviLandmark> landmarks)
+    public NaviService(NaviParams parameters, string track, bool official, RoadGraph? graph, NaviAnnotationFile? names, List<NaviLandmark> landmarks, NaviVoice? voice = null)
     {
         Params = parameters;
         Track = track;
         Official = official;
         Graph = graph;
+        Voice = voice;
         Landmarks = NaviLandmarks.Merge(names, landmarks);
 
         if (graph != null)
@@ -86,7 +96,7 @@ public sealed class NaviService
             _pieces = NaviJson.Graph(graph, track, notes);
         }
 
-        _info = new Lazy<byte[]>(() => NaviJson.Info(Params, Track, Official, Graph, _pieces?.Hash, GraphAnswer(false, false)?.Bytes.Length ?? 0, Annotations, Landmarks));
+        _info = new Lazy<byte[]>(() => NaviJson.Info(Params, Track, Official, Graph, _pieces?.Hash, GraphAnswer(false, false)?.Bytes.Length ?? 0, Annotations, Landmarks, Voice));
     }
 
     private static NaviAnnotations? Annotate(NaviAnnotationFile names, RoadGraph graph)
@@ -156,6 +166,10 @@ public sealed class NaviService
             return null;
         }
     }
+
+    /// <summary>navi/voice/&lt;pack&gt;: the configuration folder's first (the owner's own), then the ones shipped next to the server</summary>
+    private static NaviVoice LoadVoice(ACServerConfiguration configuration) =>
+        new([Path.Join(configuration.BaseFolder, "navi", "voice"), Path.Join(AppContext.BaseDirectory, "navi", "voice")], configuration.Extra.Navi.VoicePack);
 
     /// <summary>The navi's own list first (it is the owner's choice for the navi), then the CSP extra options</summary>
     private static List<NaviLandmark> LoadLandmarks(ACServerConfiguration configuration, CSPServerExtraOptions extraOptions)

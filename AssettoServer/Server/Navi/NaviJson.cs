@@ -8,6 +8,7 @@ using System.Numerics;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using AssettoServer.Network.ClientMessages;
 using AssettoServer.Server.Configuration;
 using Luaon.Json;
 using Newtonsoft.Json;
@@ -311,7 +312,16 @@ public static class NaviJson
         return buffer.WrittenSpan.ToArray();
     }
 
-    public static byte[] Info(NaviParams p, string track, bool official, RoadGraph? graph, string? graphHash, int graphBytes, NaviAnnotations? notes, IReadOnlyList<NaviLandmark> landmarks)
+    /// <summary>The stations a server offers when its owner names none: J1 Radio, whose terms invite other players to carry its streams (MP3)</summary>
+    public static readonly NaviRadioStation[] DefaultStations =
+    [
+        new() { Name = "J1 HITS", Url = "https://jenny.torontocast.com:2000/stream/J1HITS" },
+        new() { Name = "J1 GOLD", Url = "https://jenny.torontocast.com:2000/stream/J1GOLD" },
+        new() { Name = "J1 XTRA", Url = "https://jenny.torontocast.com:2000/stream/J1XTRA" }
+    ];
+
+    public static byte[] Info(NaviParams p, string track, bool official, RoadGraph? graph, string? graphHash, int graphBytes, NaviAnnotations? notes, IReadOnlyList<NaviLandmark> landmarks,
+        NaviVoice? voice = null)
     {
         var buffer = new ArrayBufferWriter<byte>();
         using (var w = new Utf8JsonWriter(buffer, Options))
@@ -328,10 +338,17 @@ public static class NaviJson
             w.WriteBoolean("map", graph != null);
             w.WriteBoolean("routes", graph != null);
             w.WriteBoolean("names", notes is { HasNames: true });
-            w.WriteBoolean("teleport", NaviTeleportRules.Wired && teleport != NaviTeleportMode.Off);
+            w.WriteBoolean("teleport", teleport != NaviTeleportMode.Off);
             w.WriteBoolean("radio", p.Radio);
-            w.WriteBoolean("players", p.ShowPlayers);
-            w.WriteBoolean("voice", false);
+            // Never on an official server: the map is not a police radar
+            w.WriteBoolean("players", p.ShowPlayers && !official);
+            w.WriteBoolean("voice", voice?.Pack != null);
+            w.WriteEndObject();
+
+            // The CSP builds a feature of the script needs: older ones go without it
+            w.WriteStartObject("csp");
+            w.WriteNumber("teleport", NaviTeleports.MinCspTeleport);
+            w.WriteNumber("ghost", NaviTeleports.MinCspGhost);
             w.WriteEndObject();
 
             w.WriteStartObject("graph");
@@ -349,26 +366,59 @@ public static class NaviJson
             w.WriteNumber("standSeconds", NaviTeleportRules.StandMilliseconds / 1000);
             w.WriteNumber("cooldownSeconds", p.TeleportCooldownSeconds);
             w.WriteNumber("afterContactSeconds", p.TeleportAfterContactSeconds);
+            w.WriteNumber("ghostSeconds", p.TeleportGhostSeconds);
+            w.WriteNumber("directionSign", TeleportCarPacket.DirectionSign);
             w.WriteEndObject();
 
-            // Nothing is served yet: the pack's name and where it will be loaded from
+            // The pack the players hear, where its clips come from ("" = this server: /acg/navi/voice/<pack>/...) and
+            // whether this server joins the clips of a sentence (/acg/navi/say/<pack>/<id>,<id>.<format>)
+            var pack = voice?.Pack;
             w.WriteStartObject("voice");
-            w.WriteString("pack", p.VoicePack);
-            w.WriteString("url", p.VoiceBaseUrl);
-            w.WriteBoolean("available", false);
+            w.WriteString("pack", pack?.Id ?? p.VoicePack);
+            w.WriteString("url", p.VoiceBaseUrl.TrimEnd('/'));
+            w.WriteBoolean("available", pack != null);
+            if (pack != null)
+            {
+                w.WriteString("name", pack.Name);
+                w.WriteString("language", pack.Language);
+                w.WriteString("credit", pack.Credit);
+                w.WriteNumber("version", pack.Version);
+                w.WriteString("format", pack.Format);
+                w.WriteString("rev", voice!.Revision(pack));
+                w.WriteNumber("clips", voice!.ClipCount(pack));
+                // Sentences as one file: from this server only, and only when the pack and its fallback can be joined
+                w.WriteBoolean("say", string.IsNullOrEmpty(p.VoiceBaseUrl) && voice.CanJoin(pack));
+                w.WriteNumber("maxClips", NaviVoice.MaxSentenceClips);
+            }
+
             w.WriteEndObject();
 
             w.WriteStartArray("radio");
             if (p.Radio)
             {
-                foreach (var station in p.RadioStations)
+                // The owner's list, or the built-in one
+                var stations = p.RadioStations.Exists(s => !string.IsNullOrWhiteSpace(s.Url)) ? p.RadioStations : [..DefaultStations];
+                foreach (var station in stations)
                 {
                     if (string.IsNullOrWhiteSpace(station.Url)) continue;
                     w.WriteStartObject();
-                    w.WriteString("name", station.Name);
+                    w.WriteString("name", string.IsNullOrWhiteSpace(station.Name) ? station.Url : station.Name);
                     w.WriteString("url", station.Url);
                     w.WriteEndObject();
                 }
+            }
+
+            w.WriteEndArray();
+
+            // For the diagnostics page of the window: more addresses to try (other formats than the stations')
+            w.WriteStartArray("testStreams");
+            foreach (var stream in p.TestStreams)
+            {
+                if (string.IsNullOrWhiteSpace(stream.Url)) continue;
+                w.WriteStartObject();
+                w.WriteString("name", string.IsNullOrWhiteSpace(stream.Name) ? stream.Url : stream.Name);
+                w.WriteString("url", stream.Url);
+                w.WriteEndObject();
             }
 
             w.WriteEndArray();

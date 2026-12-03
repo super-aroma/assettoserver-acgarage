@@ -106,6 +106,18 @@ public sealed class PoliceService : BackgroundService
     private int SlowLaneDirection => _configuration.Extra.AiParams.RightLaneOffsetKph >= 0 ? -1 : 1;
     private DrivingHud Hud => _driving.Hud;
 
+    /// <summary>
+    /// A stop of this car is going on: it was asked to stop, the stop is being confirmed or the ticket is being
+    /// written. Not while an AI police car only measures its speed (nothing was asked of the player yet).
+    /// </summary>
+    public bool IsStopInProgress(EntryCar car)
+    {
+        lock (_lock)
+        {
+            return _byTarget.TryGetValue(car, out var pursuit) && pursuit.Phase is PursuitPhase.Requested or PursuitPhase.Stopped;
+        }
+    }
+
     /// <summary>The stop this police AI car takes part in, if any (called from the AI obstacle detection)</summary>
     public bool TryGetAssignment(AiState police, out PoliceAssignment assignment)
     {
