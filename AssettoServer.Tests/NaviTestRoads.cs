@@ -162,6 +162,15 @@ internal static class NaviRoads
             .Lane("r", P(500, 30), P(800, 12), P(900, 6), P(1000, 6), P(1060, 3.5f))
             .ConnectEnd("r", "b");
 
+    /// <summary>
+    /// Two lanes whose lines part at x = 1000 (the left one bulges to the left, the right one to the right, 15 m apart
+    /// at most) and come together again after <paramref name="meters"/> m: one road all along, as the AI lines of a
+    /// track draw it around a pillar
+    /// </summary>
+    public static TestRoad LaneSplit(float meters = 150) => new TestRoad()
+        .Lane("a", P(0, 0), P(1000, 0), P(1030, -6), P(1000 + meters - 30, -6), P(1000 + meters, 0), P(4000, 0))
+        .Lane("b", P(0, 3), P(1000, 3), P(1030, 9), P(1000 + meters - 30, 9), P(1000 + meters, 3), P(4000, 3));
+
     /// <summary>Three lanes, the right one ends at x = 1000: just so, or tapering into the middle lane (ConnectEnd)</summary>
     public static TestRoad LaneDrop(bool connect)
     {

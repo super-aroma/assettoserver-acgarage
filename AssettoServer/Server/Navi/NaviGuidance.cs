@@ -118,6 +118,14 @@ public static class NaviGuidance
     public const float QuietAfterForkMeters = 300;
     /// <summary>A lane that ends this soon after a merge is the end of that merge, not news</summary>
     public const float MergeTaperMeters = 500;
+    /// <summary>
+    /// Ways out of a diverge that meet again at one node within this distance, with no way leaving or joining either
+    /// in between, are lanes of one road that the AI lines draw apart for a while: not a fork, and where they meet not
+    /// a merge. On the Shutoko the AI lines part like that for 22 to 230 m (around a pillar, where a lane file is split);
+    /// a road that leaves for somewhere else does not come back to the same node this soon (a parking area that does
+    /// has its name in the annotation, and a named place is always said)
+    /// </summary>
+    public const float RejoinMeters = 300;
 
     /// <summary>The way on that keeps the most lanes, -1 at the end of the road</summary>
     public static int MainSuccessor(RoadGraph graph, int edge)
@@ -216,30 +224,121 @@ public static class NaviGuidance
         for (int k = 0; k < edges.Length; k++) edgeDistance[k] = distance[Math.Min(joint[k], points.Length - 1)];
 
         var manoeuvres = new List<NaviManoeuvre>();
+        // Where lanes that parted from the route's meet it again
+        var rejoins = new List<float>();
         for (int k = 0; k + 1 < edges.Length; k++)
         {
             int x = edges[k], y = edges[k + 1];
             var at = points[Math.Min(joint[k + 1], points.Length - 1)];
             float along = edgeDistance[k + 1];
             int count = manoeuvres.Count;
+            var twins = Twins(graph, notes, edges, k);
             bool street = OnStreets(graph, notes, classes, x, y);
-            if (street) AddTurn(graph, notes, classes, manoeuvres, x, y, along, at);
-            else AddBranch(graph, notes, classes, manoeuvres, x, y, along, at);
+            if (street) AddTurn(graph, notes, classes, manoeuvres, x, y, along, at, twins);
+            else AddBranch(graph, notes, classes, manoeuvres, x, y, along, at, twins);
             bool branched = manoeuvres.Count > count;
             // Streets join and lanes come and go at every intersection: nothing a navi says
-            if (!classes.Intersection[graph.EdgeFrom[y]] && !classes.Surface[y]) AddMerge(graph, notes, manoeuvres, x, y, along, at);
+            if (!classes.Intersection[graph.EdgeFrom[y]] && !classes.Surface[y] && AddMerge(graph, notes, manoeuvres, x, y, along, at)) rejoins.Add(along);
             if (!branched && manoeuvres.Count == count && !classes.Surface[x] && !classes.Surface[y]) AddLaneDrop(graph, manoeuvres, x, y, along, at);
-            AddRouteName(graph, notes, manoeuvres, x, y, along, at);
+            if (graph.Out(x).Length - (twins?.Count ?? 0) >= 2) AddRouteName(graph, notes, manoeuvres, x, y, along, at);
         }
 
         if (notes != null) AddTolls(graph, notes, manoeuvres, path, edgeDistance, points, distance);
         manoeuvres.Sort((a, b) => a.Distance.CompareTo(b.Distance));
         DropTurnsOfTheSameCorner(manoeuvres);
-        ApplyQuietRules(manoeuvres);
+        ApplyQuietRules(manoeuvres, rejoins);
         manoeuvres.Add(Arrival(graph, path, points, distance, destination));
         foreach (var m in manoeuvres) NaviClips.Fill(m);
 
         return new NaviRoute { Path = path, Line = points, LineDistance = distance, EdgeDistance = edgeDistance, Manoeuvres = manoeuvres };
+    }
+
+    /// <summary>
+    /// Where the way that starts with an edge first comes to a node where it is more than a lane going on (another way
+    /// leaves or joins it there): that node and the number of edges to it. -1 when that is farther than <see cref="RejoinMeters"/>
+    /// </summary>
+    private static (int Node, int Edges) LanesAhead(RoadGraph graph, int edge)
+    {
+        int start = graph.EdgeFrom[edge];
+        float along = 0;
+        for (int count = 1; count <= 16; count++)
+        {
+            along += graph.EdgeLength[edge];
+            int node = graph.EdgeTo[edge];
+            if (along > RejoinMeters || node == start) break;
+            var outs = graph.Out(edge);
+            if (outs.Length != 1 || graph.In(outs[0]).Length != 1) return (node, count);
+            edge = outs[0];
+        }
+
+        return (-1, 0);
+    }
+
+    /// <summary>
+    /// Back from an edge to where its way came from a node where it was more than a lane going on: that node. -1 when
+    /// that is farther than <see cref="RejoinMeters"/>
+    /// </summary>
+    private static int LanesBehind(RoadGraph graph, int edge)
+    {
+        int end = graph.EdgeTo[edge];
+        float along = 0;
+        for (int guard = 0; guard < 16; guard++)
+        {
+            along += graph.EdgeLength[edge];
+            int node = graph.EdgeFrom[edge];
+            if (along > RejoinMeters || node == end) break;
+            var ins = graph.In(edge);
+            if (ins.Length != 1 || graph.Out(ins[0]).Length != 1) return node;
+            edge = ins[0];
+        }
+
+        return -1;
+    }
+
+    /// <summary>
+    /// The other ways out of the end of the path's edge <paramref name="k"/> that meet the way the route takes again
+    /// (<see cref="RejoinMeters"/>): lanes of the same road, not roads to choose between. None at a place the annotation
+    /// names, nor when the route ends before the ways meet (then the lane it ends on is the one to take)
+    /// </summary>
+    private static List<int>? Twins(RoadGraph graph, NaviAnnotations? notes, int[] edges, int k)
+    {
+        int x = edges[k], y = edges[k + 1];
+        var outs = graph.Out(x);
+        if (outs.Length < 2 || notes?.Junctions.ContainsKey(graph.EdgeTo[x]) == true) return null;
+        var (meet, count) = LanesAhead(graph, y);
+        if (meet < 0 || k + 1 + count >= edges.Length) return null;
+
+        List<int>? twins = null;
+        foreach (int w in outs)
+        {
+            if (w != y && w != x && LanesAhead(graph, w).Node == meet) (twins ??= []).Add(w);
+        }
+
+        return twins;
+    }
+
+    /// <summary>The ways out without the twins of the way taken, whose lanes count as that way's</summary>
+    private static List<Way> WithoutTwins(List<Way> ways, int y, List<int>? twins)
+    {
+        if (twins == null) return ways;
+        int lanes = ways.Where(w => twins.Contains(w.Edge)).Sum(w => w.Lanes);
+        ways.RemoveAll(w => twins.Contains(w.Edge));
+        int taken = ways.FindIndex(w => w.Edge == y);
+        if (taken >= 0) ways[taken] = ways[taken] with { Lanes = ways[taken].Lanes + lanes };
+        return ways;
+    }
+
+    /// <summary>Lanes of <paramref name="x"/> that lead to <paramref name="y"/> and to its twins</summary>
+    private static int LanesTaken(RoadGraph graph, int x, int y, List<int>? twins)
+    {
+        int index = graph.OutIndex(x, y);
+        int lanes = index >= 0 ? graph.OutLaneCount[index] : 0;
+        foreach (int w in twins ?? [])
+        {
+            if (graph.OutIndex(x, w) is >= 0 and var i) lanes += graph.OutLaneCount[i];
+        }
+
+        return lanes;
     }
 
     private readonly record struct Way(int Edge, float Lateral, float BendDegrees, int Lanes, bool DeadEnd, int LaneFirst);
@@ -289,9 +388,10 @@ public static class NaviGuidance
         return clear ? best : -1;
     }
 
-    private static void AddBranch(RoadGraph graph, NaviAnnotations? notes, RoadClasses classes, List<NaviManoeuvre> manoeuvres, int x, int y, float along, Vector3 at)
+    private static void AddBranch(RoadGraph graph, NaviAnnotations? notes, RoadClasses classes, List<NaviManoeuvre> manoeuvres, int x, int y, float along, Vector3 at,
+        List<int>? twins)
     {
-        var all = WaysOut(graph, x);
+        var all = WithoutTwins(WaysOut(graph, x), y, twins);
         if (all.Count < 2) return;
 
         int node = graph.EdgeTo[x];
@@ -335,7 +435,6 @@ public static class NaviGuidance
         // An exit is to the left or to the right
         if (kind != ManoeuvreKind.Fork && side is not (ManoeuvreSide.Left or ManoeuvreSide.Right)) kind = ManoeuvreKind.Fork;
 
-        int index = graph.OutIndex(x, y);
         var manoeuvre = new NaviManoeuvre
         {
             Kind = kind,
@@ -346,7 +445,7 @@ public static class NaviGuidance
             Edge = y,
             Lanes = graph.EdgeLanes[y],
             LanesBefore = graph.EdgeLanes[x],
-            LanesTaken = index >= 0 ? graph.OutLaneCount[index] : 0,
+            LanesTaken = LanesTaken(graph, x, y, twins),
             // Staying on the road past a single lane that leaves is said only where the place has a name
             Announce = !stays || note != null || ways.Any(w => w.Edge != y && w.Lanes >= 2),
             // Leaving a street (onto the expressway): said at the speed of the streets
@@ -440,10 +539,11 @@ public static class NaviGuidance
     /// elsewhere (straight on with the road is not a manoeuvre), the entrance where the way leads onto the expressway.
     /// The end of a street at a T, where the lanes have one way on but it turns, is a turn too.
     /// </summary>
-    private static void AddTurn(RoadGraph graph, NaviAnnotations? notes, RoadClasses classes, List<NaviManoeuvre> manoeuvres, int x, int y, float along, Vector3 at)
+    private static void AddTurn(RoadGraph graph, NaviAnnotations? notes, RoadClasses classes, List<NaviManoeuvre> manoeuvres, int x, int y, float along, Vector3 at,
+        List<int>? twins)
     {
         int node = graph.EdgeTo[x];
-        var all = WaysOut(graph, x);
+        var all = WithoutTwins(WaysOut(graph, x), y, twins);
         int taken = all.FindIndex(w => w.Edge == y);
         if (taken < 0) return;
         float angle = RoadClasses.TurnDegrees(graph, x, y);
@@ -496,7 +596,6 @@ public static class NaviGuidance
             }
         }
 
-        int index = graph.OutIndex(x, y);
         var manoeuvre = new NaviManoeuvre
         {
             Kind = kind,
@@ -507,7 +606,7 @@ public static class NaviGuidance
             Edge = y,
             Lanes = graph.EdgeLanes[y],
             LanesBefore = graph.EdgeLanes[x],
-            LanesTaken = index >= 0 ? graph.OutLaneCount[index] : 0,
+            LanesTaken = LanesTaken(graph, x, y, twins),
             Surface = true,
             Angle = angle,
             CornerAhead = cornerAhead,
@@ -560,10 +659,11 @@ public static class NaviGuidance
         }
     }
 
-    private static void AddMerge(RoadGraph graph, NaviAnnotations? notes, List<NaviManoeuvre> manoeuvres, int x, int y, float along, Vector3 at)
+    /// <returns>true where lanes that parted from the route's meet it again</returns>
+    private static bool AddMerge(RoadGraph graph, NaviAnnotations? notes, List<NaviManoeuvre> manoeuvres, int x, int y, float along, Vector3 at)
     {
         var ins = graph.In(y);
-        if (ins.Length < 2) return;
+        if (ins.Length < 2) return false;
 
         int node = graph.EdgeFrom[y];
         NaviMergeEntry? note = null;
@@ -573,19 +673,37 @@ public static class NaviGuidance
         var direction = graph.DirectionBetween(y, 0, 30);
         float Side(int edge) => RoadGraph.Lateral(direction, Behind(graph, edge, BehindMeters) - origin);
 
+        // Lanes that parted from the route's a little before (Twins) come back: that is the route's road, not another
+        // one joining it. Unless the annotation names the place they parted at or the merge
+        int parted = note == null ? LanesBehind(graph, x) : -1;
+        if (parted >= 0 && notes?.Junctions.ContainsKey(parted) == true) parted = -1;
+        Span<bool> twins = stackalloc bool[ins.Length];
+        int twinLanes = 0;
+        for (int t = 0; t < ins.Length; t++)
+        {
+            int w = ins[t];
+            if (parted < 0 || w == x || w == y || LanesBehind(graph, w) != parted) continue;
+            twins[t] = true;
+            twinLanes += graph.EdgeLanes[w];
+        }
+
+        int Lanes(int w) => w == x ? graph.EdgeLanes[x] + twinLanes : graph.EdgeLanes[w];
+        bool rejoin = twinLanes > 0;
+
         // The road with more lanes is the one being joined
         int widest = -1, others = 0;
         float otherSide = 0;
         bool clear = true;
-        foreach (int w in ins)
+        for (int t = 0; t < ins.Length; t++)
         {
-            if (w == y) continue;
-            if (widest < 0 || graph.EdgeLanes[w] > graph.EdgeLanes[widest])
+            int w = ins[t];
+            if (w == y || twins[t]) continue;
+            if (widest < 0 || Lanes(w) > Lanes(widest))
             {
                 widest = w;
                 clear = true;
             }
-            else if (graph.EdgeLanes[w] == graph.EdgeLanes[widest])
+            else if (Lanes(w) == Lanes(widest))
             {
                 clear = false;
             }
@@ -596,7 +714,7 @@ public static class NaviGuidance
             if (MathF.Abs(side) > MathF.Abs(otherSide)) otherSide = side;
         }
 
-        if (others == 0) return;
+        if (others == 0) return rejoin;
 
         bool joins = clear && widest != x;
         float lateral = joins ? Side(widest) - Side(x) : otherSide;
@@ -616,6 +734,7 @@ public static class NaviGuidance
             Announce = note?.Announce != false,
             Template = NaviClips.TemplateWhole
         });
+        return rejoin;
     }
 
     private static void AddLaneDrop(RoadGraph graph, List<NaviManoeuvre> manoeuvres, int x, int y, float along, Vector3 at)
@@ -688,12 +807,15 @@ public static class NaviGuidance
         }
     }
 
-    private static void ApplyQuietRules(List<NaviManoeuvre> manoeuvres)
+    /// <param name="rejoins">Where lanes that parted from the route's meet it again: a lane that ends soon after is the end of that lane, like after a merge</param>
+    private static void ApplyQuietRules(List<NaviManoeuvre> manoeuvres, List<float> rejoins)
     {
         float lastTurn = float.NegativeInfinity, lastMerge = float.NegativeInfinity;
+        int rejoin = 0;
         for (int i = 0; i < manoeuvres.Count; i++)
         {
             var m = manoeuvres[i];
+            for (; rejoin < rejoins.Count && rejoins[rejoin] <= m.Distance; rejoin++) lastMerge = Math.Max(lastMerge, rejoins[rejoin]);
             switch (m.Kind)
             {
                 case ManoeuvreKind.Fork or ManoeuvreKind.Exit or ManoeuvreKind.Pa or ManoeuvreKind.Enter or ManoeuvreKind.Turn when m.Side != ManoeuvreSide.Keep:
