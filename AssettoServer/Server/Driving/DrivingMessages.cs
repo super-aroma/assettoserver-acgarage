@@ -124,6 +124,24 @@ public sealed class DrivingMessages
         ? $"【警察】接触したため −{points} pt、{Kph(minutes)} 分間パトカーの権限を止めます（止まっているあいだにまた当てると倍の時間）"
         : $"[Police] Contact: -{points} pt, no police powers for {Kph(minutes)} min (twice as long for another one meanwhile)";
 
+    public string Courtesy(int points, int total) => _ja
+        ? $"サンキューハザード +{points} pt（{total} pt）"
+        : $"Thank-you hazards +{points} pt ({total} pt)";
+
+    /// <param name="name">The player who thanked, null for an AI car</param>
+    public string CourtesyThanked(string? name, int points, long money, int total) => _ja
+        ? $"{(name == null ? "AI 車両" : name + " さん")}からお礼 +{points} pt{(money > 0 ? $"・+{N(money)} Cr" : "")}（{total} pt）"
+        : $"Thanks from {name ?? "an AI car"} +{points} pt{(money > 0 ? $", +{N(money)} Cr" : "")} ({total} pt)";
+
+    /// <param name="right">The right lane is closed (else the left)</param>
+    public string ClosureAhead(bool right, ClosureKind kind, float meters) => _ja
+        ? $"この先 車線規制（{(right ? "右" : "左")}車線）：{(kind == ClosureKind.Roadworks ? "工事" : "故障車")}、{Kph(meters)} m 先"
+        : $"Lane closed ahead ({(right ? "right" : "left")} lane): {(kind == ClosureKind.Roadworks ? "roadworks" : "broken-down car")} in {Kph(meters)} m";
+
+    public string ClosurePassed(int points, int total) => _ja
+        ? $"車線規制を安全に通過 +{points} pt（{total} pt）"
+        : $"Passed the lane closure safely +{points} pt ({total} pt)";
+
     public string Escaped(int points, long fine, int total) => _ja
         ? $"【警察】停止の指示に従わなかったため、−{points} pt、反則金 {N(fine)} 円です。（{total} pt）"
         : $"[Police] You did not stop: -{points} pt, fine {N(fine)} yen. ({total} pt)";

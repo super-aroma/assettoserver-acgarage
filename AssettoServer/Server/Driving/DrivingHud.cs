@@ -30,7 +30,15 @@ public enum DrivingNotice
     PoliceEscaped,
     Flagged,
     /// <summary>The police car can't come (or is gone): the stop is cancelled, no ticket</summary>
-    StopCancelled
+    StopCancelled,
+    /// <summary>Thank-you hazards: the player thanked a car</summary>
+    Courtesy,
+    /// <summary>Thank-you hazards: a player (or an AI car) thanked this player</summary>
+    CourtesyThanked,
+    /// <summary>A lane closure ahead</summary>
+    ClosureAhead,
+    /// <summary>Passed a lane closure slowly and without a contact</summary>
+    ClosurePassed
 }
 
 [Flags]

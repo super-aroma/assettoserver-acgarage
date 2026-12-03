@@ -121,6 +121,10 @@ local function fmtYen(n)
   n = tonumber(n) or 0
   return (n < 0 and '−' or '') .. '¥' .. fmtInt(math.abs(n))
 end
+local function fmtCr(n)
+  n = tonumber(n) or 0
+  return (n < 0 and '−' or '') .. fmtInt(math.abs(n)) .. ' Cr'
+end
 local function fmtSigned(n) return (n > 0 and '+' or n < 0 and '−' or '±') .. fmtInt(math.abs(n)) end
 local function fmt1(km) return string.format('%.1f', math.max(0, km)) end
 local function fmtLap(ms)
@@ -171,6 +175,12 @@ local T = {
     hint = function(m) return string.format('前方 %d m 以内の車に停止を求める', m) end,
     ownStop = '停止中', ownRequested = '停車を待っています', ownStopped = '停車しました。後ろに停めてください',
     stopCancelled = '停止の指示は取り消されました', stopCancelledSub = 'パトカーが向かえませんでした。反則はありません',
+    -- Thank-you hazards, lane closures
+    courtesy = 'サンキューハザード', courtesyTo = function(n) return n .. ' さんにお礼' end, courtesyToAi = 'AI 車両にお礼',
+    thanksFrom = function(n) return n .. ' さんからお礼' end, thanksFromAi = 'AI 車両からお礼', otherDriver = '相手のドライバー',
+    closureAhead = function(side) return 'この先 車線規制（' .. side .. '車線）' end,
+    closureKinds = { [1] = '故障車', [2] = '工事' }, closureIn = function(kind, m) return kind .. '・' .. m .. ' m 先' end,
+    closurePassed = '車線規制を安全に通過', closurePassedSub = function(kph) return kph .. ' km/h 以下・接触なし' end,
     -- Options
     optTitle = 'ACGarage HUD', optTooltip = '表示・サイズ・位置', optDisplay = '表示', optNotice = 'お知らせ',
     optShow = 'HUD を表示', optOn = 'オン', optOff = 'オフ', optKey = '切り替えキー',
@@ -228,6 +238,11 @@ local T = {
     hint = function(m) return string.format('Asks the car ahead within %d m to stop', m) end,
     ownStop = 'STOP', ownRequested = 'Waiting for the stop', ownStopped = 'Stopped. Stop behind it',
     stopCancelled = 'Stop cancelled', stopCancelledSub = 'The police car could not reach you. No ticket',
+    courtesy = 'Thank-you hazards', courtesyTo = function(n) return 'To ' .. n end, courtesyToAi = 'To an AI car',
+    thanksFrom = function(n) return 'Thanks from ' .. n end, thanksFromAi = 'Thanks from an AI car', otherDriver = 'the other driver',
+    closureAhead = function(side) return 'Lane closed ahead (' .. side .. ' lane)' end,
+    closureKinds = { [1] = 'Broken-down car', [2] = 'Roadworks' }, closureIn = function(kind, m) return kind .. ' in ' .. m .. ' m' end,
+    closurePassed = 'Passed the lane closure safely', closurePassedSub = function(kph) return kph .. ' km/h or less, no contact' end,
     optTitle = 'ACGarage HUD', optTooltip = 'Show, size and corner', optDisplay = 'Display', optNotice = 'Note',
     optShow = 'Show the HUD', optOn = 'On', optOff = 'Off', optKey = 'Key',
     optMode = 'Mode', modes = { full = 'Full', compact = 'Compact', notify = 'Toasts only' },
@@ -381,7 +396,8 @@ ac.OnlineEvent({
 end)
 
 -- How long a toast stays (s), and the losses (red): they go above gains and notices and are dropped last
-local TOAST_LIFE = { [1] = 4.5, [2] = 6, [3] = 6, [4] = 5, [5] = 6, [8] = 6, [9] = 4.5, [10] = 4.5, [11] = 4.5, [12] = 4.5, [13] = 6 }
+local TOAST_LIFE = { [1] = 4.5, [2] = 6, [3] = 6, [4] = 5, [5] = 6, [8] = 6, [9] = 4.5, [10] = 4.5, [11] = 4.5, [12] = 4.5, [13] = 6, [14] = 4.5,
+  [15] = 4.5, [16] = 6, [17] = 4.5 }
 local TOAST_LOSS = { [2] = true, [3] = true, [8] = true }
 
 -- Newest first; beyond toastMax the oldest gain or notice goes, the one just arriving included (a gain never
@@ -512,11 +528,11 @@ local function carOf(sessionId)
   return index, index and ac.getCar(index)
 end
 
-local function nameOf(sessionId)
+local function nameOf(sessionId, fallback)
   local index = carOf(sessionId)
   local name = index and ac.getDriverName and ac.getDriverName(index)
   if name and name ~= '' then return name end
-  return tr().someone
+  return fallback or tr().someone
 end
 
 -- Drawing helpers ------------------------------------------------------------------------------------------------------
@@ -897,6 +913,20 @@ local function toastContent(d)
     return S.yellow, S.onLight, nil, t.tagNotice, t.policeEscaped(nameOf(d.other)), ''
   elseif k == 13 then
     return S.yellow, S.onLight, nil, t.tagPolice, t.stopCancelled, t.stopCancelledSub
+  elseif k == 14 then
+    -- Thank-you hazards given: to a player (flag 1) or an AI car
+    local to = d.flags % 2 == 1 and t.courtesyTo(nameOf(d.other, t.otherDriver)) or t.courtesyToAi
+    return S.blue, S.text, fmtSigned(d.points), t.unit, t.courtesy, to
+  elseif k == 15 then
+    -- Thanked by a player (flag 1, with Cr) or by an AI car
+    local from = d.flags % 2 == 1 and t.thanksFrom(nameOf(d.other, t.otherDriver)) or t.thanksFromAi
+    return S.blue, S.text, fmtSigned(d.points), t.unit, from, t.courtesy, d.money > 0 and '+' .. fmtCr(d.money) or nil
+  elseif k == 16 then
+    -- A lane closure ahead: the closed lane (flag 8: right), what (rank) and how far (value, m)
+    local side = math.floor(d.flags / 8) % 2 == 1 and t.side.right or t.side.left
+    return S.yellow, S.onLight, nil, t.tagNotice, t.closureAhead(side), t.closureIn(t.closureKinds[d.rank] or t.closureKinds[1], d.value)
+  elseif k == 17 then
+    return S.blue, S.text, fmtSigned(d.points), t.unit, t.closurePassed, d.speed > 0 and t.closurePassedSub(d.speed) or ''
   end
   return nil
 end
