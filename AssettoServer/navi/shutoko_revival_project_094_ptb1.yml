@@ -1,0 +1,766 @@
+# Names for the navi on Shutoko Revival Project 0.9.4 (track shutoko_revival_project_094_ptb1)
+#
+# Written by hand: the names of real places, and a few positions in the track's space (metres, x east, z south, the
+# height third) to tie each name to its road. Nothing of the track's files is in here. The server snaps every entry
+# to the road graph it builds from the track's AI lines and logs what matched (80 m for a place, 10 m to tell two
+# apart); an entry that does not match is left out, never guessed.
+#
+# What is in it, and how sure it is:
+# - Junctions: every place where two expressways part that could be told apart for certain from the shape of the
+#   roads (which road leads where) and the real network as SRP depicts it (2007: none of the 中央環状線 junctions
+#   such as 大橋 or 西新宿, no 東雲 (晴海線) or 大師 (川崎線)). Places the AI lines split in two for lanes only are
+#   left unnamed.
+# - Exits: only where the ramp could be matched to one real exit (position and direction of the ramp, and the order
+#   of the exits along the road). Names as the official route search has them. Many ramps of SRP are left out: see
+#   the report that came with this file.
+# - Signs (方面): only names a real sign carries, as far as a source shows it - today's direction tags of the
+#   OpenStreetMap ramps (read as a reference, nothing copied from its map), the 方面 the Japanese Wikipedia gives for
+#   a junction, or the same names carried on from a sign up the road. Fewer names rather than wrong ones; a branch
+#   with none is said without 方面. Not checked on a drive yet.
+# - Routes: a few points on each road in order; the server labels the roads between them. A route is announced
+#   just after a place where roads part and the route changes.
+track: shutoko_revival_project_094_ptb1
+version: 1
+frame: { scale: 1.0, note: "SRP 0.9.4 test build: metres of the track, x east, z south" }
+
+names:
+  # Junctions
+  edobashi:         { ja: 江戸橋, kana: えどばし, en: Edobashi }
+  kyobashi:         { ja: 京橋, kana: きょうばし, en: Kyobashi }
+  shiodome:         { ja: 汐留, kana: しおどめ, en: Shiodome }
+  hamazakibashi:    { ja: 浜崎橋, kana: はまざきばし, en: Hamazakibashi }
+  ichinohashi:      { ja: 一ノ橋, kana: いちのはし, en: Ichinohashi }
+  tanimachi:        { ja: 谷町, kana: たにまち, en: Tanimachi }
+  miyakezaka:       { ja: 三宅坂, kana: みやけざか, en: Miyakezaka }
+  kandabashi:       { ja: 神田橋, kana: かんだばし, en: Kandabashi }
+  nishiginza:       { ja: 西銀座, kana: にしぎんざ, en: Nishi-Ginza }
+  shibaura:         { ja: 芝浦, kana: しばうら, en: Shibaura }
+  hakozaki:         { ja: 箱崎, kana: はこざき, en: Hakozaki }
+  tatsumi:          { ja: 辰巳, kana: たつみ, en: Tatsumi }
+  ariake:           { ja: 有明, kana: ありあけ, en: Ariake }
+  oi:               { ja: 大井, kana: おおい, en: Oi }
+  tokai:            { ja: 東海, kana: とうかい, en: Tokai }
+  showajima:        { ja: 昭和島, kana: しょうわじま, en: Showajima }
+  kawasakiukishima: { ja: 川崎浮島, kana: かわさきうきしま, en: Kawasaki-Ukishima }
+  daikoku:          { ja: 大黒, kana: だいこく, en: Daikoku }
+  honmoku:          { ja: 本牧, kana: ほんもく, en: Honmoku }
+  ishikawacho:      { ja: 石川町, kana: いしかわちょう, en: Ishikawacho }
+  namamugi:         { ja: 生麦, kana: なまむぎ, en: Namamugi }
+  # Exits and parking areas: the names of the official route search (首都高技術 mew-ti)
+  takaracho:        { ja: 宝町, kana: たからちょう, en: Takaracho }
+  kiba:             { ja: 木場, kana: きば, en: Kiba }
+  edagawa:          { ja: 枝川, kana: えだがわ, en: Edagawa }
+  rinkaifukutoshin: { ja: 臨海副都心, kana: りんかいふくとしん, en: Rinkai-fukutoshin }
+  daiba:            { ja: 台場, kana: だいば, en: Daiba }
+  kukochuo:         { ja: 空港中央, kana: くうこうちゅうおう, en: Kuko-chuo (Haneda Airport) }
+  kukonishi:        { ja: 空港西, kana: くうこうにし, en: Airport West }
+  heiwajima:        { ja: 平和島, kana: へいわじま, en: Heiwajima }
+  shibuya:          { ja: 渋谷, kana: しぶや, en: Shibuya }
+  yoyogi:           { ja: 代々木, kana: よよぎ, en: Yoyogi }
+  shinjuku:         { ja: 新宿, kana: しんじゅく, en: Shinjuku }
+  # Places on the direction signs (方面)
+  ginza:          { ja: 銀座, kana: ぎんざ, en: Ginza }
+  haneda:         { ja: 羽田, kana: はねだ, en: Haneda }
+  yokohama:       { ja: 横浜, kana: よこはま, en: Yokohama }
+  yokohamakoen:   { ja: 横浜公園, kana: よこはまこうえん, en: Yokohama-koen }
+  rainbow:        { ja: レインボーブリッジ, kana: レインボーブリッジ, en: Rainbow Bridge }
+  mukojima:       { ja: 向島, kana: むこうじま, en: Mukojima }
+  wangan:         { ja: 湾岸線, kana: わんがんせん, en: Bayshore Route }
+  kasumigaseki:   { ja: 霞が関, kana: かすみがせき, en: Kasumigaseki }
+  marunouchi:     { ja: 丸の内, kana: まるのうち, en: Marunouchi }
+  chuodo:         { ja: 中央道, kana: ちゅうおうどう, en: Chuo Expressway }
+  tomei:          { ja: 東名, kana: とうめい, en: Tomei Expressway }
+  tohokudo:       { ja: 東北道, kana: とうほくどう, en: Tohoku Expressway }
+  keiyodoro:      { ja: 京葉道路, kana: けいようどうろ, en: Keiyo Road }
+  higashikantodo: { ja: 東関東道, kana: ひがしかんとうどう, en: Higashi-Kanto Expressway }
+  urayasu:        { ja: 浦安, kana: うらやす, en: Urayasu }
+  aqualine:       { ja: アクアライン, kana: アクアライン, en: Aqua-Line }
+  kisarazu:       { ja: 木更津, kana: きさらづ, en: Kisarazu }
+
+routes:
+  # clockwise, from 江戸橋 round to 江戸橋
+  - id: c1_out
+    ja: 都心環状線 外回り
+    en: C1 Outer Loop
+    clip: rt.c1_out
+    speed: 50
+    path: [[2947, -9225], [2989, -9168], [1778, -6994], [-498, -6001], [-813, -6251], [-209, -7771], [-130, -8935], [22, -9736], [1717, -9788], [2724, -9207], [2783, -9216]]
+  # counter-clockwise, from 江戸橋 round to 江戸橋
+  - id: c1_in
+    ja: 都心環状線 内回り
+    en: C1 Inner Loop
+    clip: rt.c1_in
+    speed: 50
+    path: [[2980, -9133], [2988, -9181], [2933, -9223], [515, -9797], [-141, -8975], [95, -8662], [354, -8357], [104, -7904], [-822, -6292], [-560, -6011], [1747, -6972], [2778, -8726]]
+  # 西銀座JCT -> 神田橋JCT (underground)
+  - id: yaesu_n
+    ja: 八重洲線
+    en: Yaesu Route
+    clip: rt.yaesu
+    speed: 50
+    path: [[1922, -8368], [2330, -9197], [2195, -9464]]
+  # 神田橋JCT -> 西銀座JCT
+  - id: yaesu_s
+    ja: 八重洲線
+    en: Yaesu Route
+    clip: rt.yaesu
+    speed: 50
+    path: [[2193, -9473], [2074, -8616]]
+  # 汐留JCT -> 西銀座JCT -> 京橋JCT
+  - id: kk_n
+    ja: 東京高速道路（KK線）
+    en: Tokyo Expressway (KK)
+    clip: rt.kk
+    speed: 50
+    path: [[1613, -7114], [1833, -8253], [1880, -8274], [2143, -8195]]
+  # 京橋JCT -> 西銀座JCT -> 汐留JCT
+  - id: kk_s
+    ja: 東京高速道路（KK線）
+    en: Tokyo Expressway (KK)
+    clip: rt.kk
+    speed: 50
+    path: [[2317, -8113], [1422, -7899], [1216, -7478], [1259, -7418], [1621, -7116], [1627, -7092]]
+  # 芝浦JCT -> 空港西; past the 多摩川 it is K1
+  - id: r1h_down
+    ja: 1号羽田線 下り
+    en: Route 1 Haneda (outbound)
+    clip: rt.r1h_down
+    path: [[954, -4752], [564, -2282], [238, -312], [-73, 1647], [859, 3947], [831, 4144]]
+  # from the 多摩川 -> 芝浦JCT
+  - id: r1h_up
+    ja: 1号羽田線 上り
+    en: Route 1 Haneda (inbound)
+    clip: rt.r1h_up
+    path: [[366, 3277], [-585, 979], [-402, 581], [586, -1698], [709, -4193], [894, -4630]]
+  # from the 多摩川 -> 生麦 -> 金港 -> 石川町
+  - id: k1_down
+    ja: 横羽線 下り
+    en: K1 Yokohane (outbound)
+    clip: rt.k1_down
+    path: [[35, 4908], [-655, 7287], [-2556, 8881], [-4669, 10202], [-6954, 11159], [-9252, 12083], [-11018, 13688], [-10335, 15043], [-10254, 15390], [-10199, 15614], [-9579, 16124]]
+  # 石川町 -> 金港 -> 生麦 -> the 多摩川
+  - id: k1_up
+    ja: 横羽線 上り
+    en: K1 Yokohane (inbound)
+    clip: rt.k1_up
+    path: [[-10217, 15604], [-11038, 13706], [-9189, 12035], [-6879, 11105], [-4590, 10140], [-2483, 8834], [-618, 7202]]
+  # 石川町 -> 本牧JCT
+  - id: k3_e
+    ja: 狩場線
+    en: K3 Kariba
+    clip: rt.k3
+    path: [[-9213, 16327], [-8868, 16235], [-7521, 16419]]
+  # 本牧JCT -> 石川町JCT
+  - id: k3_w
+    ja: 狩場線
+    en: K3 Kariba
+    clip: rt.k3
+    path: [[-7268, 16588], [-7880, 16095], [-8392, 16040]]
+  # 生麦JCT -> 大黒JCT
+  - id: k5_s
+    ja: 大黒線
+    en: K5 Daikoku
+    clip: rt.k5
+    path: [[-6362, 12259], [-5997, 14109], [-5936, 14153]]
+  # 大黒JCT -> 生麦JCT
+  - id: k5_n
+    ja: 大黒線
+    en: K5 Daikoku
+    clip: rt.k5
+    path: [[-6146, 13777], [-6312, 11909]]
+  # 辰巳 -> 有明 -> 大井 -> 東海 -> 空港中央 -> 浮島 -> 大黒 -> 本牧
+  - id: wangan_w
+    ja: 湾岸線 西行き
+    en: Bayshore Route (westbound)
+    clip: rt.wangan_w
+    speed: 80
+    path: [[6015, -4696], [3836, -3482], [1831, -2000], [936, 323], [1288, 2776], [3263, 4298], [4558, 6427], [3875, 8812], [1736, 10105], [-501, 11223], [-2744, 12327], [-4980, 13443], [-6708, 15232], [-7084, 16247]]
+  # 本牧 -> 大黒 -> 浮島 -> 空港中央 -> 大井 -> 有明 -> 辰巳
+  - id: wangan_e
+    ja: 湾岸線 東行き
+    en: Bayshore Route (eastbound)
+    clip: rt.wangan_e
+    speed: 80
+    path: [[-6666, 15138], [-4897, 13386], [-2660, 12270], [-417, 11165], [1812, 10051], [3932, 8734], [4511, 6315], [3168, 4218], [1240, 2656], [922, 188], [1919, -2094], [3925, -3561], [5933, -4679]]
+  # 芝浦JCT -> レインボーブリッジ -> 有明JCT
+  - id: r11_down
+    ja: 11号台場線
+    en: Route 11 Daiba
+    clip: rt.r11
+    path: [[1182, -4081], [2764, -3883], [3363, -3465]]
+  # 有明JCT -> レインボーブリッジ -> 芝浦
+  - id: r11_up
+    ja: 11号台場線
+    en: Route 11 Daiba
+    clip: rt.r11
+    path: [[3313, -3498], [2379, -3745], [1668, -3861]]
+  # 箱崎JCT -> 辰巳JCT
+  - id: r9_down
+    ja: 9号深川線
+    en: Route 9 Fukagawa
+    clip: rt.r9
+    path: [[4352, -8441], [5600, -6578]]
+  # 辰巳JCT -> 箱崎JCT
+  - id: r9_up
+    ja: 9号深川線
+    en: Route 9 Fukagawa
+    clip: rt.r9
+    path: [[6009, -5718], [5368, -7863], [5203, -7913]]
+  # 江戸橋JCT -> 箱崎JCT (a stub after that)
+  - id: r6_down
+    ja: 6号向島線
+    en: Route 6 Mukojima
+    clip: rt.r6
+    path: [[3247, -8847], [3386, -8752], [3685, -8904]]
+  # 箱崎JCT -> 江戸橋JCT
+  - id: r6_up
+    ja: 6号向島線
+    en: Route 6 Mukojima
+    clip: rt.r6
+    path: [[3440, -8750], [3284, -8788], [3199, -8880]]
+  # 谷町JCT -> 渋谷 (a stub after that)
+  - id: r3_down
+    ja: 3号渋谷線
+    en: Route 3 Shibuya
+    clip: rt.r3
+    path: [[-2403, -6440], [-4648, -5972], [-4663, -5953]]
+  # 渋谷 -> 谷町JCT
+  - id: r3_up
+    ja: 3号渋谷線
+    en: Route 3 Shibuya
+    clip: rt.r3
+    path: [[-4811, -5815], [-2563, -6429]]
+  # 三宅坂JCT -> 新宿 (a stub after that)
+  - id: r4_down
+    ja: 4号新宿線
+    en: Route 4 Shinjuku
+    clip: rt.r4
+    path: [[-2382, -8732], [-4711, -8731], [-4977, -9141], [-5049, -9143]]
+  # 新宿 -> 三宅坂JCT
+  - id: r4_up
+    ja: 4号新宿線
+    en: Route 4 Shinjuku
+    clip: rt.r4
+    path: [[-4751, -8801], [-4590, -8729], [-2339, -8734]]
+
+junctions:
+  # ---- C1 都心環状線 外回り (clockwise)
+  # 神田橋出口 (外回り)
+  - at: [1661, -9837, 12]
+    kind: exit
+    name: kandabashi
+    clip: ic.kandabashi
+  # 神田橋JCT: 外回り -> 八重洲線
+  - at: [1916, -9742, 13]
+    kind: jct
+    name: kandabashi
+    clip: jct.kandabashi
+    branches:
+      - toward: [2076, -9652]   # 八重洲線 (to 西銀座 / 汐留)
+        route: yaesu_s
+        signs: [haneda, marunouchi]
+      - toward: [2096, -9669]   # C1 外回り on to 江戸橋
+        route: c1_out
+        signs: [hakozaki]
+  # 江戸橋JCT: 外回り -> 6号向島線
+  - at: [2828, -9226, 16]
+    kind: jct
+    name: edobashi
+    clip: jct.edobashi
+    branches:
+      - toward: [2975, -9243]   # 6号 (two lanes)
+        route: r6_down
+        signs: [mukojima, hakozaki, wangan]
+      - toward: [2970, -9210]   # C1 外回り on to 京橋 (one lane)
+        route: c1_out
+        signs: [haneda, ginza]
+  # 宝町出口 (外回り)
+  - at: [2726, -8588, 0]
+    kind: exit
+    name: takaracho
+    clip: ic.takaracho
+  # 京橋JCT: 外回り -> KK線 (東京高速道路)
+  - at: [2575, -8297, 0]
+    kind: jct
+    name: kyobashi
+    clip: jct.kyobashi
+    branches:
+      - toward: [2451, -8081]   # KK線
+        route: kk_s
+      - toward: [2481, -8068]   # C1 外回り on to 銀座 / 汐留
+        route: c1_out
+  # 浜崎橋JCT: 外回り -> 1号羽田線 / 11号台場線
+  - at: [1343, -5785, 16]
+    kind: jct
+    name: hamazakibashi
+    clip: jct.hamazakibashi
+    branches:
+      - toward: [1320, -5639]   # to 芝浦JCT, where 1号 and 11号 part
+        signs: [haneda, yokohama, rainbow]
+      - toward: [1236, -5693]   # C1 外回り on to 芝公園 / 一ノ橋
+        route: c1_out
+  # 一ノ橋JCT: 外回り, the 2号目黒線 leaves (a stub in SRP)
+  - at: [-618, -6014, 14]
+    kind: jct
+    name: ichinohashi
+    clip: jct.ichinohashi
+    branches:
+      - toward: [-739, -6092]   # C1 外回り on to 谷町
+        route: c1_out
+  # 谷町JCT: 外回り -> 3号渋谷線
+  - at: [-602, -7128, 26]
+    kind: jct
+    name: tanimachi
+    clip: jct.tanimachi
+    branches:
+      - toward: [-726, -7166]   # 3号 下り
+        route: r3_down
+        signs: [shibuya, tomei]
+      - toward: [-576, -7277]   # C1 外回り on to 霞が関 / 三宅坂
+        route: c1_out
+  # 三宅坂JCT: 外回り -> 4号新宿線
+  - at: [176, -8608, 16]
+    kind: jct
+    name: miyakezaka
+    clip: jct.miyakezaka
+    branches:
+      - toward: [-46, -8697]   # 4号 下り
+        route: r4_down
+        signs: [shinjuku, chuodo]
+      - toward: [-31, -8724]   # C1 外回り on to 北の丸 / 竹橋
+        route: c1_out
+        signs: [kandabashi, hakozaki]
+  # ---- C1 都心環状線 内回り (counter-clockwise)
+  # 江戸橋JCT: 内回り -> 6号向島線
+  - at: [2916, -9006, 12]
+    kind: jct
+    name: edobashi
+    clip: jct.edobashi
+    branches:
+      - toward: [3020, -9165]   # 6号
+        route: r6_down
+        signs: [mukojima, hakozaki]
+      - toward: [2989, -9170]   # C1 内回り on to 神田橋
+        route: c1_in
+        signs: [kandabashi]
+  # 神田橋出口 (内回り)
+  - at: [1894, -9730, 13]
+    kind: exit
+    name: kandabashi
+    clip: ic.kandabashi
+  # 三宅坂JCT: 内回り -> 4号新宿線
+  - at: [-138, -9076, 16]
+    kind: jct
+    name: miyakezaka
+    clip: jct.miyakezaka
+    branches:
+      - toward: [-255, -8982]   # 4号 下り
+        route: r4_down
+        signs: [shinjuku, chuodo]
+      - toward: [-138, -8926]   # C1 内回り on to 霞が関 / 谷町
+        route: c1_in
+        signs: [kasumigaseki, tomei]
+  # 谷町JCT: 内回り -> 3号渋谷線
+  - at: [-552, -7334, 30]
+    kind: jct
+    name: tanimachi
+    clip: jct.tanimachi
+    branches:
+      - toward: [-661, -7229]   # 3号 下り
+        route: r3_down
+        signs: [shibuya, tomei]
+      - toward: [-593, -7190]   # C1 内回り on to 一ノ橋 / 浜崎橋
+        route: c1_in
+  # 浜崎橋JCT: 内回り -> 1号羽田線 / 11号台場線
+  - at: [1184, -5706, 18]
+    kind: jct
+    name: hamazakibashi
+    clip: jct.hamazakibashi
+    branches:
+      - toward: [1290, -5612]   # to 芝浦JCT
+        signs: [haneda, yokohama, rainbow]
+      - toward: [1316, -5758]   # C1 内回り on to 汐留
+        route: c1_in
+  # 汐留JCT: 内回り -> KK線 (to 西銀座JCT / 京橋JCT)
+  - at: [1398, -6632, 10]
+    kind: jct
+    name: shiodome
+    clip: jct.shiodome
+    branches:
+      - toward: [1570, -6901]   # KK線
+        route: kk_n
+      - toward: [1591, -6884]   # C1 内回り on to 銀座 / 京橋
+        route: c1_in
+  # ---- Onto C1 from the radial routes
+  # 江戸橋JCT: 6号上り -> C1
+  - at: [3140, -9014, 16]
+    kind: jct
+    name: edobashi
+    clip: jct.edobashi
+    branches:
+      - toward: [3050, -9154]   # C1 外回り
+        route: c1_out
+        signs: [ginza, yokohama, rainbow]
+      - toward: [3063, -9179]   # C1 内回り
+        route: c1_in
+        signs: [kandabashi, chuodo]
+  # 三宅坂JCT: 4号上り -> C1
+  - at: [-388, -8632, 14]
+    kind: jct
+    name: miyakezaka
+    clip: jct.miyakezaka
+    branches:
+      - toward: [-307, -8748]   # C1 外回り (north)
+        route: c1_out
+        signs: [kandabashi, hakozaki]
+      - toward: [-241, -8663]   # C1 内回り (south)
+        route: c1_in
+        signs: [kasumigaseki, wangan]
+  # 谷町JCT: 3号上り -> C1
+  - at: [-759, -7157, 32]
+    kind: jct
+    name: tanimachi
+    clip: jct.tanimachi
+    branches:
+      - toward: [-645, -7255]   # C1 外回り (north)
+        route: c1_out
+      - toward: [-621, -7154]   # C1 内回り (south)
+        route: c1_in
+  # 浜崎橋JCT: 1号上り / 11号上り -> C1
+  - at: [1283, -5584, 10]
+    kind: jct
+    name: hamazakibashi
+    clip: jct.hamazakibashi
+    branches:
+      - toward: [1331, -5725]   # C1 内回り (north, 汐留)
+        route: c1_in
+        signs: [ginza]
+      - toward: [1193, -5684]   # C1 外回り (west, 芝公園)
+        route: c1_out
+        signs: [kasumigaseki]
+  # ---- 八重洲線 / KK線
+  # 西銀座JCT: KK線 northbound -> 八重洲線
+  - at: [1804, -8211, 13]
+    kind: jct
+    name: nishiginza
+    clip: jct.nishiginza
+    branches:
+      - toward: [1889, -8333]   # 八重洲線 (to 神田橋JCT)
+        route: yaesu_n
+      - toward: [1924, -8263]   # KK線 on to 京橋JCT
+        route: kk_n
+  # ---- 6号向島線 / 9号深川線
+  # 箱崎JCT: 6号下り -> 9号深川線 (the AI lines leave for the 9号 twice, 100 m apart; this is the one routes take)
+  - at: [3528, -8824, 22]
+    kind: jct
+    name: hakozaki
+    clip: jct.hakozaki
+    branches:
+      - toward: [3703, -8883]   # 9号 下り
+        route: r9_down
+        signs: [wangan, higashikantodo]
+      - toward: [3698, -8911]   # 6号 on (a stub in SRP after the rotary)
+        route: r6_down
+        signs: [hakozaki, tohokudo, keiyodoro]
+  # 箱崎JCT: 9号上り -> 6号上り
+  - at: [3834, -8744, 20]
+    kind: jct
+    name: hakozaki
+    clip: jct.hakozaki
+    branches:
+      - toward: [3737, -8856]   # 6号 上り to 江戸橋
+        route: r6_up
+        signs: [ginza]
+  # 木場出口 (9号下り)
+  - at: [5240, -7910, 13]
+    kind: exit
+    name: kiba
+    clip: ic.kiba
+  # 辰巳JCT: 9号下り -> 湾岸線
+  - at: [6100, -5050, 22]
+    kind: jct
+    name: tatsumi
+    clip: jct.tatsumi
+    branches:
+      - toward: [6113, -4901]   # 湾岸線 西行き
+        route: wangan_w
+        signs: [yokohama, haneda, rainbow]
+      - toward: [6141, -4905]   # 湾岸線 東行き (a stub in SRP)
+        route: wangan_e
+        signs: [higashikantodo]
+  # 枝川出口 (9号上り)
+  - at: [5672, -6412, 14]
+    kind: exit
+    name: edagawa
+    clip: ic.edagawa
+  # ---- 湾岸線 西行き (to 羽田 / 横浜)
+  # 有明出口 (西行き)
+  - at: [4858, -4156, 4]
+    kind: exit
+    name: ariake
+    clip: ic.ariake
+  # 有明JCT: 西行き -> 11号台場線
+  - at: [3880, -3506, 10]
+    kind: jct
+    name: ariake
+    clip: jct.ariake
+    branches:
+      - toward: [3548, -3313]   # 11号 to レインボーブリッジ
+        route: r11_up
+        signs: [rainbow]
+      - toward: [3553, -3294]   # 湾岸線 on
+        route: wangan_w
+        signs: [haneda, yokohama]
+  # 大井JCT: 西行き -> 1号羽田線上り
+  - at: [950, -1054, -2]
+    kind: jct
+    name: oi
+    clip: jct.oi
+    branches:
+      - toward: [911, -717]   # to 1号 上り
+        route: r1h_up
+        signs: [ginza]
+      - toward: [939, -705]   # 湾岸線 on
+        route: wangan_w
+        signs: [haneda, yokohama]
+  # 大井PA (西行き): the ramp to the lane the teleports "Oi PA" are on (a longer ramp from before 大井JCT leads there too, left unnamed)
+  - at: [942, -452, 4]
+    kind: pa
+    name: oi
+    clip: pa.oi
+  # 東海JCT: 西行き -> 湾岸分岐線 -> 昭和島JCT, 1号羽田線下り
+  - at: [962, 1570, 14]
+    kind: jct
+    name: tokai
+    clip: jct.tokai
+    branches:
+      - toward: [995, 1634]   # the link to 昭和島JCT
+        signs: [yokohamakoen, haneda]
+      - toward: [953, 1644]   # 湾岸線 on
+        route: wangan_w
+  # 空港中央出口 (西行き)
+  - at: [3232, 4257, 0]
+    kind: exit
+    name: kukochuo
+    clip: ic.kukochuo
+  # 川崎浮島JCT: 西行き -> アクアライン (and 浮島 in the same knot)
+  - at: [4132, 8507, -8]
+    kind: jct
+    name: kawasakiukishima
+    clip: jct.kawasakiukishima
+    branches:
+      - toward: [4052, 8659]   # into the knot
+        signs: [aqualine, kisarazu]
+      - toward: [4030, 8643]   # 湾岸線 on
+        route: wangan_w
+  # 大黒JCT: 西行き -> K5 大黒線
+  - at: [-5402, 13659, 38]
+    kind: jct
+    name: daikoku
+    clip: jct.daikoku
+    branches:
+      - toward: [-5603, 13788]   # K5 to 生麦
+        route: k5_n
+        signs: [namamugi]
+      - toward: [-5618, 13764]   # 湾岸線 on to 本牧
+        route: wangan_w
+  # 本牧JCT: 西行き -> K3 狩場線
+  - at: [-7058, 15902, 43]
+    kind: jct
+    name: honmoku
+    clip: jct.honmoku
+    branches:
+      - toward: [-7057, 16200]   # K3 to 石川町
+        route: k3_w
+      - toward: [-7119, 16211]   # 湾岸線 on south (a stub in SRP)
+        route: wangan_w
+  # ---- 湾岸線 東行き (to 有明 / 千葉)
+  # 大黒JCT: 東行き -> K5 大黒線
+  - at: [-6044, 14104, 46]
+    kind: jct
+    name: daikoku
+    clip: jct.daikoku
+    branches:
+      - toward: [-5821, 13923]   # K5 to 生麦
+        route: k5_n
+        signs: [namamugi]
+      - toward: [-5831, 13894]   # 湾岸線 on
+        route: wangan_e
+  # 川崎浮島JCT: 東行き -> アクアライン (and 浮島)
+  - at: [3802, 8852, -8]
+    kind: jct
+    name: kawasakiukishima
+    clip: jct.kawasakiukishima
+    branches:
+      - toward: [3843, 8707]   # into the knot
+        signs: [aqualine, kisarazu]
+      - toward: [3914, 8753]   # 湾岸線 on
+        route: wangan_e
+  # 大井JCT: 東行き -> 1号羽田線上り
+  - at: [922, -366, 6]
+    kind: jct
+    name: oi
+    clip: jct.oi
+    branches:
+      - toward: [896, -632]   # to 1号 上り
+        route: r1h_up
+        signs: [ginza]
+      - toward: [925, -636]   # 湾岸線 on
+        route: wangan_e
+        signs: [urayasu, higashikantodo]
+  # 臨海副都心出口 (東行き)
+  - at: [2317, -2443, -1]
+    kind: exit
+    name: rinkaifukutoshin
+    clip: ic.rinkaifukutoshin
+  # 有明JCT: 東行き -> 11号台場線
+  - at: [3032, -2972, 0]
+    kind: jct
+    name: ariake
+    clip: jct.ariake
+    branches:
+      - toward: [3347, -3203]   # 11号 to レインボーブリッジ
+        route: r11_up
+        signs: [rainbow]
+      - toward: [3360, -3184]   # 湾岸線 on
+        route: wangan_e
+  # 辰巳JCT: 東行き -> 9号深川線
+  - at: [5466, -4499, 12]
+    kind: jct
+    name: tatsumi
+    clip: jct.tatsumi
+    branches:
+      - toward: [5818, -4670]   # 9号 上り
+        route: r9_up
+      - toward: [5838, -4620]   # 湾岸線 on (a stub in SRP)
+        route: wangan_e
+  # ---- 11号台場線 / 1号羽田線
+  # 芝浦JCT: 1号羽田線 / 11号台場線 part
+  - at: [1072, -5032, 13]
+    kind: jct
+    name: shibaura
+    clip: jct.shibaura
+    branches:
+      - toward: [1011, -4895]   # 1号 下り
+        route: r1h_down
+        signs: [haneda, yokohama]
+      - toward: [1097, -4886]   # 11号 to レインボーブリッジ
+        route: r11_down
+        signs: [rainbow, daiba]
+  # 台場出口 (11号, 有明方面)
+  - at: [2292, -3723, 44]
+    kind: exit
+    name: daiba
+    clip: ic.daiba
+  # 有明JCT: 11号 -> 湾岸線
+  - at: [3431, -3388, 22]
+    kind: jct
+    name: ariake
+    clip: jct.ariake
+    branches:
+      - toward: [3571, -3350]   # 湾岸線 東行き
+        route: wangan_e
+      - toward: [3458, -3246]   # 湾岸線 西行き
+        route: wangan_w
+        signs: [haneda, yokohama]
+  # 芝浦出口 (1号下り)
+  - at: [777, -4322, 10]
+    kind: exit
+    name: shibaura
+    clip: ic.shibaura
+  # 空港西出口 (1号下り)
+  - at: [822, 4188, 6]
+    kind: exit
+    name: kukonishi
+    clip: ic.kukonishi
+  # 昭和島JCT: 1号上り -> 湾岸分岐線 -> 東海JCT, 湾岸線東行き
+  - at: [346, 2882, 7]
+    kind: jct
+    name: showajima
+    clip: jct.showajima
+    branches:
+      - toward: [405, 2708]   # the link to 東海JCT
+        signs: [urayasu, higashikantodo]
+      - toward: [374, 2696]   # 1号 上り on
+        route: r1h_up
+  # 平和島PA (上り)
+  - at: [-179, 1448, 6]
+    kind: pa
+    name: heiwajima
+    clip: pa.heiwajima
+  # ---- 3号渋谷線 / 4号新宿線 (exits to the streets of 渋谷, 代々木, 新宿)
+  # 渋谷出口 (3号下り, to 道玄坂上)
+  - at: [-4451, -6067, 41]
+    kind: exit
+    name: shibuya
+    clip: ic.shibuya
+  # 代々木出口 (4号下り)
+  - at: [-4473, -8764, 38]
+    kind: exit
+    name: yoyogi
+    clip: ic.yoyogi
+  # 新宿出口 (4号下り)
+  - at: [-4814, -8892, 47]
+    kind: exit
+    name: shinjuku
+    clip: ic.shinjuku
+  # ---- K1 横羽線 / K5 大黒線 / K3 狩場線
+  # 生麦JCT: K1 下り -> K5 大黒線
+  - at: [-6620, 10990, 12]
+    kind: jct
+    name: namamugi
+    clip: jct.namamugi
+    branches:
+      - toward: [-6691, 11115]   # K5 to 大黒
+        route: k5_s
+        signs: [wangan]
+      - toward: [-6751, 11061]   # K1 on
+        route: k1_down
+  # 大黒JCT: K5 -> 湾岸線
+  - at: [-5736, 14168, 30]
+    kind: jct
+    name: daikoku
+    clip: jct.daikoku
+    branches:
+      - toward: [-5697, 14033]   # 湾岸線 西行き (本牧)
+        route: wangan_w
+      - toward: [-5668, 14036]   # 湾岸線 東行き
+        route: wangan_e
+  # 石川町JCT: K3 (from 本牧) -> K1 横羽線上り
+  - at: [-8904, 16270, 14]
+    kind: jct
+    name: ishikawacho
+    clip: jct.ishikawacho
+    branches:
+      - toward: [-9126, 16360]   # K1 上り
+        route: k1_up
+
+landmarks:
+  # The GROUP names of the published SRP teleport list, as written there
+  "Shibaura PA": { ja: 芝浦PA, kana: しばうらパーキングエリア, en: Shibaura PA, clip: lm.shibaura_pa }
+  "Tatsumi PA": { ja: 辰巳PA, kana: たつみパーキングエリア, en: Tatsumi PA, clip: lm.tatsumi_pa }
+  "Daishi PA": { ja: 大師PA, kana: だいしパーキングエリア, en: Daishi PA, clip: lm.daishi_pa }
+  "Heiwajima PA North": { ja: 平和島PA（上り）, kana: へいわじまパーキングエリア のぼり, en: Heiwajima PA (inbound), clip: lm.heiwajima_pa_up }
+  "Oi PA": { ja: 大井PA, kana: おおいパーキングエリア, en: Oi PA, clip: lm.oi_pa }
+  "Mirai - Kinko JCT": { ja: みなとみらい・金港JCT, kana: きんこうジャンクション, en: Minato Mirai - Kinko JCT, clip: lm.kinko_jct }
+  "Bayshore North - Kawasaki Port": { ja: 湾岸線・川崎港, kana: わんがんせん かわさきこう, en: Bayshore Route - Kawasaki Port, clip: lm.wangan_kawasaki }
+  "C1 Outer - Edobashi JCT": { ja: C1外回り・江戸橋JCT, kana: えどばしジャンクション, en: C1 Outer - Edobashi JCT, clip: lm.edobashi_jct }
+  "Shinjuku Station": { ja: 新宿駅, kana: しんじゅくえき, en: Shinjuku Station, clip: lm.shinjuku_st }
+  "Yokohama - Daikoku": { ja: 横浜・大黒, kana: だいこく, en: Yokohama - Daikoku, clip: lm.daikoku }
+  "Heiwajima PA - South": { ja: 平和島PA（下り）, kana: へいわじまパーキングエリア くだり, en: Heiwajima PA (outbound), clip: lm.heiwajima_pa_down }
+  "C1 Inner - Ginza": { ja: C1内回り・銀座, kana: ぎんざ, en: C1 Inner - Ginza, clip: lm.ginza }
+  "Bayshore North - Tamagawa River Tunnel": { ja: 湾岸線・多摩川トンネル, kana: たまがわトンネル, en: Bayshore Route - Tamagawa Tunnel, clip: lm.tamagawa_tunnel }
+  "Bayshore South - Haneda Airport": { ja: 湾岸線・羽田空港, kana: はねだくうこう, en: Bayshore Route - Haneda Airport, clip: lm.haneda_airport }
+  "Kariba - Sakuragicho": { ja: 狩場線・桜木町, kana: さくらぎちょう, en: K3 Kariba - Sakuragicho, clip: lm.sakuragicho }
+  "C1 Inner - Kitanomaru": { ja: C1内回り・北の丸, kana: きたのまる, en: C1 Inner - Kitanomaru, clip: lm.kitanomaru }
+  "Belt Inner - Fukuzumi": { ja: 9号深川線・福住, kana: ふくずみ, en: Route 9 - Fukuzumi, clip: lm.fukuzumi }
+  "Yokohane - Kawasaki": { ja: 横羽線・川崎, kana: よこはねせん かわさき, en: K1 Yokohane - Kawasaki, clip: lm.yokohane_kawasaki }
+  "C1 Outer - Bayshore Access": { ja: C1外回り・浜崎橋（湾岸方面）, kana: はまざきばしジャンクション, en: C1 Outer - Hamazakibashi, clip: lm.hamazakibashi }
+  "C1 Outer - Shibakoen": { ja: C1外回り・芝公園, kana: しばこうえん, en: C1 Outer - Shibakoen, clip: lm.shibakoen }
+  "Shibuya - Takigicho": { ja: 3号渋谷線・高樹町, kana: たかぎちょう, en: Route 3 - Takagicho, clip: lm.takagicho }
+  "Shibuya Access": { ja: 渋谷, kana: しぶや, en: Shibuya, clip: lm.shibuya }
+  "Yoyogi PA": { ja: 代々木PA, kana: よよぎパーキングエリア, en: Yoyogi PA, clip: lm.yoyogi_pa }
+  "C1 Inner - Shibakoen": { ja: C1内回り・芝公園, kana: しばこうえん, en: C1 Inner - Shibakoen, clip: lm.shibakoen }
+  "Yokohane South - Shinagawa": { ja: 1号羽田線・品川, kana: しながわ, en: Route 1 Haneda - Shinagawa, clip: lm.shinagawa }
+  "Bayshore North - Honmoku JCT": { ja: 湾岸線・本牧JCT, kana: ほんもくジャンクション, en: Bayshore Route - Honmoku JCT, clip: lm.honmoku_jct }
+  "Yaesu": { ja: 八重洲, kana: やえす, en: Yaesu, clip: lm.yaesu }
