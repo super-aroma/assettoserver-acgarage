@@ -399,7 +399,8 @@ public class NaviRadioRelayTests
     [Test]
     public async Task DenyListedHosts_AreRefused_WithoutBeingAsked()
     {
-        var policy = new NaviRadioAddressPolicy(NaviParams.DefaultRelayDenyHosts, false);
+        // An empty list of the owner's: NHK and radiko are built in
+        var policy = new NaviRadioAddressPolicy([], false);
         string[] denied =
         [
             "radio-stream.nhk.jp", "www.nhk.or.jp", "nhk.or.jp", "simul.drdi.st.nhk", "nhkradioakr1-i.akamaihd.net", "radiko.jp", "www.radiko.jp",
@@ -629,11 +630,14 @@ public class NaviRadioRelayTests
             Assert.Multiple(() =>
             {
                 Assert.That(written, Does.Contain("RadioRelay: Stations").And.Contain("RadioRelayFormat: Aac").And.Contain("RadioRelayMaxStations: 4")
-                    .And.Contain("- '*.nhk.or.jp'").And.Contain("- radiko.jp").And.Contain("RadioRelayLocalStations: false"));
-                Assert.That(written, Does.Not.Contain("DefaultRelayDenyHosts"));
+                    .And.Contain("RadioRelayDenyHosts: []").And.Contain("RadioRelayLocalStations: false"));
+                Assert.That(written, Does.Not.Contain("BuiltInRelayDenyHosts"));
                 Assert.That(read.RadioRelay, Is.EqualTo(NaviRadioRelayMode.Any));
                 Assert.That(read.RadioRelayFormat, Is.EqualTo(NaviRadioRelayFormat.Mp3));
-                Assert.That(read.RadioRelayDenyHosts, Is.EqualTo(new[] { "example.com" }), "the owner's list replaces the default one");
+                Assert.That(read.RadioRelayDenyHosts, Is.EqualTo(new[] { "example.com" }));
+                var policy = new NaviRadioAddressPolicy(read.RadioRelayDenyHosts, true);
+                Assert.That(policy.IsDenied("example.com") && policy.IsDenied("www.nhk.or.jp") && policy.IsDenied("radiko.jp"), Is.True,
+                    "the owner's list adds to NHK and radiko, which stay denied");
                 Assert.That(read.RadioStations.Single().Hls, Is.True);
 
                 Assert.That(Errors(new NaviParams()), Is.Empty);

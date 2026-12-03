@@ -36,8 +36,8 @@ public enum NaviRadioRelayFormat
 [UsedImplicitly(ImplicitUseKindFlags.Assign, ImplicitUseTargetFlags.WithMembers)]
 public class NaviParams
 {
-    /// <summary>NHK (Radiru*Radiru, NHK+) and radiko: their terms forbid relaying their streams</summary>
-    public static readonly string[] DefaultRelayDenyHosts = ["*.nhk", "*.nhk.jp", "*.nhk.or.jp", "nhkradio*.akamaihd.net", "radiko.jp", "*radiko*.smartstream.ne.jp"];
+    /// <summary>NHK (Radiru*Radiru, NHK+) and radiko: their terms forbid relaying their streams. Always denied, whatever RadioRelayDenyHosts says</summary>
+    public static readonly string[] BuiltInRelayDenyHosts = ["*.nhk", "*.nhk.jp", "*.nhk.or.jp", "nhkradio*.akamaihd.net", "radiko.jp", "*radiko*.smartstream.ne.jp"];
 
     [YamlMember(Description = "Car navigation for the players: the road map of the AI splines, routes and the guidance list (/acg/navi/...). Routes need AI splines (EnableAi), the in-game window EnableClientMessages")]
     public bool Enabled { get; set; } = false;
@@ -69,8 +69,8 @@ public class NaviParams
     public int RadioRelayMaxListenersPerPlayer { get; set; } = 2;
     [YamlMember(Description = "The owner's stations may be on this computer or the local network (e.g. an HLS server of your own). The players' addresses never may")]
     public bool RadioRelayLocalStations { get; set; } = false;
-    [YamlMember(Description = "Hosts the relay never fetches from: a host and everything under it (example.com), or a pattern with * (*radio*.example.com). NHK and radiko are here because their terms don't allow relaying")]
-    public List<string> RadioRelayDenyHosts { get; set; } = [..DefaultRelayDenyHosts];
+    [YamlMember(Description = "More hosts the relay never fetches from: a host and everything under it (example.com), or a pattern with * (*radio*.example.com). NHK and radiko are always denied (their terms don't allow relaying), whatever this says")]
+    public List<string> RadioRelayDenyHosts { get; set; } = [];
     [YamlMember(Description = "Streams the diagnostics page of the navi window offers to try besides the stations (which formats play in the game): Name, e.g. AAC or HLS, and Url")]
     public List<NaviRadioStation> TestStreams { get; set; } = [];
     [YamlMember(Description = "Voice pack: a folder of navi/voice (in the configuration folder, then next to the server). Empty = the one called default, else the first one there. Without a pack the guidance is shown, not spoken")]

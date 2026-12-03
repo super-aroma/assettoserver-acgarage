@@ -1,3 +1,4 @@
+using AssettoServer.Server.Configuration;
 using System;
 using System.Buffers;
 using System.Collections.Generic;
@@ -29,7 +30,8 @@ public sealed class NaviRadioAddressPolicy
     /// <param name="allowLocal">The owner's stations with RadioRelayLocalStations: any address</param>
     public NaviRadioAddressPolicy(IEnumerable<string> denyHosts, bool allowLocal, Func<IEnumerable<IPAddress>>? ownAddresses = null)
     {
-        _deny = denyHosts.Where(h => !string.IsNullOrWhiteSpace(h)).Select(DenyPattern).ToArray();
+        // NHK and radiko whatever the owner's list says: their terms don't allow relaying
+        _deny = NaviParams.BuiltInRelayDenyHosts.Concat(denyHosts).Where(h => !string.IsNullOrWhiteSpace(h)).Select(DenyPattern).ToArray();
         AllowLocal = allowLocal;
         _ownAddresses = ownAddresses ?? (() => []);
     }

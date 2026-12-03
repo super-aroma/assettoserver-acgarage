@@ -1592,7 +1592,7 @@ function Radio.play(station)
     Radio.state = 'failed'
     return false
   end
-  Radio.url, Radio.name = station.url, station.name
+  Radio.url, Radio.name, Radio.relay = station.url, station.name, station.relay
   Radio.state, Radio.startedAt = 'connecting', now
   Radio.applied = Radio.volume()
   method(player, 'setSource', Radio.source(station))
@@ -1609,13 +1609,13 @@ function Radio.stop()
     method(Radio.player, 'pause')
     method(Radio.player, 'setSource', nil)
   end
-  Radio.state, Radio.url, Radio.name = 'stopped', nil, nil
+  Radio.state, Radio.url, Radio.name, Radio.relay = 'stopped', nil, nil, nil
 end
 
 -- Diagnostics: plays an address for a few seconds and notes whether and how soon it sounds
 function Radio.startTest(station, results)
   if Radio.test then return end
-  local before = Radio.state ~= 'stopped' and { url = Radio.url, name = Radio.name } or nil
+  local before = Radio.state ~= 'stopped' and { url = Radio.url, name = Radio.name, relay = Radio.relay } or nil
   Radio.test = { url = station.url, at = now, before = before, results = results }
   results[station.url] = { state = 'testing' }
   if not Radio.play(station) then
