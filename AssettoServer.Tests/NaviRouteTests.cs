@@ -436,6 +436,63 @@ public class NaviRouteTests
     }
 
     [Test]
+    public void StartOnALaneThatLeadsNowhere_StartsOnTheRoadBesideIt()
+    {
+        // A car at the end of the exit's lane (it ends at x = 1500, as the lane a parking area ends in), 17 m from the
+        // road: the road takes it on, as the car can drive onto it
+        var g = NaviRoads.Exit().Graph();
+        var navi = Navi(g);
+        int road = NaviGraphTests.EdgeAt(g, 2500, 0), exit = NaviGraphTests.EdgeAt(g, 1400, 20);
+        Assert.That(g.Out(exit).Length, Is.Zero, NaviGraphTests.Describe(g));
+
+        Assert.Multiple(() =>
+        {
+            foreach (Vector3? heading in new Vector3?[] { null, East })
+            {
+                var answer = navi.Route(P(1400, 20), true, heading, P(2500, 0), false, true);
+                Assert.That(answer.Route, Is.Not.Null, answer.Error);
+                Assert.That(answer.Route!.Path.Edges[0], Is.EqualTo(road));
+                Assert.That(answer.Route.Path.From.Distance, Is.EqualTo(17).Within(0.5f));
+                Assert.That(answer.Route.Length, Is.EqualTo(1100).Within(2));
+            }
+
+            // Where the road beside can't get there either, there is still no route
+            Assert.That(navi.Route(P(1400, 20), true, null, P(100, 0), false, true).Error, Is.EqualTo(NaviRouteAnswer.NoRoute));
+        });
+
+        // Only a lane that runs the same way: not the other carriageway
+        var oneWay = new TestRoad()
+            .Lane("stub", P(1000, 0), P(1500, 0))
+            .Lane("west", P(3000, 12), P(0, 12))
+            .Graph();
+        Assert.That(Navi(oneWay).Route(P(1400, 0), true, null, P(100, 12), false, true).Error, Is.EqualTo(NaviRouteAnswer.NoRoute));
+    }
+
+    [Test]
+    public void PlaceOnALaneThatNoRoadReaches_IsReachedOnTheRoadBesideIt()
+    {
+        // A lane that starts beside the road at x = 1500 and joins it (as the lane a junction's traffic starts on), a
+        // place on it: no road leads onto that lane, the road beside it stands in
+        var g = new TestRoad()
+            .Lane("a", P(0, 0), P(3000, 0))
+            .Lane("b", P(0, 3), P(3000, 3))
+            .Lane("s", P(1500, 12), P(1700, 12), P(1800, 6), P(1860, 3.5f))
+            .ConnectEnd("s", "b")
+            .Graph();
+        var navi = Navi(g);
+        var answer = navi.Route(P(100, 0), true, East, P(1600, 12), false, true);
+
+        Assert.That(answer.Route, Is.Not.Null, $"{answer.Error}\n{NaviGraphTests.Describe(g)}");
+        Assert.Multiple(() =>
+        {
+            Assert.That(answer.Route!.Path.To.Edge, Is.EqualTo(NaviGraphTests.EdgeAt(g, 1600, 3)));
+            Assert.That(answer.Route.Path.To.Distance, Is.EqualTo(9).Within(0.5f));
+            Assert.That(answer.Route.Length, Is.EqualTo(1500).Within(2));
+            Assert.That(answer.Route.Manoeuvres[^1].Side, Is.EqualTo(ManoeuvreSide.Right), "the place is beside the road");
+        });
+    }
+
+    [Test]
     public void Pin_OnARoadStaysOnThatRoad()
     {
         // The pin is on the exit ramp, the road passes 17 m from it: the ramp is what was clicked

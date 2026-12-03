@@ -32,6 +32,15 @@ public sealed class NaviService : IDisposable
     public const float PinSpreadMeters = 25;
     /// <summary>A start or destination farther from every lane than this has no route</summary>
     public const float OffRoadMeters = 1000;
+    /// <summary>
+    /// A start or a place on a lane the route can't use (the lane a parking area or an exit ends in, a lane that starts
+    /// at a junction and that no road reaches): a lane beside it that runs the same way stands in for it, at most this
+    /// much farther away. On the Shutoko the road is 10 to 17 m from such lanes; with the lane the car is on, it stays
+    /// within the 25 m the in-game script allows off the line
+    /// </summary>
+    public const float StandInMeters = 20;
+    /// <summary>At most this many lanes beside the start are tried (routes are answered live)</summary>
+    public const int StandInStarts = 3;
 
     private readonly NaviRouter? _router;
     private readonly NaviJson.GraphPieces? _pieces;
@@ -284,6 +293,20 @@ public sealed class NaviService : IDisposable
         if (targets.Count == 0) return Failed(NaviRouteAnswer.NoRoadAtDestination);
 
         var path = _router.Find(start, targets);
+        if (path == null)
+        {
+            // The place's lane can't be reached, or the start's leads nowhere: the lanes beside them stand in, the
+            // nearest first. A pin counts for either direction, a place and a car only for their own
+            var places = new List<RoadSnap>(targets);
+            places.AddRange(StandIns(graph, to, targets, endHeight, sameWay: exact));
+            if (places.Count > targets.Count) path = _router.Find(start, places);
+            foreach (var other in StandIns(graph, from, [start], startHeight, sameWay: true).Take(StandInStarts))
+            {
+                if (path != null) break;
+                path = _router.Find(other, places);
+            }
+        }
+
         if (path == null) return Failed(NaviRouteAnswer.NoRoute);
 
         return new NaviRouteAnswer
@@ -294,6 +317,20 @@ public sealed class NaviService : IDisposable
             Landmark = landmark,
             LandmarkInfo = info
         };
+    }
+
+    /// <summary>Lanes near a position that may stand in for the ones it was snapped to (<see cref="StandInMeters"/>), nearest first</summary>
+    private static IEnumerable<RoadSnap> StandIns(RoadGraph graph, Vector3 position, List<RoadSnap> snapped, float? maxHeight, bool sameWay)
+    {
+        var nearest = snapped[0];
+        var direction = graph.PointDirection(nearest.Point);
+        foreach (var lane in graph.SnapAll(position, nearest.Distance + StandInMeters, maxHeight))
+        {
+            if (snapped.Exists(s => s.Edge == lane.Edge)) continue;
+            // Within 60 degrees, as a lane that runs the car's way (RoadGraph.TrySnap)
+            if (sameWay && Vector3.Dot(graph.PointDirection(lane.Point), direction) < 0.5f) continue;
+            yield return lane;
+        }
     }
 }
 
