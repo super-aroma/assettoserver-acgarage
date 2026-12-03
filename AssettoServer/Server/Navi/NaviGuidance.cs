@@ -24,7 +24,9 @@ public enum ManoeuvreKind
     LaneDrop,
     /// <summary>Annotation only</summary>
     Toll,
-    Arrive
+    Arrive,
+    /// <summary>At an intersection of surface streets (<see cref="RoadClasses"/>): left, right, bear, straight on or a U-turn</summary>
+    Turn
 }
 
 public enum ManoeuvreSide
@@ -36,7 +38,13 @@ public enum ManoeuvreSide
     Center,
     /// <summary>Stay on the road</summary>
     Keep,
-    Ahead
+    Ahead,
+    /// <summary>Turn only: straight on where the road itself goes elsewhere</summary>
+    Straight,
+    /// <summary>Turn only: 斜め左 / 斜め右</summary>
+    BearLeft,
+    BearRight,
+    UTurn
 }
 
 /// <summary>One thing the guidance panel shows or the voice says, at a distance along the route</summary>
@@ -59,9 +67,18 @@ public sealed class NaviManoeuvre
     public NaviName? Name { get; set; }
     public List<NaviName> Toward { get; } = [];
     public NaviRouteEntry? Route { get; set; }
-    /// <summary>The annotation's clip of the place's name, and whether it calls the place a junction</summary>
+    /// <summary>The annotation's clip of the place's name, and whether the place is a junction (a turn: an intersection, not a street that parts)</summary>
     public string? NameClip { get; set; }
     public bool IsJunction { get; set; }
+    /// <summary>On surface streets: the script calls it at the distances of streets</summary>
+    public bool Surface { get; init; }
+    /// <summary>How much the route turns there (degrees, right positive): forks and turns</summary>
+    public float Angle { get; init; }
+    /// <summary>
+    /// A Y whose way bends further on: the turn is said at the Y, unless a turn at a node of that corner follows (the
+    /// turn lane is an edge of its own) and says it
+    /// </summary>
+    internal bool CornerAhead { get; init; }
     /// <summary>"call": the script says a distance clip first; "whole": the clips are a sentence</summary>
     public string Template { get; set; } = NaviClips.TemplateCall;
     /// <summary>The sentence, the short form of the last call, and the form that needs no name and no clip beyond the first voice pack</summary>
@@ -126,7 +143,7 @@ public static class NaviGuidance
     }
 
     /// <summary>The place <paramref name="meters"/> down the road that starts with an edge</summary>
-    private static Vector3 Ahead(RoadGraph graph, int edge, float meters)
+    internal static Vector3 Ahead(RoadGraph graph, int edge, float meters)
     {
         for (int guard = 0; guard < 16; guard++)
         {
@@ -141,7 +158,7 @@ public static class NaviGuidance
     }
 
     /// <summary>The place <paramref name="meters"/> before the end of an edge, on the road that leads to it</summary>
-    private static Vector3 Behind(RoadGraph graph, int edge, float meters)
+    internal static Vector3 Behind(RoadGraph graph, int edge, float meters)
     {
         for (int guard = 0; guard < 16; guard++)
         {
@@ -155,8 +172,10 @@ public static class NaviGuidance
         return graph.PositionAt(edge, graph.EdgeLength[edge] - meters);
     }
 
-    public static NaviRoute Build(RoadGraph graph, RoutePath path, Vector3 destination, NaviAnnotations? notes = null)
+    /// <param name="classes">Streets and intersections of the graph; made from it (and the annotation) when not given</param>
+    public static NaviRoute Build(RoadGraph graph, RoutePath path, Vector3 destination, NaviAnnotations? notes = null, RoadClasses? classes = null)
     {
+        classes ??= RoadClasses.Of(graph, notes);
         var edges = path.Edges;
         var line = new List<Vector3>();
         var piece = new List<Vector3>();
@@ -203,15 +222,19 @@ public static class NaviGuidance
             var at = points[Math.Min(joint[k + 1], points.Length - 1)];
             float along = edgeDistance[k + 1];
             int count = manoeuvres.Count;
-            AddBranch(graph, notes, manoeuvres, x, y, along, at);
+            bool street = OnStreets(graph, notes, classes, x, y);
+            if (street) AddTurn(graph, notes, classes, manoeuvres, x, y, along, at);
+            else AddBranch(graph, notes, classes, manoeuvres, x, y, along, at);
             bool branched = manoeuvres.Count > count;
-            AddMerge(graph, notes, manoeuvres, x, y, along, at);
-            if (!branched && manoeuvres.Count == count) AddLaneDrop(graph, manoeuvres, x, y, along, at);
+            // Streets join and lanes come and go at every intersection: nothing a navi says
+            if (!classes.Intersection[graph.EdgeFrom[y]] && !classes.Surface[y]) AddMerge(graph, notes, manoeuvres, x, y, along, at);
+            if (!branched && manoeuvres.Count == count && !classes.Surface[x] && !classes.Surface[y]) AddLaneDrop(graph, manoeuvres, x, y, along, at);
             AddRouteName(graph, notes, manoeuvres, x, y, along, at);
         }
 
         if (notes != null) AddTolls(graph, notes, manoeuvres, path, edgeDistance, points, distance);
         manoeuvres.Sort((a, b) => a.Distance.CompareTo(b.Distance));
+        DropTurnsOfTheSameCorner(manoeuvres);
         ApplyQuietRules(manoeuvres);
         manoeuvres.Add(Arrival(graph, path, points, distance, destination));
         foreach (var m in manoeuvres) NaviClips.Fill(m);
@@ -266,7 +289,7 @@ public static class NaviGuidance
         return clear ? best : -1;
     }
 
-    private static void AddBranch(RoadGraph graph, NaviAnnotations? notes, List<NaviManoeuvre> manoeuvres, int x, int y, float along, Vector3 at)
+    private static void AddBranch(RoadGraph graph, NaviAnnotations? notes, RoadClasses classes, List<NaviManoeuvre> manoeuvres, int x, int y, float along, Vector3 at)
     {
         var all = WaysOut(graph, x);
         if (all.Count < 2) return;
@@ -288,6 +311,10 @@ public static class NaviGuidance
         string noteKind = note?.Entry.Kind.ToLowerInvariant() ?? "";
         // Passing an exit, a parking area or an entrance on the road is not a manoeuvre
         if (stays && noteKind is "exit" or "pa" or "entrance" or "toll") return;
+        bool toStreets = noteKind == "" && !classes.Surface[x] && LeadsToStreets(graph, classes, y);
+        // The lanes of an on-ramp that weave across to the next exit are more than the road's own: following the
+        // most lanes there is leaving the expressway all the same
+        if (stays && toStreets && ways.Any(w => w.Edge != y && !w.DeadEnd && !LeadsToStreets(graph, classes, w.Edge))) stays = false;
 
         var side = stays ? ManoeuvreSide.Keep
             : taken == 0 ? ManoeuvreSide.Left
@@ -299,7 +326,10 @@ public static class NaviGuidance
             "exit" => ManoeuvreKind.Exit,
             "pa" => ManoeuvreKind.Pa,
             "entrance" => ManoeuvreKind.Enter,
-            "" when ways[taken].DeadEnd && !stays => ManoeuvreKind.Exit,
+            // Off the expressway: the way ends, or reaches the streets before it joins another expressway
+            "" when !stays && (ways[taken].DeadEnd || toStreets) => ManoeuvreKind.Exit,
+            // From a street onto the expressway where the street parts without an intersection
+            "" when !stays && classes.Surface[x] && LeadsOntoExpressway(graph, classes, y) => ManoeuvreKind.Enter,
             _ => ManoeuvreKind.Fork
         };
         // An exit is to the left or to the right
@@ -318,7 +348,10 @@ public static class NaviGuidance
             LanesBefore = graph.EdgeLanes[x],
             LanesTaken = index >= 0 ? graph.OutLaneCount[index] : 0,
             // Staying on the road past a single lane that leaves is said only where the place has a name
-            Announce = !stays || note != null || ways.Any(w => w.Edge != y && w.Lanes >= 2)
+            Announce = !stays || note != null || ways.Any(w => w.Edge != y && w.Lanes >= 2),
+            // Leaving a street (onto the expressway): said at the speed of the streets
+            Surface = classes.Surface[x],
+            Angle = RoadClasses.TurnDegrees(graph, x, y)
         };
 
         if (note != null && notes != null)
@@ -336,6 +369,195 @@ public static class NaviGuidance
         }
 
         manoeuvres.Add(manoeuvre);
+    }
+
+    // Turns at an intersection, by how much the way turns (degrees)
+    public const float BearDegrees = 25;
+    public const float TurnDegrees = 60;
+    public const float UTurnDegrees = 150;
+    /// <summary>How far a way out is followed to tell where it leads (onto the expressway, down to the streets)</summary>
+    private const float LeadsMeters = 3000;
+    /// <summary>A second turn this soon after one is the end of the same corner (the turn lane joining the street)</summary>
+    private const float SameCornerMeters = 60;
+    /// <summary>A lane that parts from the street this far before the corner it turns at is that turn's lane</summary>
+    private const float TurnLaneMeters = 100;
+    // As far as the look along a turn lane reaches (TurnLaneMeters and the stretch its direction is taken from)
+    private const float CornerAheadMeters = TurnLaneMeters + 50;
+
+    /// <summary>A place on the streets: an intersection, or a fork between two streets. A junction the annotation calls an expressway's is not</summary>
+    private static bool OnStreets(RoadGraph graph, NaviAnnotations? notes, RoadClasses classes, int x, int y)
+    {
+        int node = graph.EdgeTo[x];
+        if (notes != null && notes.Junctions.TryGetValue(node, out var note) && note.Entry.Kind.ToLowerInvariant() is not ("cross" or "entrance")) return false;
+        return classes.Intersection[node] || (classes.Surface[x] && classes.Surface[y]);
+    }
+
+    /// <summary>The road that starts with an edge comes to the streets before it joins another expressway (a stub that ends is <see cref="RoadEdgeFlags.DeadEnd"/>)</summary>
+    private static bool LeadsToStreets(RoadGraph graph, RoadClasses classes, int edge)
+    {
+        float left = LeadsMeters;
+        for (int guard = 0; guard < 64; guard++)
+        {
+            if (classes.Surface[edge] || classes.Intersection[graph.EdgeTo[edge]]) return true;
+            left -= graph.EdgeLength[edge];
+            int next = MainSuccessor(graph, edge);
+            if (next < 0 || left <= 0) return false;
+            foreach (int other in graph.In(next))
+            {
+                // Another expressway's carriageway joins it: a junction
+                if (other != edge && other != next && !classes.Surface[other] && graph.EdgeLanes[other] >= 2 && (graph.EdgeFlags[other] & RoadEdgeFlags.Ramp) == 0) return false;
+            }
+
+            edge = next;
+        }
+
+        return false;
+    }
+
+    /// <summary>The road that starts with an edge joins the expressway before it comes to another intersection where it parts (where other streets join it, it goes on)</summary>
+    private static bool LeadsOntoExpressway(RoadGraph graph, RoadClasses classes, int edge)
+    {
+        float left = LeadsMeters;
+        for (int guard = 0; guard < 64 && left > 0; guard++)
+        {
+            if (!classes.Surface[edge] && graph.EdgeLanes[edge] >= 2 && (graph.EdgeFlags[edge] & (RoadEdgeFlags.Ramp | RoadEdgeFlags.DeadEnd)) == 0) return true;
+            if (classes.Intersection[graph.EdgeTo[edge]] && classes.Surface[edge] && graph.Out(edge).Length > 1) return false;
+            left -= graph.EdgeLength[edge];
+            edge = MainSuccessor(graph, edge);
+            if (edge < 0) return false;
+        }
+
+        return false;
+    }
+
+    private static ManoeuvreSide SideOfTurn(float angle) =>
+        MathF.Abs(angle) >= UTurnDegrees ? ManoeuvreSide.UTurn
+        : MathF.Abs(angle) >= TurnDegrees ? angle < 0 ? ManoeuvreSide.Left : ManoeuvreSide.Right
+        : angle < 0 ? ManoeuvreSide.BearLeft : ManoeuvreSide.BearRight;
+
+    /// <summary>
+    /// At an intersection: 左折 / 右折 by the angle the way turns, 斜め for less, 直進 where the road itself goes
+    /// elsewhere (straight on with the road is not a manoeuvre), the entrance where the way leads onto the expressway.
+    /// The end of a street at a T, where the lanes have one way on but it turns, is a turn too.
+    /// </summary>
+    private static void AddTurn(RoadGraph graph, NaviAnnotations? notes, RoadClasses classes, List<NaviManoeuvre> manoeuvres, int x, int y, float along, Vector3 at)
+    {
+        int node = graph.EdgeTo[x];
+        var all = WaysOut(graph, x);
+        int taken = all.FindIndex(w => w.Edge == y);
+        if (taken < 0) return;
+        float angle = RoadClasses.TurnDegrees(graph, x, y);
+        bool cornerAhead = false;
+        NaviJunctionNote? note = null;
+        notes?.Junctions.TryGetValue(node, out note);
+        bool entrance = note?.Entry.Kind.Equals("entrance", StringComparison.OrdinalIgnoreCase) == true;
+        bool single = all.Count < 2;
+        if (single && (!classes.Intersection[node] || MathF.Abs(angle) < TurnDegrees)) return;
+
+        var kind = ManoeuvreKind.Turn;
+        ManoeuvreSide side;
+        if (!single && (entrance || LeadsOntoExpressway(graph, classes, y)))
+        {
+            kind = ManoeuvreKind.Enter;
+            side = angle <= -BearDegrees ? ManoeuvreSide.Left
+                : angle >= BearDegrees ? ManoeuvreSide.Right
+                : taken == 0 ? ManoeuvreSide.Left
+                : taken == all.Count - 1 ? ManoeuvreSide.Right
+                : ManoeuvreSide.Straight;
+        }
+        else if (MathF.Abs(angle) >= BearDegrees)
+        {
+            side = SideOfTurn(angle);
+        }
+        else
+        {
+            // Two ways about as straight (a street that parts in a Y): the side, by where the way is. Unless the way
+            // is the lane of a turn just ahead, where the turn is said (here, or at a node of that corner further on)
+            bool otherStraight = all.Any(w => w.Edge != y && MathF.Abs(RoadClasses.TurnDegrees(graph, x, w.Edge)) < BearDegrees);
+            if (otherStraight)
+            {
+                float ahead = RoadClasses.TurnDegrees(graph, x, y, TurnLaneMeters);
+                if (MathF.Abs(ahead) >= TurnDegrees)
+                {
+                    cornerAhead = true;
+                    angle = ahead;
+                    side = SideOfTurn(ahead);
+                }
+                else
+                {
+                    side = taken == 0 ? ManoeuvreSide.BearLeft : taken == all.Count - 1 ? ManoeuvreSide.BearRight : ManoeuvreSide.Straight;
+                }
+            }
+            else
+            {
+                // Straight on is said where the road goes another way (more lanes turn, the straight way is the narrower)
+                if (MainOf(all) == taken || MainOf(all) < 0 && all.All(w => w.Edge == y || w.Lanes <= all[taken].Lanes)) return;
+                side = ManoeuvreSide.Straight;
+            }
+        }
+
+        int index = graph.OutIndex(x, y);
+        var manoeuvre = new NaviManoeuvre
+        {
+            Kind = kind,
+            Side = side,
+            Distance = along,
+            Position = at,
+            Node = node,
+            Edge = y,
+            Lanes = graph.EdgeLanes[y],
+            LanesBefore = graph.EdgeLanes[x],
+            LanesTaken = index >= 0 ? graph.OutLaneCount[index] : 0,
+            Surface = true,
+            Angle = angle,
+            CornerAhead = cornerAhead,
+            IsJunction = classes.Intersection[node]
+        };
+
+        if (note != null && notes != null)
+        {
+            manoeuvre.Name = notes.Name(note.Entry.Name);
+            manoeuvre.NameClip = string.IsNullOrEmpty(note.Entry.Clip) ? null : note.Entry.Clip;
+            if (note.Branches.TryGetValue(y, out var branch))
+            {
+                foreach (string sign in branch.Signs.Take(3))
+                {
+                    if (notes.Name(sign) is { } name) manoeuvre.Toward.Add(name);
+                }
+            }
+        }
+
+        manoeuvres.Add(manoeuvre);
+    }
+
+    /// <summary>
+    /// A turn lane is an edge of its own: the turn where it leaves, where it parts again or where it joins the street
+    /// is one corner, seen from the same way in. A turn the same way that soon after another is that corner
+    /// </summary>
+    private static void DropTurnsOfTheSameCorner(List<NaviManoeuvre> manoeuvres)
+    {
+        // A Y whose way bends further on: a turn the same way at a node of that bend says it there
+        for (int i = 0; i < manoeuvres.Count; i++)
+        {
+            var y = manoeuvres[i];
+            if (!y.CornerAhead) continue;
+            if (manoeuvres.Skip(i + 1).Any(m => m.Kind == ManoeuvreKind.Turn && m.Surface && m.Distance - y.Distance <= CornerAheadMeters && MathF.Sign(m.Angle) == MathF.Sign(y.Angle)))
+                manoeuvres.RemoveAt(i--);
+        }
+
+        NaviManoeuvre? last = null;
+        for (int i = 0; i < manoeuvres.Count; i++)
+        {
+            var m = manoeuvres[i];
+            if (m.Kind is not (ManoeuvreKind.Turn or ManoeuvreKind.Enter) || !m.Surface) continue;
+            if (m.Kind == ManoeuvreKind.Turn && last != null && m.Distance - last.Distance < SameCornerMeters && MathF.Sign(m.Angle) == MathF.Sign(last.Angle))
+            {
+                manoeuvres.RemoveAt(i--);
+                continue;
+            }
+
+            last = m;
+        }
     }
 
     private static void AddMerge(RoadGraph graph, NaviAnnotations? notes, List<NaviManoeuvre> manoeuvres, int x, int y, float along, Vector3 at)
@@ -474,7 +696,7 @@ public static class NaviGuidance
             var m = manoeuvres[i];
             switch (m.Kind)
             {
-                case ManoeuvreKind.Fork or ManoeuvreKind.Exit or ManoeuvreKind.Pa or ManoeuvreKind.Enter when m.Side != ManoeuvreSide.Keep:
+                case ManoeuvreKind.Fork or ManoeuvreKind.Exit or ManoeuvreKind.Pa or ManoeuvreKind.Enter or ManoeuvreKind.Turn when m.Side != ManoeuvreSide.Keep:
                     lastTurn = m.Distance;
                     break;
                 case ManoeuvreKind.MergeCaution:
