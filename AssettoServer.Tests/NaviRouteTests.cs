@@ -107,6 +107,36 @@ public class NaviRouteTests
     }
 
     [Test]
+    public void RouteStartingAtTheEndOfItsFirstEdge_HasTheNextEdgeAtItsStart()
+    {
+        // The car stands exactly where the first edge ends: the line has one vertex of that edge. The next edge starts
+        // there (the same vertex) or a sideways step away, never at its own far end
+        int sameVertex = 0;
+        TestRoad[] roads = [NaviRoads.Fork(), NaviRoads.ForkOfThree(), NaviRoads.Exit(true), NaviRoads.OnRamp(), NaviRoads.OnRamp(true), NaviRoads.LaneDrop(true), NaviRoads.Rings(), NaviRoads.RingWithAShortCut()];
+        foreach (var road in roads)
+        {
+            var g = road.Graph();
+            for (int x = 0; x < g.EdgeCount; x++)
+            {
+                foreach (int y in g.Out(x))
+                {
+                    if (y == x || g.EdgeLength[y] < 20) continue;
+                    var from = new RoadSnap(-1, x, g.EdgeLength[x], 0);
+                    var to = new RoadSnap(-1, y, g.EdgeLength[y], 0);
+                    var route = NaviGuidance.Build(g, new RoutePath([x, y], from, to, 0), g.EdgeLine[y][^1]);
+
+                    float step = Vector3.Distance(g.EdgeLine[x][^1], g.EdgeLine[y][0]);
+                    if (step < 0.01f) sameVertex++;
+                    Assert.That(route.EdgeDistance[1], Is.EqualTo(step).Within(0.5f), $"edge {x} to {y}\n{NaviGraphTests.Describe(g)}");
+                    Assert.That(route.Length, Is.EqualTo(g.EdgeLength[y]).Within(step + 2));
+                }
+            }
+        }
+
+        Assert.That(sameVertex, Is.GreaterThan(0), "some edges of the test roads start at the last vertex of the edge before");
+    }
+
+    [Test]
     public void ExitThatEnds_IsAnExitAndPassingItIsNothing()
     {
         var g = NaviRoads.Exit().Graph();

@@ -171,17 +171,23 @@ public static class NaviGuidance
             piece.Clear();
             Polyline.AppendBetween(piece, graph.EdgeLine[edge], graph.EdgeLineDistance[edge], from, to);
 
+            // The edge starts at the last vertex of the line (the same place: its own first vertex is left out)
+            bool shared = false;
             if (k > 0)
             {
                 float gap = Vector3.Distance(line[^1], piece[0]);
                 // The centre of two lanes and of the three after them are a step apart: the line goes straight to the
                 // start of the next edge instead of to the end of this one and sideways
                 if (gap < JointMeters && line.Count - joint[k - 1] >= 2) line.RemoveAt(line.Count - 1);
-                else if (gap < 0.01f) piece.RemoveAt(0);
+                else if (gap < 0.01f)
+                {
+                    piece.RemoveAt(0);
+                    shared = true;
+                }
             }
 
             // The vertex where the edge starts: its first, or the last of the line when that is the same place
-            joint[k] = Math.Max(0, piece.Count > 0 ? line.Count : line.Count - 1);
+            joint[k] = shared || piece.Count == 0 ? Math.Max(0, line.Count - 1) : line.Count;
             line.AddRange(piece);
         }
 
