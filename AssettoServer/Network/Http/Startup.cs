@@ -84,6 +84,9 @@ public class Startup
         builder.RegisterType<DrivingHud>().AsSelf().SingleInstance();
         builder.RegisterType<DrivingService>().AsSelf().As<IHostedService>().SingleInstance();
         builder.RegisterType<PoliceService>().AsSelf().As<IHostedService>().SingleInstance();
+        builder.RegisterType<ClosureHud>().AsSelf().SingleInstance();
+        builder.RegisterType<ClosureService>().AsSelf().As<IHostedService>().SingleInstance();
+        builder.RegisterType<CourtesyService>().AsSelf().As<IHostedService>().SingleInstance();
         builder.RegisterType<RankingUploader>().AsSelf().As<IHostedService>().SingleInstance();
         builder.RegisterType<OnlineWallet>().AsSelf().SingleInstance();
         builder.RegisterType<OnlineLobby>().AsSelf().As<IHostedService>().SingleInstance();

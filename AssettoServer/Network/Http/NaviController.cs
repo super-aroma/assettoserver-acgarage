@@ -1,9 +1,17 @@
 using System;
 using System.Globalization;
 using System.Numerics;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading.Tasks;
 using AssettoServer.Network.Http.Authentication;
+using AssettoServer.Network.Tcp;
+using AssettoServer.Server;
+using AssettoServer.Server.Configuration;
 using AssettoServer.Server.Navi;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Mvc;
 
 namespace AssettoServer.Network.Http;
@@ -182,6 +190,148 @@ public class NaviController : ControllerBase
     {
         if (!_navi.Enabled || _navi.Voice is not { } voice || (string.IsNullOrEmpty(v) ? voice.Pack : voice.Find(v)) is not { } found) return NotFound();
         return GetSentence(found.Id, $"{c}.{found.Format}", r);
+    }
+
+    /// <summary>How long a new listener waits for the first audio before the game gets an error</summary>
+    private static readonly TimeSpan RadioFirstAudio = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// An HLS station as one continuous stream (<see cref="NaviRadioRelay"/>), for the players only: the media player
+    /// can't send headers, so the player's car id and key come in the path (radio/&lt;car id&gt;/&lt;key&gt;/...) or in
+    /// the query (car=&lt;car id&gt;&amp;key=&lt;key&gt;) instead of X-Car-Id and X-Api-Key. &lt;relay id&gt;.aac is the
+    /// station's AAC as ADTS, .mp3 MP3 made by ffmpeg (without an extension f=aac or f=mp3, else the server's default);
+    /// url.aac?u=&lt;address&gt; a player's own station when the owner allows it (RadioRelay: Any). Refusals: 401 without
+    /// a player's key, 403 for addresses the relay doesn't fetch (deny list, private addresses, encryption), 415 for
+    /// audio it can't hand on, 429 for a player who asks for addresses too often, 503 when the relay fetches as many
+    /// stations as it may, 502 when the station fails.
+    /// </summary>
+    [HttpGet("radio/{file}")]
+    [HttpHead("radio/{file}")]
+    public async Task<IActionResult> GetRadio(string file, string? f = null, string? u = null, string? car = null, string? key = null)
+    {
+        var relay = _navi.Radio;
+        if (!_navi.Enabled || relay.Mode == NaviRadioRelayMode.Off) return NotFound();
+        if (RadioPlayer(car, key) is not { } player) return Unauthorized();
+
+        string name = file;
+        NaviRadioRelayFormat? format = null;
+        int dot = file.LastIndexOf('.');
+        if (dot >= 0)
+        {
+            name = file[..dot];
+            format = RadioFormat(file[(dot + 1)..]);
+            if (format == null) return NotFound();
+        }
+        else if (f != null)
+        {
+            format = RadioFormat(f);
+            if (format == null) return BadRequest();
+        }
+
+        NaviRadioSource source;
+        try
+        {
+            if (name == "url")
+            {
+                // The server fetches what the players enter: not too often
+                if (!relay.PlayerLimiter.TryAcquire(player.SessionId, Environment.TickCount64, out long retryAfter))
+                {
+                    Response.Headers.RetryAfter = ((retryAfter + 999) / 1000).ToString(CultureInfo.InvariantCulture);
+                    return StatusCode(429);
+                }
+
+                source = relay.PlayerSource(u);
+            }
+            else if (int.TryParse(name, NumberStyles.None, CultureInfo.InvariantCulture, out int id) && relay.OwnerSource(id) is { } owner) source = owner;
+            else return NotFound();
+        }
+        catch (NaviRadioException ex)
+        {
+            relay.LogRefusal(name == "url" && Uri.TryCreate(u, UriKind.Absolute, out var address) ? $"a player's station ({address.IdnHost})" : "a player's station", ex);
+            return StatusCode(ex.Status, ex.Message);
+        }
+
+        var wanted = format ?? relay.DefaultFormat;
+        if (HttpMethods.IsHead(Request.Method))
+        {
+            Response.ContentType = wanted == NaviRadioRelayFormat.Mp3 ? "audio/mpeg" : "audio/aac";
+            return Ok();
+        }
+
+        NaviRadioListener listener;
+        try
+        {
+            listener = relay.Join(player.SessionId, source, wanted);
+        }
+        catch (NaviRadioException ex)
+        {
+            return StatusCode(ex.Status, ex.Message);
+        }
+
+        using (listener)
+        {
+            var aborted = HttpContext.RequestAborted;
+            NaviRadioChunk? chunk;
+            try
+            {
+                chunk = await listener.NextAsync(RadioFirstAudio, aborted);
+            }
+            catch (NaviRadioException ex)
+            {
+                return StatusCode(ex.Status, ex.Message);
+            }
+            catch (OperationCanceledException)
+            {
+                return new EmptyResult();
+            }
+
+            if (chunk == null) return StatusCode(502, "the station ended");
+
+            // A continuous stream as the stations send theirs: no length, no caching
+            Response.StatusCode = 200;
+            Response.ContentType = chunk.Codec == NaviRadioCodec.Mpeg ? "audio/mpeg" : "audio/aac";
+            Response.Headers.CacheControl = "no-cache, no-store";
+            Response.Headers.XContentTypeOptions = "nosniff";
+            HttpContext.Features.Get<IHttpResponseBodyFeature>()?.DisableBuffering();
+            try
+            {
+                for (; chunk != null; chunk = await listener.NextAsync(null, aborted))
+                {
+                    await Response.Body.WriteAsync(chunk.Data, aborted);
+                    await Response.Body.FlushAsync(aborted);
+                }
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or NaviRadioException or System.IO.IOException)
+            {
+                // The game went away, or the station failed after the stream began: the stream just ends
+            }
+
+            return new EmptyResult();
+        }
+    }
+
+    /// <summary>The same with the player's car id and key in the path: radio/&lt;car id&gt;/&lt;key&gt;/&lt;relay id&gt;.aac</summary>
+    [HttpGet("radio/{car}/{key}/{file}")]
+    [HttpHead("radio/{car}/{key}/{file}")]
+    public Task<IActionResult> GetRadioOfPlayer(string car, string key, string file, string? f = null, string? u = null) => GetRadio(file, f, u, car, key);
+
+    private static NaviRadioRelayFormat? RadioFormat(string text) => text.ToLowerInvariant() switch
+    {
+        "aac" or "adts" => NaviRadioRelayFormat.Aac,
+        "mp3" => NaviRadioRelayFormat.Mp3,
+        _ => null
+    };
+
+    /// <summary>The connected player whose key comes with the request (headers as for the route, or the query)</summary>
+    private ACTcpClient? RadioPlayer(string? car, string? key)
+    {
+        string? carText = Request.Headers.TryGetValue("X-Car-Id", out var carHeader) ? carHeader.ToString() : car;
+        string? keyText = Request.Headers.TryGetValue("X-Api-Key", out var keyHeader) ? keyHeader.ToString() : key;
+        if (string.IsNullOrEmpty(keyText) || !int.TryParse(carText, NumberStyles.None, CultureInfo.InvariantCulture, out int carId)) return null;
+        if (HttpContext.RequestServices.GetService(typeof(EntryCarManager)) is not EntryCarManager cars || carId >= cars.EntryCars.Length) return null;
+        var client = cars.EntryCars[carId].Client;
+        if (client?.ApiKey is not { Length: > 0 } expected) return null;
+        return CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(expected), Encoding.UTF8.GetBytes(keyText)) ? client : null;
     }
 
     /// <summary>"a,b.mp3": the clip ids of a file name with the pack's extension, null for anything else</summary>

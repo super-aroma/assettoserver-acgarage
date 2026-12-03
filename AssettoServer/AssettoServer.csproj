@@ -151,6 +151,8 @@
         <EmbeddedResource Include="Server\Lua\assettoserver.lua" />
         <None Remove="Server\Driving\acg_driving.lua" />
         <EmbeddedResource Include="Server\Driving\acg_driving.lua" />
+        <None Remove="Server\Driving\acg_closures.lua" />
+        <EmbeddedResource Include="Server\Driving\acg_closures.lua" />
         <None Remove="Server\Navi\acg_navi.lua" />
         <EmbeddedResource Include="Server\Navi\acg_navi.lua" />
         <None Remove="Assets\logo_42.png" />

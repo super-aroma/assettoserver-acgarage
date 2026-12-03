@@ -44,12 +44,20 @@ internal sealed class PoliceSimulation : IDisposable
     public PoliceParams Police => Configuration.Extra.Driving.Police;
     public AiSpline Spline { get; }
     public PoliceService PoliceService { get; }
+    public ClosureService Closures { get; }
+    public CourtesyService Courtesy { get; }
     public DrivingService Driving { get; }
     public List<AiState> Ai { get; } = new();
     public List<PolicePlayer> Players { get; } = new();
     public long Now => _session.ServerTimeMilliseconds;
+    /// <summary>Lane closures and thank-you hazards take part in the run (off: the police tests stay as they were)</summary>
+    public bool RunClosures { get; set; }
+    public bool RunCourtesy { get; set; }
 
-    public PoliceSimulation(int lanes = 3, Action<ACExtraConfiguration>? configure = null, float lengthMeters = 6000)
+    /// <param name="curveFromMeters">The road bends from there on with <paramref name="curveRadius"/> (to the right, towards the higher lanes); 0 = straight</param>
+    /// <param name="lastLaneFromMeters">The last lane begins there (a lane added on the right), 0 = everywhere</param>
+    public PoliceSimulation(int lanes = 3, Action<ACExtraConfiguration>? configure = null, float lengthMeters = 6000, float curveFromMeters = 0, float curveRadius = 0,
+        float lastLaneFromMeters = 0)
     {
         var extra = new ACExtraConfiguration();
         var ai = extra.AiParams;
@@ -91,7 +99,7 @@ internal sealed class PoliceSimulation : IDisposable
 
         _pointsPerLane = (int)(lengthMeters / PointSpacingMeters) + 1;
         _splinePath = Path.Combine(Path.GetTempPath(), $"acg_police_sim_{Guid.NewGuid():N}.aic1");
-        new AiSplineWriter().ToFile(BuildRoad(lanes, _pointsPerLane, ai.LaneWidthMeters), _splinePath);
+        new AiSplineWriter().ToFile(BuildRoad(lanes, _pointsPerLane, ai.LaneWidthMeters, curveFromMeters, curveRadius, lastLaneFromMeters), _splinePath);
         Spline = new AiSpline(_splinePath);
 
         _merges = new AiMerges(Configuration, Spline);
@@ -99,27 +107,41 @@ internal sealed class PoliceSimulation : IDisposable
         _trace = new AiTrace(Configuration, _session, _manager, Spline, _merges);
         Driving = new DrivingService(Configuration, _manager, _session, [Spline], new DrivingHud(Configuration, null!, null!, null!));
         PoliceService = new PoliceService(Configuration, _manager, _session, [Spline], Driving);
+        Closures = new ClosureService(Configuration, _manager, _session, [Spline], [_merges], Driving);
+        Courtesy = new CourtesyService(Configuration, _manager, _session, [Spline], Driving);
     }
 
-    private static MutableAiSpline BuildRoad(int lanes, int pointsPerLane, float laneWidth)
+    private static MutableAiSpline BuildRoad(int lanes, int pointsPerLane, float laneWidth, float curveFrom, float curveRadius, float lastLaneFrom)
     {
+        // Along the road at s (m), lateral z: straight along +X, then (curveRadius > 0) an arc bending towards +z
+        Vector3 At(float along, float z)
+        {
+            if (curveRadius <= 0 || along <= curveFrom) return new Vector3(along, 0, z);
+            float angle = (along - curveFrom) / curveRadius;
+            var centre = new Vector3(curveFrom + curveRadius * MathF.Sin(angle), 0, curveRadius - curveRadius * MathF.Cos(angle));
+            return centre + new Vector3(-MathF.Sin(angle), 0, MathF.Cos(angle)) * z;
+        }
+
         var splines = new Dictionary<string, FastLane>();
         int id = 0;
         for (int lane = 0; lane < lanes; lane++)
         {
-            var points = new SplinePoint[pointsPerLane];
-            for (int i = 0; i < pointsPerLane; i++)
+            int first = lane == lanes - 1 && lastLaneFrom > 0 ? (int)(lastLaneFrom / PointSpacingMeters) : 0;
+            int count = pointsPerLane - first;
+            var points = new SplinePoint[count];
+            for (int i = 0; i < count; i++)
             {
+                float along = (first + i) * PointSpacingMeters;
                 points[i] = new SplinePoint
                 {
                     Id = id + i,
-                    Position = new Vector3(i * PointSpacingMeters, 0, lane * laneWidth),
-                    Radius = 100_000,
-                    Length = i < pointsPerLane - 1 ? PointSpacingMeters : 1,
+                    Position = At(along, lane * laneWidth),
+                    Radius = curveRadius > 0 && along > curveFrom ? curveRadius : 100_000,
+                    Length = i < count - 1 ? Vector3.Distance(At(along, lane * laneWidth), At(along + PointSpacingMeters, lane * laneWidth)) : 1,
                     JunctionStartId = -1,
                     JunctionEndId = -1,
                     PreviousId = i > 0 ? id + i - 1 : -1,
-                    NextId = i < pointsPerLane - 1 ? id + i + 1 : -1,
+                    NextId = i < count - 1 ? id + i + 1 : -1,
                     LeftId = -1,
                     RightId = -1,
                     LanesId = -1
@@ -127,7 +149,7 @@ internal sealed class PoliceSimulation : IDisposable
             }
 
             splines.Add($"fast_lane{lane}.ai", new FastLane { Name = $"lane{lane}", Points = points });
-            id += pointsPerLane;
+            id += count;
         }
 
         return new MutableAiSpline(splines, laneWidth);
@@ -144,12 +166,36 @@ internal sealed class PoliceSimulation : IDisposable
 
     public int PointAt(int lane, float x) => lane * _pointsPerLane + Math.Clamp((int)MathF.Round(x / PointSpacingMeters), 0, _pointsPerLane - 2);
 
+    /// <summary>A slot of this type with AI states that aren't on the road (a lane closure may take them); the first one</summary>
+    public AiState AddIdleAi(AiDriverType type, int states = 1)
+    {
+        var created = new List<AiState>();
+        var car = new EntryCar(type == AiDriverType.Work ? "work_car" : "traffic_car", null, (byte)_cars.Count,
+            c =>
+            {
+                var state = new AiState(c, _session, _weather, Configuration, _manager, Spline, _trace, _playerLanes, _merges, PoliceService, Closures);
+                created.Add(state);
+                return state;
+            },
+            _session, Configuration, _manager, Spline)
+        {
+            AiControlled = true,
+            AiMode = AiMode.Fixed,
+            DriverTypes = [type]
+        };
+        car.SetAiOverbooking(states);
+        _cars.Add(car);
+        SetEntryCars();
+        Ai.AddRange(created);
+        return created[0];
+    }
+
     /// <summary>An AI car (one state in its own slot) of this type at <paramref name="x"/> in a lane, at its desired speed</summary>
     public AiState AddAi(int lane, float x, AiDriverType type)
     {
         AiState? state = null;
         var car = new EntryCar(type == AiDriverType.Police ? "police_car" : "traffic_car", null, (byte)_cars.Count,
-            c => state = new AiState(c, _session, _weather, Configuration, _manager, Spline, _trace, _playerLanes, _merges, PoliceService),
+            c => state = new AiState(c, _session, _weather, Configuration, _manager, Spline, _trace, _playerLanes, _merges, PoliceService, Closures),
             _session, Configuration, _manager, Spline)
         {
             AiControlled = true,
@@ -205,6 +251,8 @@ internal sealed class PoliceSimulation : IDisposable
                 _playerLanes.Update(Now);
                 foreach (var state in Ai) state.DetectObstacles();
                 PoliceService.Update(Now);
+                if (RunClosures) Closures.Update(Now);
+                if (RunCourtesy) Courtesy.Update(Now);
                 foreach (var player in Players) player.Receive(this);
                 if (until?.Invoke() == true) return;
             }
@@ -235,6 +283,8 @@ internal sealed class PolicePlayer
     public float DesiredSpeed { get; set; }
     public float TargetZ { get; set; }
     public float BrakeMs2 { get; set; } = 6;
+    /// <summary>The hazards are on (sent with the position updates, CarStatusFlags.HazardsOn)</summary>
+    public bool Hazards { get; set; }
     public bool Complies { get; set; } = true;
     public float ReactionSeconds { get; set; } = 1;
     /// <summary>Where the player pulls over to (m, z of the road)</summary>
@@ -296,5 +346,6 @@ internal sealed class PolicePlayer
         position.X += Speed * dt;
         Car.Status.Position = position;
         Car.Status.Velocity = new Vector3(Speed, 0, 0);
+        Car.Status.StatusFlag = Hazards ? CarStatusFlags.HazardsOn : 0;
     }
 }

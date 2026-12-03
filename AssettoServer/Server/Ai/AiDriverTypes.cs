@@ -14,7 +14,12 @@ public enum AiDriverType
     Sunday,
     Jerk,
     /// <summary>Unmarked police car (Driving.Police, official servers only), never picked by share: tag its slots with police alone</summary>
-    Police
+    Police,
+    /// <summary>
+    /// Work vehicle of the roadworks (Driving.Closures, official servers only): a slot tag, tag its slots with work alone.
+    /// They drive as Normal traffic until a lane closure takes them
+    /// </summary>
+    Work
 }
 
 /// <summary>Pure helpers for driver types, kept apart from AiState for unit tests.</summary>
@@ -28,6 +33,7 @@ public static class AiDriverTypes
         AiDriverType.Sunday => "sunday",
         AiDriverType.Jerk => "jerk",
         AiDriverType.Police => "police",
+        AiDriverType.Work => "work",
         _ => "normal"
     };
 
@@ -47,6 +53,7 @@ public static class AiDriverTypes
                 "sunday" => AiDriverType.Sunday,
                 "jerk" => AiDriverType.Jerk,
                 "police" => AiDriverType.Police,
+                "work" => AiDriverType.Work,
                 _ => null
             };
             if (type is { } t && !types.Contains(t)) types.Add(t);
@@ -77,9 +84,12 @@ public static class AiDriverTypes
         return allowed[^1];
     }
 
-    /// <summary>Police only where it stops players (official servers, Driving.Police): elsewhere a police slot is Normal traffic</summary>
+    /// <summary>
+    /// Police only where it stops players (official servers, Driving.Police): elsewhere a police slot is Normal traffic.
+    /// A work vehicle is Normal traffic (a lane closure takes it, ClosureService)
+    /// </summary>
     public static AiDriverType Effective(AiDriverType type, bool policeEnabled) =>
-        type == AiDriverType.Police && !policeEnabled ? AiDriverType.Normal : type;
+        (type == AiDriverType.Police && !policeEnabled) || type == AiDriverType.Work ? AiDriverType.Normal : type;
 
     /// <summary>
     /// Desired speed while a car behind presses (m/s): rises by <paramref name="kphPerSecond"/> from

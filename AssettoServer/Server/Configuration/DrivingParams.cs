@@ -57,6 +57,8 @@ public class DrivingParams
         new() { Id = "S", Price = 1_000_000 }
     ];
     public PoliceParams Police { get; set; } = new();
+    public CourtesyParams Courtesy { get; set; } = new();
+    public ClosureParams Closures { get; set; } = new();
     public RankingParams Ranking { get; set; } = new();
     public OnlineParams Online { get; set; } = new();
 }
@@ -106,7 +108,7 @@ public class OnlineParams
 public class TierParams
 {
     public string Id { get; set; } = "";
-    [YamlMember(Description = "Price in yen")]
+    [YamlMember(Description = "Price in Cr (credits)")]
     public long Price { get; set; }
 }
 
@@ -145,7 +147,7 @@ public class PoliceParams
     public float EscapeSeconds { get; set; } = 10;
     [YamlMember(Description = "Driving off faster than this (km/h) before the ticket: escaped")]
     public float DriveOffKph { get; set; } = 20;
-    [YamlMember(Description = "Ticket: points and fine (yen), plus the per 10 km/h amounts above SpeedCapKph")]
+    [YamlMember(Description = "Ticket: points and fine (Cr), plus the per 10 km/h amounts above SpeedCapKph")]
     public int TicketPoints { get; set; } = 20;
     public int TicketPointsPer10Kph { get; set; } = 5;
     public int TicketFine { get; set; } = 15000;
@@ -180,4 +182,75 @@ public class PoliceParams
     public float SuspendMinutes { get; set; } = 15;
     [YamlMember(Description = "Hitting a police car (AI or player): points taken instead of the usual contact points")]
     public int RamPolicePoints { get; set; } = 50;
+}
+
+/// <summary>Thank-you hazards: a player flashing the hazards after being let in, or after a car made way, earns points</summary>
+[UsedImplicitly(ImplicitUseKindFlags.Assign, ImplicitUseTargetFlags.WithMembers)]
+public class CourtesyParams
+{
+    [YamlMember(Description = "Thank-you hazards (official servers only): the hazards on for HazardMinSeconds to HazardMaxSeconds, switched on within HazardWithinSeconds after being let in (a lane change in front of a car up to LetInBehindMeters behind in the new lane that didn't have to brake harder than CutInBrakingMs2) or after passing a car that left the lane ahead (within MadeWayAheadMeters, passed within MadeWayPassSeconds)")]
+    public bool Enabled { get; set; } = true;
+    public float LetInBehindMeters { get; set; } = 40;
+    [YamlMember(Description = "The car behind braking harder than this (m/s^2) within CutInWatchSeconds after the lane change: a cut-in, no thanks")]
+    public float CutInBrakingMs2 { get; set; } = 4;
+    public float CutInWatchSeconds { get; set; } = 3;
+    public float MadeWayAheadMeters { get; set; } = 80;
+    public float MadeWayPassSeconds { get; set; } = 30;
+    public float HazardMinSeconds { get; set; } = 1;
+    public float HazardMaxSeconds { get; set; } = 4;
+    public float HazardWithinSeconds { get; set; } = 6;
+    [YamlMember(Description = "Thanking a player: the one thanking gets ThankerPoints, the other ThankedPoints and ThankedMoney (Cr). Thanking an AI car: ThankerPoints")]
+    public int ThankerPoints { get; set; } = 1;
+    public int ThankedPoints { get; set; } = 2;
+    public int ThankedMoney { get; set; } = 200;
+    [YamlMember(Description = "An AI car let in by a player flashes its hazards twice, the player gets AiThanksPoints (not Jerk drivers, police or lane closure cars)")]
+    public bool AiThanks { get; set; } = true;
+    public int AiThanksPoints { get; set; } = 1;
+    [YamlMember(Description = "Limits: the same two cars once per SamePairMinutes; at most MaxPerHour thanks given and MaxPerHour received per player and hour; not below MinSpeedKph; not after a contact between the two in the last NoContactSeconds")]
+    public float SamePairMinutes { get; set; } = 3;
+    public int MaxPerHour { get; set; } = 10;
+    public float MinSpeedKph { get; set; } = 30;
+    public float NoContactSeconds { get; set; } = 10;
+}
+
+/// <summary>Lane closures: a broken-down car or roadworks block one lane of a road with two or more lanes for a while</summary>
+[UsedImplicitly(ImplicitUseKindFlags.Assign, ImplicitUseTargetFlags.WithMembers)]
+public class ClosureParams
+{
+    [YamlMember(Description = "Lane closures (official servers only, needs AI traffic with FollowingModel Acc and LaneChanges): a lane of a nearly straight road with two or more lanes is blocked by a broken-down car or by roadworks; AI traffic moves out of it and slows down to pass")]
+    public bool Enabled { get; set; } = true;
+    [YamlMember(Description = "Broken-down cars: an ordinary traffic car turns on its hazards, slows down and stops, for BreakdownMinMinutes to BreakdownMaxMinutes")]
+    public bool Breakdowns { get; set; } = true;
+    public float BreakdownMinMinutes { get; set; } = 3;
+    public float BreakdownMaxMinutes { get; set; } = 6;
+    [YamlMember(Description = "Roadworks: 1 or 2 work vehicles (AI slots with AI_DRIVER_TYPES=work, without them no roadworks) stop in the lane, with cones and an arrow board, for RoadworksMinMinutes to RoadworksMaxMinutes")]
+    public bool Roadworks { get; set; } = true;
+    public float RoadworksMinMinutes { get; set; } = 10;
+    public float RoadworksMaxMinutes { get; set; } = 20;
+    [YamlMember(Description = "Cones and the arrow board drawn by a CSP script (acg_closures.lua, visual only, needs EnableClientMessages)")]
+    public bool Cones { get; set; } = true;
+    [YamlMember(Description = "A new closure every IntervalMinMinutes to IntervalMaxMinutes, at most MaxClosures at a time: one per KmPerClosure of road")]
+    public float IntervalMinMinutes { get; set; } = 5;
+    public float IntervalMaxMinutes { get; set; } = 10;
+    public int MaxClosures { get; set; } = 3;
+    public float KmPerClosure { get; set; } = 10;
+    [YamlMember(Description = "Places: at least MinSpacingMeters from another closure, AwayFromJunctionsMeters from merges, branches and changes of the lane count, every point within AwayFromJunctionsMeters with a radius of at least MinRadiusMeters")]
+    public float MinSpacingMeters { get; set; } = 2000;
+    public float AwayFromJunctionsMeters { get; set; } = 300;
+    public float MinRadiusMeters { get; set; } = 1500;
+    [YamlMember(Description = "Starts only without a player within StartAwayMeters driving in that direction; ends only without a player within EndAwayMeters, waiting at most EndMaxWaitMinutes")]
+    public float StartAwayMeters { get; set; } = 600;
+    public float EndAwayMeters { get; set; } = 200;
+    public float EndMaxWaitMinutes { get; set; } = 5;
+    [YamlMember(Description = "AI traffic leaves the closed lane from MergeBeforeMeters before it, and passes at PassMinKph to PassMaxKph (each driver its own speed)")]
+    public float MergeBeforeMeters { get; set; } = 300;
+    public float PassMinKph { get; set; } = 60;
+    public float PassMaxKph { get; set; } = 80;
+    [YamlMember(Description = "Players get a notice NoticeMeters before a closure ahead")]
+    public float NoticeMeters { get; set; } = 500;
+    [YamlMember(Description = "Passing a closure at PassBonusMaxKph or slower without a contact: PassBonusPoints")]
+    public float PassBonusMaxKph { get; set; } = 80;
+    public int PassBonusPoints { get; set; } = 3;
+    [YamlMember(Description = "A broken-down car next to the shoulder moves this far towards it once stopped (m), still blocking the lane")]
+    public float ShoulderMeters { get; set; } = 1.0f;
 }

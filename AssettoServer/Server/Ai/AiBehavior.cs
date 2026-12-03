@@ -271,7 +271,8 @@ public class AiBehavior : CriticalBackgroundService, IAssettoServerAutostart
 
         foreach (var dist in _aiMinDistanceToPlayer)
         {
-            // A police car in a stop stays until the stop ends: a player outrunning it must not end the stop by recycling
+            // A police car in a stop stays until the stop ends: a player outrunning it must not end the stop by recycling.
+            // The cars of a lane closure stay until they drive off (they stand far from the players on purpose)
             if (dist.Value > _configuration.Extra.AiParams.PlayerRadiusSquared
                 && _sessionManager.ServerTimeMilliseconds > dist.Key.SpawnProtectionEnds
                 && !dist.Key.IsOnDuty)
@@ -345,7 +346,9 @@ public class AiBehavior : CriticalBackgroundService, IAssettoServerAutostart
                 if (targetAiState == platoonLeader || !targetAiState.CanSpawn(spawnPointId, previousAi, nextAi))
                     continue;
 
-                targetAiState.Teleport(spawnPointId, platoonHeadway);
+                // A lane closure may have taken it meanwhile (ClosureService)
+                if (!targetAiState.TrySpawn(spawnPointId, platoonHeadway))
+                    continue;
                 if (platoonLeader != null)
                     _trace.Event("spawn_platoon", targetAiState, $"\"lead\":{platoonLeader.TraceId},\"T\":{AiTrace.F(platoonHeadway ?? 0)}");
                 if (spawnShift != 0)

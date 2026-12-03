@@ -37,6 +37,9 @@ public sealed class PoliceService : BackgroundService
     private const int HudRadioRepeatMilliseconds = 2000;
     // The radio lists flagged players up to this far away
     private const float RadioMeters = 1000;
+    // Debug log: where the AI police is, once a minute while players drive; a player above the cap near one, at most this often
+    private const int StatusLogMilliseconds = 60_000;
+    private const int NearLogMilliseconds = 10_000;
 
     private sealed class Pursuit
     {
@@ -89,6 +92,8 @@ public sealed class PoliceService : BackgroundService
     private readonly List<Pursuit> _pursuits = new();
     private readonly Dictionary<EntryCar, (long At, string Key)> _radioSent = new();
     private long _radioAt;
+    private long _statusAt;
+    private readonly Dictionary<EntryCar, long> _nearLoggedAt = new();
 
     public PoliceService(ACServerConfiguration configuration, EntryCarManager entryCarManager, SessionManager sessionManager, IEnumerable<AiSpline> splines, DrivingService driving)
     {
@@ -136,6 +141,7 @@ public sealed class PoliceService : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        LogStatus();
         if (!Enabled) return;
 
         while (!stoppingToken.IsCancellationRequested)
@@ -172,6 +178,7 @@ public sealed class PoliceService : BackgroundService
         }
         _police.RemoveAll(s => !s.Initialized || s.DriverType != AiDriverType.Police);
 
+        LogWhereThePoliceIs(now);
         UpdatePursuits(now);
         Detect(now);
         UpdatePolicePlayers(now);
@@ -359,6 +366,57 @@ public sealed class PoliceService : BackgroundService
             pursuit.SpeedKph, pursuit.PolicePlayer?.Client?.Name ?? $"AI {pursuit.PoliceAi?.EntryCar.SessionId}");
     }
 
+    /// <summary>At the start: what the police does on this server, and why when it can't stop anyone</summary>
+    private void LogStatus()
+    {
+        // Driving off: DrivingService already says why (not an official server, not confirmed)
+        if (!_driving.Enabled) return;
+        var aiParams = _configuration.Extra.AiParams;
+        bool driverTypes = _configuration.Extra.EnableAi && aiParams.DriverTypes.Enabled && aiParams.FollowingModel == AiFollowingModel.Acc && aiParams.LaneChanges.Enabled;
+        // The entry list's slots, not the cars' AiMode: without EnableAi every car is None, and the warning below says why
+        var aiModels = _configuration.EntryList.Cars.Take(_entryCarManager.EntryCars.Length)
+            .Where(e => e.AiMode != AiMode.None && AiDriverTypes.Parse(e.AiDriverTypes).Contains(AiDriverType.Police)).Select(e => e.Model).ToList();
+        int playerSlots = _entryCarManager.EntryCars.Count(c => c.IsPoliceSlot);
+        foreach (var (warning, line) in StatusLines(_params.Enabled, _params.SpeedCapKph, driverTypes, aiModels, playerSlots))
+        {
+            if (warning) Log.Warning("{Line}", line);
+            else Log.Information("{Line}", line);
+        }
+    }
+
+    /// <summary>The start's police lines (internal for the tests): true = a warning</summary>
+    internal static List<(bool Warning, string Line)> StatusLines(bool enabled, float capKph, bool driverTypes, IReadOnlyList<string> aiModels, int playerSlots)
+    {
+        if (!enabled) return [(false, "Police: off (Driving.Police.Enabled is false), the AI police slots drive as normal traffic")];
+        if (aiModels.Count == 0 && playerSlots == 0)
+            return [(true, "Police: on, but no slot is a police car (AI_DRIVER_TYPES=police or ACG_ROLE=police): nobody is stopped")];
+
+        var lines = new List<(bool, string)>();
+        string models = string.Join(", ", aiModels.GroupBy(m => m).Select(g => g.Count() > 1 ? $"{g.Key} x{g.Count()}" : g.Key));
+        lines.Add((false, $"Police: on, players above {capKph:F0} km/h are stopped; {aiModels.Count} AI police slots{(aiModels.Count > 0 ? $" ({models})" : "")}, {playerSlots} police player slots"));
+        if (aiModels.Count > 0 && !driverTypes)
+            lines.Add((true, "Police: AI driver types are off (they need EnableAi, AiParams.DriverTypes.Enabled, the Acc following model and lane changes): the AI police slots drive as normal traffic"));
+        return lines;
+    }
+
+    /// <summary>Debug, once a minute while players drive: how many AI police cars are on the road and how far the nearest is from each player</summary>
+    private void LogWhereThePoliceIs(long now)
+    {
+        if (now - _statusAt < StatusLogMilliseconds) return;
+        _statusAt = now;
+        var players = _entryCarManager.EntryCars.Where(c => !c.AiControlled && c.Client is { HasSentFirstUpdate: true }).ToList();
+        if (players.Count == 0) return;
+
+        var nearest = players.Take(8).Select(p =>
+        {
+            float best = float.MaxValue;
+            foreach (var police in _police) best = MathF.Min(best, Vector3.Distance(police.Status.Position, p.Status.Position));
+            string name = p.Client?.Name ?? $"#{p.SessionId}";
+            return best < float.MaxValue ? $"{name} {best:F0} m" : $"{name} -";
+        });
+        Log.Debug("Police: {Count} AI police cars on the road; nearest to {Players}", _police.Count, string.Join(", ", nearest));
+    }
+
     /// <summary>Claims the player and the police car for a pursuit, unless either is already in one (under the lock)</summary>
     private bool TryClaim(Pursuit pursuit)
     {
@@ -471,6 +529,13 @@ public sealed class PoliceService : BackgroundService
             }
 
             bool playerPoliceNear = _policePlayers.Any(p => p != car && Vector3.DistanceSquared(p.Status.Position, car.Status.Position) < radarSquared);
+            if (nearest != null && velocity.Length() * 3.6f > _params.SpeedCapKph
+                && (!_nearLoggedAt.TryGetValue(car, out long loggedAt) || now - loggedAt >= NearLogMilliseconds))
+            {
+                _nearLoggedAt[car] = now;
+                Log.Debug("Police: {Player} at {Speed:F0} km/h, {Distance:F0} m from AI police {Police}", client.Name ?? $"#{car.SessionId}",
+                    velocity.Length() * 3.6f, MathF.Sqrt(nearestSquared), nearest.EntryCar.SessionId);
+            }
 
             ref var watch = ref CollectionsMarshal.GetValueRefOrAddDefault(_watches, car, out _);
             if (!watch.Update(now, velocity.Length() * 3.6f, nearest != null || playerPoliceNear, _params)) continue;
@@ -505,6 +570,10 @@ public sealed class PoliceService : BackgroundService
         foreach (var car in _watches.Keys)
         {
             if (car.Client == null) _watches.Remove(car);
+        }
+        foreach (var car in _nearLoggedAt.Keys)
+        {
+            if (car.Client == null) _nearLoggedAt.Remove(car);
         }
 
         lock (_requestLock)

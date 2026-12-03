@@ -3,9 +3,11 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Numerics;
 using AssettoServer.Server.Ai.Splines;
 using AssettoServer.Server.Configuration;
+using AssettoServer.Server.GeoParams;
 using Serilog;
 
 namespace AssettoServer.Server.Navi;
@@ -19,7 +21,7 @@ public sealed record NaviPayload(byte[] Bytes, byte[] Gzip);
 /// forms, lays the track's annotation (names) on it if there is one, reads the landmark list and answers route
 /// requests. Without AI splines there is no graph: landmarks and settings are still answered.
 /// </summary>
-public sealed class NaviService
+public sealed class NaviService : IDisposable
 {
     /// <summary>The car's own lane: this near and within this height (double-deck roads), running the car's way</summary>
     public const float StartMeters = 25;
@@ -52,17 +54,25 @@ public sealed class NaviService
     /// <summary>The owner's setting as it holds here: no free teleport on an official server</summary>
     public NaviTeleportMode TeleportMode => Official && Params.Teleport == NaviTeleportMode.Free ? NaviTeleportMode.Landmarks : Params.Teleport;
     public NaviRateLimiter RouteLimiter { get; } = new(burst: 3, refillMilliseconds: 2000);
+    /// <summary>HLS stations through this server (<see cref="NaviParams.RadioRelay"/>)</summary>
+    public NaviRadioRelay Radio { get; internal set; }
 
-    public NaviService(ACServerConfiguration configuration, IEnumerable<AiSpline> splines, CSPServerExtraOptions extraOptions, EntryCarManager entryCarManager)
+    public NaviService(ACServerConfiguration configuration, IEnumerable<AiSpline> splines, CSPServerExtraOptions extraOptions, EntryCarManager entryCarManager,
+        GeoParamsManager geoParams)
         : this(configuration.Extra.Navi, Path.GetFileName(configuration.Server.Track), configuration.Extra.Driving.IsActive,
             configuration.Extra.Navi.Enabled ? BuildGraph(splines.FirstOrDefault(), configuration.Extra.AiParams.LaneWidthMeters) : null,
             configuration.Extra.Navi.Enabled ? LoadAnnotationFile(configuration) : null,
             configuration.Extra.Navi.Enabled ? LoadLandmarks(configuration, extraOptions) : [],
-            configuration.Extra.Navi.Enabled ? LoadVoice(configuration) : null)
+            configuration.Extra.Navi.Enabled ? LoadVoice(configuration) : null,
+            () => OwnAddresses(geoParams))
     {
         if (!Enabled) return;
 
-        entryCarManager.ClientDisconnected += (client, _) => RouteLimiter.Forget(client.SessionId);
+        entryCarManager.ClientDisconnected += (client, _) =>
+        {
+            RouteLimiter.Forget(client.SessionId);
+            Radio.Forget(client.SessionId);
+        };
         if (!configuration.Extra.EnableClientMessages) Log.Information("Navi: the in-game window needs EnableClientMessages; the map and routes are answered over HTTP all the same");
         if (GraphAnswer(false, false) is { } answer)
             Log.Information("Navi: the road map is an answer of {Bytes} bytes ({Gzip} with gzip), {Landmarks} landmarks", answer.Bytes.Length, answer.Gzip.Length, Landmarks.Count);
@@ -74,6 +84,7 @@ public sealed class NaviService
             Log.Information("Navi: no voice pack (navi/voice/<pack>/manifest.json), the guidance is shown but not spoken");
         if (Classes is { Intersections: > 0 } classes)
             Log.Information("Navi: {Intersections} intersections of surface streets ({Crossings} at-grade crossings, {Edges} street edges)", classes.Intersections, classes.Crossings, classes.SurfaceEdges);
+        LogRadioRelay();
         if (Annotations != null)
         {
             Log.Information("Navi: names from the annotation file: {Matched} matched, {Unmatched} not matched, {Ambiguous} ambiguous",
@@ -83,7 +94,8 @@ public sealed class NaviService
     }
 
     /// <summary>For tests and for the constructor above: everything already loaded</summary>
-    public NaviService(NaviParams parameters, string track, bool official, RoadGraph? graph, NaviAnnotationFile? names, List<NaviLandmark> landmarks, NaviVoice? voice = null)
+    public NaviService(NaviParams parameters, string track, bool official, RoadGraph? graph, NaviAnnotationFile? names, List<NaviLandmark> landmarks, NaviVoice? voice = null,
+        Func<IEnumerable<IPAddress>>? ownAddresses = null)
     {
         Params = parameters;
         Track = track;
@@ -91,6 +103,7 @@ public sealed class NaviService
         Graph = graph;
         Voice = voice;
         Landmarks = NaviLandmarks.Merge(names, landmarks);
+        Radio = new NaviRadioRelay(parameters, ownAddresses);
 
         if (graph != null)
         {
@@ -102,8 +115,29 @@ public sealed class NaviService
             _pieces = NaviJson.Graph(graph, track, notes, classes);
         }
 
-        _info = new Lazy<byte[]>(() => NaviJson.Info(Params, Track, Official, Graph, _pieces?.Hash, GraphAnswer(false, false)?.Bytes.Length ?? 0, Annotations, Landmarks, Voice, Classes));
+        _info = new Lazy<byte[]>(() => NaviJson.Info(Params, Track, Official, Graph, _pieces?.Hash, GraphAnswer(false, false)?.Bytes.Length ?? 0, Annotations, Landmarks, Voice, Classes, Radio));
     }
+
+    /// <summary>The relay never fetches from this machine: its interfaces' addresses and the public address the server found for itself</summary>
+    private static IEnumerable<IPAddress> OwnAddresses(GeoParamsManager geoParams)
+    {
+        foreach (var address in NaviRadioAddressPolicy.InterfaceAddresses()) yield return address;
+        if (IPAddress.TryParse(geoParams.GeoParams.Ip, out var own)) yield return own;
+    }
+
+    private void LogRadioRelay()
+    {
+        if (Radio.Mode == NaviRadioRelayMode.Off) return;
+        var relayed = Radio.OwnerStations.Where(s => s.Relayed).Select(s => s.Station.Name).ToList();
+        foreach (var station in Radio.OwnerStations.Where(s => !s.Relayed && (s.Station.Hls || NaviRadioRelay.LooksLikeHls(s.Station.Url))))
+            Log.Warning("Navi radio relay: station '{Name}' is HLS but its host is on the relay's deny list (RadioRelayDenyHosts): the players' games open it themselves", station.Station.Name);
+        if (Params.RadioRelayFormat == NaviRadioRelayFormat.Mp3 && !Radio.CanMp3)
+            Log.Warning("Navi radio relay: RadioRelayFormat is Mp3, but {Program} can't make MP3 (ffmpeg with libmp3lame): the relay hands on AAC", Radio.Program);
+        Log.Information("Navi radio relay: {Mode}, formats {Formats} (the script uses {Default}), {Count} HLS stations of this server{Names}", Radio.Mode,
+            string.Join(", ", Radio.Formats), NaviRadioRelay.FormatName(Radio.DefaultFormat), relayed.Count, relayed.Count > 0 ? ": " + string.Join(", ", relayed) : "");
+    }
+
+    public void Dispose() => Radio.Dispose();
 
     private static NaviAnnotations? Annotate(NaviAnnotationFile names, RoadGraph graph)
     {

@@ -117,9 +117,9 @@ local function fmtInt(n)
   return (n < 0 and '−' or '') .. out
 end
 
-local function fmtYen(n)
+local function fmtCr(n)
   n = tonumber(n) or 0
-  return (n < 0 and '−' or '') .. '¥' .. fmtInt(math.abs(n))
+  return (n < 0 and '−' or '') .. fmtInt(math.abs(n)) .. ' Cr'
 end
 local function fmtSigned(n) return (n > 0 and '+' or n < 0 and '−' or '±') .. fmtInt(math.abs(n)) end
 local function fmt1(km) return string.format('%.1f', math.max(0, km)) end
@@ -171,6 +171,12 @@ local T = {
     hint = function(m) return string.format('前方 %d m 以内の車に停止を求める', m) end,
     ownStop = '停止中', ownRequested = '停車を待っています', ownStopped = '停車しました。後ろに停めてください',
     stopCancelled = '停止の指示は取り消されました', stopCancelledSub = 'パトカーが向かえませんでした。反則はありません',
+    -- Thank-you hazards, lane closures
+    courtesy = 'サンキューハザード', courtesyTo = function(n) return n .. ' さんにお礼' end, courtesyToAi = 'AI 車両にお礼',
+    thanksFrom = function(n) return n .. ' さんからお礼' end, thanksFromAi = 'AI 車両からお礼', otherDriver = '相手のドライバー',
+    closureAhead = function(side) return 'この先 車線規制（' .. side .. '車線）' end,
+    closureKinds = { [1] = '故障車', [2] = '工事' }, closureIn = function(kind, m) return kind .. '・' .. m .. ' m 先' end,
+    closurePassed = '車線規制を安全に通過', closurePassedSub = function(kph) return kph .. ' km/h 以下・接触なし' end,
     -- Options
     optTitle = 'ACGarage HUD', optTooltip = '表示・サイズ・位置', optDisplay = '表示', optNotice = 'お知らせ',
     optShow = 'HUD を表示', optOn = 'オン', optOff = 'オフ', optKey = '切り替えキー',
@@ -228,6 +234,11 @@ local T = {
     hint = function(m) return string.format('Asks the car ahead within %d m to stop', m) end,
     ownStop = 'STOP', ownRequested = 'Waiting for the stop', ownStopped = 'Stopped. Stop behind it',
     stopCancelled = 'Stop cancelled', stopCancelledSub = 'The police car could not reach you. No ticket',
+    courtesy = 'Thank-you hazards', courtesyTo = function(n) return 'To ' .. n end, courtesyToAi = 'To an AI car',
+    thanksFrom = function(n) return 'Thanks from ' .. n end, thanksFromAi = 'Thanks from an AI car', otherDriver = 'the other driver',
+    closureAhead = function(side) return 'Lane closed ahead (' .. side .. ' lane)' end,
+    closureKinds = { [1] = 'Broken-down car', [2] = 'Roadworks' }, closureIn = function(kind, m) return kind .. ' in ' .. m .. ' m' end,
+    closurePassed = 'Passed the lane closure safely', closurePassedSub = function(kph) return kph .. ' km/h or less, no contact' end,
     optTitle = 'ACGarage HUD', optTooltip = 'Show, size and corner', optDisplay = 'Display', optNotice = 'Note',
     optShow = 'Show the HUD', optOn = 'On', optOff = 'Off', optKey = 'Key',
     optMode = 'Mode', modes = { full = 'Full', compact = 'Compact', notify = 'Toasts only' },
@@ -381,7 +392,8 @@ ac.OnlineEvent({
 end)
 
 -- How long a toast stays (s), and the losses (red): they go above gains and notices and are dropped last
-local TOAST_LIFE = { [1] = 4.5, [2] = 6, [3] = 6, [4] = 5, [5] = 6, [8] = 6, [9] = 4.5, [10] = 4.5, [11] = 4.5, [12] = 4.5, [13] = 6 }
+local TOAST_LIFE = { [1] = 4.5, [2] = 6, [3] = 6, [4] = 5, [5] = 6, [8] = 6, [9] = 4.5, [10] = 4.5, [11] = 4.5, [12] = 4.5, [13] = 6, [14] = 4.5,
+  [15] = 4.5, [16] = 6, [17] = 4.5 }
 local TOAST_LOSS = { [2] = true, [3] = true, [8] = true }
 
 -- Newest first; beyond toastMax the oldest gain or notice goes, the one just arriving included (a gain never
@@ -512,11 +524,11 @@ local function carOf(sessionId)
   return index, index and ac.getCar(index)
 end
 
-local function nameOf(sessionId)
+local function nameOf(sessionId, fallback)
   local index = carOf(sessionId)
   local name = index and ac.getDriverName and ac.getDriverName(index)
   if name and name ~= '' then return name end
-  return tr().someone
+  return fallback or tr().someone
 end
 
 -- Drawing helpers ------------------------------------------------------------------------------------------------------
@@ -732,12 +744,12 @@ local function drawStatus(x1, y1, w, a)
     groups = {
       { label = t.policeLabel, kind = 'duty', value = dutyText, color = dutyColor },
       { label = t.ticketsToday, value = tostring(st.ticketsToday), unit = '/ ' .. st.ticketsLimit },
-      { label = t.money, value = fmtYen(shown.money) },
+      { label = t.money, value = fmtCr(shown.money) },
     }
   else
     groups = {
       { label = t.points, value = fmtInt(math.floor(shown.points + 0.5)), unit = t.unit },
-      { label = t.money, value = fmtYen(shown.money) },
+      { label = t.money, value = fmtCr(shown.money) },
       { label = t.licenseLabel, kind = 'license', value = t.license[st.license] or '', license = st.license },
     }
   end
@@ -820,14 +832,14 @@ local function drawCompact(x1, y1, a, dry)
     x = x + px(3)
     put('/ ' .. st.ticketsLimit, 13.5, S.label, fNum('Medium'))
     sep()
-    put(fmtYen(shown.money), 18, S.text, fNum('SemiBold'))
+    put(fmtCr(shown.money), 18, S.text, fNum('SemiBold'))
   else
     sep()
     put(fmtInt(math.floor(shown.points + 0.5)), 18, S.text, fNum('SemiBold'))
     x = x + px(3)
     put(t.unit, 13.5, S.label, fNum('Medium'))
     sep()
-    put(fmtYen(shown.money), 18, S.text, fNum('SemiBold'))
+    put(fmtCr(shown.money), 18, S.text, fNum('SemiBold'))
     sep()
     dot(licenseColor(st.license))
     put(t.license[st.license] or '', 15, S.text, fText('SemiBold'))
@@ -865,7 +877,7 @@ local function toastContent(d)
   local k = d.kind
   if k == 1 then
     local km = string.format('%g', d.value / 10)
-    return S.blue, S.text, fmtSigned(d.points), t.unit, t.streak(km), t.streakSub(km), '+' .. fmtYen(d.money)
+    return S.blue, S.text, fmtSigned(d.points), t.unit, t.streak(km), t.streakSub(km), '+' .. fmtCr(d.money)
   elseif k == 2 then
     local shared = math.floor(d.flags / 4) % 2 == 1
     return S.red, S.text, fmtSigned(-d.points), t.unit, shared and t.contactShared or t.contact,
@@ -890,13 +902,27 @@ local function toastContent(d)
     return S.red, S.text, nil, t.tagPolice, t.targetStopped(nameOf(d.other)), t.targetStoppedSub
   elseif k == 11 then
     if d.points > 0 or d.money > 0 then
-      return S.blue, S.text, fmtSigned(d.points), t.unit, t.ticketDone(nameOf(d.other)), '', '+' .. fmtYen(d.money)
+      return S.blue, S.text, fmtSigned(d.points), t.unit, t.ticketDone(nameOf(d.other)), '', '+' .. fmtCr(d.money)
     end
     return S.yellow, S.onLight, nil, t.tagNotice, t.ticketDone(nameOf(d.other)), t.noReward
   elseif k == 12 then
     return S.yellow, S.onLight, nil, t.tagNotice, t.policeEscaped(nameOf(d.other)), ''
   elseif k == 13 then
     return S.yellow, S.onLight, nil, t.tagPolice, t.stopCancelled, t.stopCancelledSub
+  elseif k == 14 then
+    -- Thank-you hazards given: to a player (flag 1) or an AI car
+    local to = d.flags % 2 == 1 and t.courtesyTo(nameOf(d.other, t.otherDriver)) or t.courtesyToAi
+    return S.blue, S.text, fmtSigned(d.points), t.unit, t.courtesy, to
+  elseif k == 15 then
+    -- Thanked by a player (flag 1, with Cr) or by an AI car
+    local from = d.flags % 2 == 1 and t.thanksFrom(nameOf(d.other, t.otherDriver)) or t.thanksFromAi
+    return S.blue, S.text, fmtSigned(d.points), t.unit, from, t.courtesy, d.money > 0 and '+' .. fmtCr(d.money) or nil
+  elseif k == 16 then
+    -- A lane closure ahead: the closed lane (flag 8: right), what (rank) and how far (value, m)
+    local side = math.floor(d.flags / 8) % 2 == 1 and t.side.right or t.side.left
+    return S.yellow, S.onLight, nil, t.tagNotice, t.closureAhead(side), t.closureIn(t.closureKinds[d.rank] or t.closureKinds[1], d.value)
+  elseif k == 17 then
+    return S.blue, S.text, fmtSigned(d.points), t.unit, t.closurePassed, d.speed > 0 and t.closurePassedSub(d.speed) or ''
   end
   return nil
 end
@@ -999,7 +1025,7 @@ local function drawStop(x1, y1, w, a)
   hline(L, R, y1 + px(204), S.hair, a)
   local pb = y1 + px(234)
   local px1 = L + textAt(t.afterStop, ls, L, pb, fade(S.label, a), fLabel()) + px(14)
-  px1 = px1 + textAt(fmtYen(s.fine), 18, px1, pb + px(1), fade(S.text, a), fNum('SemiBold')) + px(14)
+  px1 = px1 + textAt(fmtCr(s.fine), 18, px1, pb + px(1), fade(S.text, a), fNum('SemiBold')) + px(14)
   textAt(fmtSigned(-s.ticketPoints) .. ' pt', 18, px1, pb + px(1), fade(S.negText, a), fNum('SemiBold'))
   local lx = R
   lx = lx - badge(t.license[s.licenseAfter] or '', lx, y1 + px(217), px(24), licenseColor(s.licenseAfter), a, 14, 1)
@@ -1110,9 +1136,9 @@ local function drawTicket(x1, y1, w, a)
 
   -- The fine, and the money left
   textAt(t.fine, 15, L, y1 + px(302), fade(S.label, a), fText('Medium'))
-  textAt(fmtYen(k.fine), S.sizeBig, R, y1 + px(282.5), fade(S.text, a), fNum('SemiBold'), 1)
+  textAt(fmtCr(k.fine), S.sizeBig, R, y1 + px(282.5), fade(S.text, a), fNum('SemiBold'), 1)
   if status then
-    local mw = textAt(fmtYen(status.money), 13.5, R, y1 + px(309), fade(S.label, a), fNum('Medium'), 1)
+    local mw = textAt(fmtCr(status.money), 13.5, R, y1 + px(309), fade(S.label, a), fNum('Medium'), 1)
     textAt(t.money, 13.5, R - mw - px(4), y1 + px(309), fade(S.label, a), fText('Medium'), 1)
   end
 end
