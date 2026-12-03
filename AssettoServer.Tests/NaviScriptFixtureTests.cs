@@ -298,7 +298,7 @@ public class NaviScriptFixtureTests
 
             File.WriteAllText(Path.Join(folder, "meta.lua"),
                 FormattableString.Invariant($"{{start={{{Start.X:F2},{Start.Y:F2},{Start.Z:F2}}},heading={{{StartHeading.X:F4},0,{StartHeading.Z:F4}}},") +
-                FormattableString.Invariant($"pin={{{pin.X:F2},0,{pin.Z:F2}}},missed={{{missed.X:F2},{missed.Y:F2},{missed.Z:F2}}},hash=\"{navi.GraphHash}\",rev=\"{voice.Pack!.Revision}\"}}"));
+                FormattableString.Invariant($"pin={{{pin.X:F2},0,{pin.Z:F2}}},missed={{{missed.X:F2},{missed.Y:F2},{missed.Z:F2}}},hash=\"{navi.GraphHash}\",rev=\"{voice.Revision(voice.Pack!)}\"}}"));
 
             Assert.Multiple(() =>
             {

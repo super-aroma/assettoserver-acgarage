@@ -318,6 +318,50 @@ public class NaviOnlineTests
         });
     }
 
+    /// <summary>
+    /// The server sees a car at its new place only with its next position update: until then the place is kept for it,
+    /// so that a second player asking in between is not put on the same spot.
+    /// </summary>
+    [Test]
+    public void PlayersAskingOneAfterAnother_AreNotPutOnTheSamePlace()
+    {
+        var (desk, world) = Desk();
+        var cars = Enumerable.Range(0, 6).Select(i => Car((byte)(10 + i), guid: 76561190000000100 + (ulong)i)).ToArray();
+        foreach (var car in cars) desk.Joined(car);
+        world.Now += 5000;
+
+        // Nobody has moved yet as far as the server knows
+        var first = desk.Request(cars[0], To(0));
+        var second = desk.Request(cars[1], To(0));
+        var third = desk.Request(cars[2], To(0));
+
+        // The first car is seen at its place and drives off: its position speaks for it from then on
+        cars[0].Status.Position = first.Position;
+        world.Cars.Add(first.Position);
+        var whileThere = desk.Request(cars[3], To(0));
+        world.Cars.Clear();
+        cars[0].Status.Position = new Vector3(2400, 0.4f, 3);
+        var afterItLeft = desk.Request(cars[3], To(0));
+
+        // The second car never arrives (its script could not move it): its place is free again after a while
+        world.Now += NaviTeleports.ReserveMilliseconds - 1000;
+        var stillKept = desk.Request(cars[4], To(0, slot: 1));
+        world.Now += 2000;
+        var released = desk.Request(cars[5], To(0, slot: 1));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That((Outcome(first).Result, first.Slot), Is.EqualTo((NaviTeleportResult.Ok, (byte)0)));
+            Assert.That((Outcome(second).Result, second.Slot), Is.EqualTo((NaviTeleportResult.Ok, (byte)1)), "the place just given to the first car is taken");
+            Assert.That(second.Position, Is.EqualTo(new Vector3(2500, 0.4f, 40)));
+            Assert.That(Outcome(third).Result, Is.EqualTo(NaviTeleportResult.Occupied), "both places are on their way to someone");
+            Assert.That(Outcome(whileThere).Result, Is.EqualTo(NaviTeleportResult.Occupied));
+            Assert.That((Outcome(afterItLeft).Result, afterItLeft.Slot), Is.EqualTo((NaviTeleportResult.Ok, (byte)0)), "free as soon as the car that was seen there has left");
+            Assert.That(Outcome(stillKept).Result, Is.EqualTo(NaviTeleportResult.Occupied), "both places are still kept for cars on their way");
+            Assert.That((Outcome(released).Result, released.Slot), Is.EqualTo((NaviTeleportResult.Ok, (byte)1)));
+        });
+    }
+
     [Test]
     public void CommunityServer_TeleportsAsItsOwnerSetIt()
     {

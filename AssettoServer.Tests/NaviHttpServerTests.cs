@@ -135,7 +135,7 @@ public class NaviHttpServerTests
     [Test]
     public async Task Voice_IsServedAsTheScriptAsksForIt()
     {
-        string rev = _voice.Pack!.Revision;
+        string rev = _voice.Revision(_voice.Pack!);
         using var manifest = await Get($"/acg/navi/voice/default/manifest.json?format=lua&r={rev}");
         using var clip = await Get($"/acg/navi/voice/default/clips/rem.km.15.mp3?r={rev}");
         using var said = await Get($"/acg/navi/say/default/dist.soon,dir.right.mp3?r={rev}");

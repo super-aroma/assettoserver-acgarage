@@ -132,6 +132,11 @@ public sealed class NaviTeleports
     public const float FreePointMeters = 60;
     public const ushort FreePoint = ushort.MaxValue;
     public const byte AnySlot = byte.MaxValue;
+    /// <summary>
+    /// A place given to a car is taken for the others until the car is seen there, at most this long: the server
+    /// learns where a car is from its next position update, a moment after the answer.
+    /// </summary>
+    public const long ReserveMilliseconds = 10_000;
 
     private const long Never = long.MinValue / 2;
 
@@ -142,6 +147,7 @@ public sealed class NaviTeleports
     // By player, so that leaving and joining again does not end the wait
     private readonly Dictionary<ulong, long> _teleportAt = new();
     private readonly List<Vector3> _others = [];
+    private readonly List<(EntryCar Car, Vector3 Place, long At)> _granted = [];
     private readonly object _lock = new();
 
     public NaviTeleports(NaviService navi, INaviWorld world)
@@ -157,6 +163,7 @@ public sealed class NaviTeleports
     {
         _movedAt[car.SessionId] = _world.Now;
         _contactAt[car.SessionId] = Never;
+        lock (_lock) _granted.RemoveAll(g => g.Car == car);
     }
 
     /// <summary>A position update of a player's car</summary>
@@ -195,6 +202,15 @@ public sealed class NaviTeleports
             if (landmark != null)
             {
                 _others.Clear();
+                // Places just given out first: a car seen at its place meanwhile is then in the positions read after
+                for (int i = _granted.Count - 1; i >= 0; i--)
+                {
+                    var (other, place, grantedAt) = _granted[i];
+                    bool seenThere = Vector3.DistanceSquared(other.Status.Position, place) < NaviTeleportRules.SlotClearMeters * NaviTeleportRules.SlotClearMeters;
+                    if (seenThere || now - grantedAt >= ReserveMilliseconds) _granted.RemoveAt(i);
+                    else if (other != car) _others.Add(place);
+                }
+
                 _world.OtherCars(car, _others);
                 slot = NaviTeleportRules.PickSlot(landmark.Points, _others, request.Slot == AnySlot ? -1 : request.Slot);
             }
@@ -232,6 +248,8 @@ public sealed class NaviTeleports
                 answer.Flags = NaviTeleportFlags.Direction;
             }
 
+            _granted.RemoveAll(g => g.Car == car);
+            if (landmark != null) _granted.Add((car, answer.Position, now));
             _teleportAt[player] = now;
             // The car is somewhere else now: it has to stand there before the next one
             _movedAt[car.SessionId] = now;

@@ -115,11 +115,12 @@ public class NaviController : ControllerBase
 
     private const string Forever = "public, max-age=31536000, immutable";
 
-    /// <summary>With r=&lt;rev of info&gt; the answer may be cached for good: a changed pack has another rev</summary>
-    private void CacheByRevision(NaviVoicePack pack, string? r)
+    /// <summary>With r=&lt;rev of info&gt; the answer may be cached for good: a changed pack, or a changed fallback of it, has another rev</summary>
+    private void CacheByRevision(NaviVoice voice, NaviVoicePack pack, string? r)
     {
-        Response.Headers.CacheControl = r == pack.Revision ? Forever : "no-cache";
-        Response.Headers.ETag = $"\"{pack.Revision}\"";
+        string revision = voice.Revision(pack);
+        Response.Headers.CacheControl = r == revision ? Forever : "no-cache";
+        Response.Headers.ETag = $"\"{revision}\"";
     }
 
     /// <summary>The voice pack for the script: its names and its clips with their lengths in milliseconds. For anyone</summary>
@@ -127,7 +128,7 @@ public class NaviController : ControllerBase
     public IActionResult GetVoiceManifest(string pack, string? r = null, string? format = null)
     {
         if (!_navi.Enabled || _navi.Voice is not { } voice || voice.Find(pack) is not { } found) return NotFound();
-        CacheByRevision(found, r);
+        CacheByRevision(voice, found, r);
         return Answer(voice.Manifest(found), null, format);
     }
 
@@ -137,7 +138,7 @@ public class NaviController : ControllerBase
     {
         if (!_navi.Enabled || _navi.Voice is not { } voice || voice.Find(pack) is not { } found) return NotFound();
         if (ClipIds(file, found) is not { Length: 1 } clip || voice.ClipFile(found, clip[0]) is not { } path || !System.IO.File.Exists(path)) return NotFound();
-        CacheByRevision(found, r);
+        CacheByRevision(voice, found, r);
         return PhysicalFile(System.IO.Path.GetFullPath(path), found.ContentType, enableRangeProcessing: true);
     }
 
@@ -154,14 +155,14 @@ public class NaviController : ControllerBase
     /// <summary>
     /// A sentence as one audio file: the clips joined in order, say/&lt;pack&gt;/&lt;clip id&gt;,&lt;clip id&gt;,....mp3
     /// (or .wav), at most <see cref="NaviVoice.MaxSentenceClips"/>. The script plays it with one player, without gaps
-    /// between the clips. 404 when a clip is missing: the script then says the sentence's fallback or only shows it.
+    /// between the clips. 404 when no pack has a clip: the script only asks for clips of the manifest.
     /// </summary>
     [HttpGet("say/{pack}/{file}")]
     public IActionResult GetSentence(string pack, string file, string? r = null)
     {
         if (!_navi.Enabled || _navi.Voice is not { } voice || voice.Find(pack) is not { } found) return NotFound();
         if (ClipIds(file, found) is not { } clips || voice.Say(found, clips) is not { } audio) return NotFound();
-        CacheByRevision(found, r);
+        CacheByRevision(voice, found, r);
         return File(audio, found.ContentType, enableRangeProcessing: true);
     }
 

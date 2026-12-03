@@ -74,6 +74,33 @@ public class NaviVoiceTests
         return file;
     }
 
+    /// <summary>MPEG-1 layer III frames, 44.1 kHz stereo at 128 kbit/s (417 bytes each): what a recording of one's own often is</summary>
+    private static byte[] Mp3Cd(int frames, byte mark = 0)
+    {
+        byte[] data = new byte[frames * 417];
+        for (int f = 0; f < frames; f++)
+        {
+            data[f * 417] = 0xFF;
+            data[f * 417 + 1] = 0xFB;
+            data[f * 417 + 2] = 0x90;
+            data[f * 417 + 3] = 0x00;
+            // After the side information (32 bytes for stereo)
+            for (int i = 40; i < 417; i++) data[f * 417 + i] = mark;
+        }
+
+        return data;
+    }
+
+    /// <summary>Another length for a clip in the manifest of a pack made by <see cref="Pack"/>, nothing else touched</summary>
+    private static void SetMs(string folder, string clip, int ms)
+    {
+        string path = Path.Join(folder, "manifest.json");
+        string before = File.ReadAllText(path);
+        string after = before.Replace($"\"text\": \"{clip}\", \"ms\": {900 + clip.Length * 40}", $"\"text\": \"{clip}\", \"ms\": {ms}");
+        Assert.That(after, Is.Not.EqualTo(before));
+        File.WriteAllText(path, after);
+    }
+
     private static byte[] WithTags(byte[] frames, bool infoFrame)
     {
         using var memory = new MemoryStream();
@@ -122,7 +149,7 @@ public class NaviVoiceTests
             Assert.That(pack.Clips.Keys, Is.EquivalentTo(new[] { "sys.start", "dist.soon" }));
             Assert.That(pack.Clips["sys.start"], Is.EqualTo(900 + 9 * 40), "milliseconds of the manifest");
             Assert.That(pack.ContentType, Is.EqualTo("audio/mpeg"));
-            Assert.That(pack.Revision, Has.Length.EqualTo(16));
+            Assert.That(pack.OwnRevision, Has.Length.EqualTo(16));
             Assert.That(pack.ClipPath("sys.start"), Is.EqualTo(Path.Join(folder, "clips", "sys.start.mp3")));
 
             Assert.That(NaviVoicePack.Load(Path.Join(_root, "nothing")), Is.Null);
@@ -138,7 +165,7 @@ public class NaviVoiceTests
 
         // A changed clip is another revision: addresses with the old one are not served from a cache for good
         File.WriteAllBytes(Path.Join(folder, "clips", "sys.start.mp3"), Mp3(9));
-        Assert.That(NaviVoicePack.Load(folder)!.Revision, Is.Not.EqualTo(pack.Revision));
+        Assert.That(NaviVoicePack.Load(folder)!.OwnRevision, Is.Not.EqualTo(pack.OwnRevision));
 
         File.WriteAllText(Path.Join(folder, "manifest.json"), "{ not json");
         Assert.That(NaviVoicePack.Load(folder), Is.Null, "a broken manifest is no pack, not an error");
@@ -256,6 +283,132 @@ public class NaviVoiceTests
         });
     }
 
+    /// <summary>
+    /// The script reads one list of clips, the pack's and its fallback's, and asks for any sentence of that list as one
+    /// file: a sentence neither pack has all of is joined from both rather than not said.
+    /// </summary>
+    [Test]
+    public void PartialPack_SaysASentenceSpreadOverItAndItsFallback()
+    {
+        // Road names of one's own over the base pack: "まもなく、<junction>、右方向です。" needs both
+        string own = Pack("town", ["jct.town", "dist.soon"], fallback: "default");
+        string fallback = Pack("default", ["dist.soon", "dir.right", "sys.start"]);
+        File.WriteAllBytes(Path.Join(own, "clips", "jct.town.mp3"), Mp3(2, 7));
+        File.WriteAllBytes(Path.Join(own, "clips", "dist.soon.mp3"), Mp3(1, 7));
+        File.WriteAllBytes(Path.Join(fallback, "clips", "dist.soon.mp3"), Mp3(1, 9));
+        File.WriteAllBytes(Path.Join(fallback, "clips", "dir.right.mp3"), Mp3(3, 9));
+        var voice = new NaviVoice([_root], "town");
+        var pack = voice.Pack!;
+        var navi = Service(voice);
+        using var manifest = JsonDocument.Parse(voice.Manifest(pack));
+        using var info = JsonDocument.Parse(navi.Info());
+        string[] listed = manifest.RootElement.GetProperty("clips").EnumerateObject().Select(c => c.Name).ToArray();
+
+        byte[]? spread = voice.Say(pack, ["dist.soon", "jct.town", "dir.right"]);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(listed, Is.EquivalentTo(new[] { "jct.town", "dist.soon", "dir.right", "sys.start" }));
+            Assert.That(spread, Is.Not.Null, "a sentence of the list the script was given");
+            Assert.That(spread, Is.EqualTo(Mp3(1, 7).Concat(Mp3(2, 7)).Concat(Mp3(3, 9)).ToArray()), "each clip from the pack if it has it, else from its fallback");
+            Assert.That(voice.Say(pack, ["dist.soon", "jct.town", "dir.right"]), Is.SameAs(spread), "kept for the next player");
+
+            // One voice whenever one pack has the whole sentence: the pack's, else its fallback's
+            Assert.That(voice.Say(pack, ["dist.soon", "jct.town"]), Is.EqualTo(Mp3(1, 7).Concat(Mp3(2, 7)).ToArray()));
+            Assert.That(voice.Say(pack, ["dist.soon", "dir.right"]), Is.EqualTo(Mp3(1, 9).Concat(Mp3(3, 9)).ToArray()), "not the pack's まもなく before the fallback's 右方向です");
+
+            foreach (string a in listed)
+            {
+                foreach (string b in listed) Assert.That(voice.Say(pack, [a, b]), Is.Not.Null, $"{a} {b}");
+            }
+
+            Assert.That(voice.Say(pack, ["dist.soon", "tw.nowhere"]), Is.Null, "a clip no pack has");
+            Assert.That(Controller(navi).GetSentence("town", "dist.soon,jct.town,dir.right.mp3"), Is.InstanceOf<FileContentResult>());
+            Assert.That(info.RootElement.GetProperty("voice").GetProperty("say").GetBoolean(), Is.True);
+        });
+    }
+
+    /// <summary>Clips of another sample rate can't follow each other in one file: such packs are played clip by clip</summary>
+    [Test]
+    public void PacksOfDifferentAudio_AreNotJoinedIntoOneSentence()
+    {
+        string own = Pack("town", ["jct.town", "tw.town"], fallback: "default");
+        Pack("default", ["dist.soon", "dir.right"]);
+        File.WriteAllBytes(Path.Join(own, "clips", "jct.town.mp3"), Mp3Cd(2, 7));
+        File.WriteAllBytes(Path.Join(own, "clips", "tw.town.mp3"), Mp3Cd(1, 7));
+        var voice = new NaviVoice([_root], "town");
+        var pack = voice.Pack!;
+        using var info = JsonDocument.Parse(Service(voice).Info());
+        using var alone = JsonDocument.Parse(Service(new NaviVoice([_root], "default")).Info());
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(NaviAudio.FrameLength(Mp3Cd(1)), Is.EqualTo(417));
+            Assert.That(info.RootElement.GetProperty("voice").GetProperty("say").GetBoolean(), Is.False, "the script asks for the clips one by one");
+            Assert.That(alone.RootElement.GetProperty("voice").GetProperty("say").GetBoolean(), Is.True, "the base pack by itself is joined");
+            Assert.That(voice.Say(pack, ["dist.soon", "jct.town", "dir.right"]), Is.Null, "no sentence rather than noise");
+            Assert.That(voice.Say(pack, ["jct.town", "tw.town"]), Has.Length.EqualTo(3 * 417), "a sentence of one pack is one kind of audio");
+            Assert.That(voice.Say(pack, ["dist.soon", "dir.right"]), Has.Length.EqualTo(8 * 192));
+            Assert.That(voice.ClipFile(pack, "jct.town"), Is.Not.Null);
+            Assert.That(voice.ClipFile(pack, "dist.soon"), Is.Not.Null);
+        });
+    }
+
+    /// <summary>
+    /// Addresses with the revision are cached for good, so the revision stands for everything served under the pack:
+    /// its fallback's clips too, and the lengths of the manifest (the script times the voice by them).
+    /// </summary>
+    [Test]
+    public void Revision_ChangesWithTheFallbackAndWithTheLengthsOfTheManifest()
+    {
+        string own = Pack("town", ["jct.town"], fallback: "default");
+        string fallback = Pack("default", ["dist.soon", "dir.right"]);
+
+        // A server started on the folder as it is: the revision the script is told, and then asks with
+        (string Rev, NaviService Navi) Server()
+        {
+            var navi = Service(new NaviVoice([_root], "town"));
+            using var info = JsonDocument.Parse(navi.Info());
+            return (info.RootElement.GetProperty("voice").GetProperty("rev").GetString()!, navi);
+        }
+
+        string Cache(NaviService navi, string rev, Func<NaviController, IActionResult> ask)
+        {
+            var controller = Controller(navi);
+            Assert.That(ask(controller), Is.Not.InstanceOf<NotFoundResult>());
+            return controller.Response.Headers.CacheControl.ToString();
+        }
+
+        string first = Server().Rev;
+        string again = Server().Rev;
+
+        // A clip of the fallback recorded again
+        File.WriteAllBytes(Path.Join(fallback, "clips", "dir.right.mp3"), Mp3(9));
+        var (clipChanged, navi) = Server();
+        using var manifest = JsonDocument.Parse(((FileContentResult)Controller(navi).GetVoiceManifest("town")).FileContents);
+        string sentenceOld = Cache(navi, first, c => c.GetSentence("town", "dist.soon,dir.right.mp3", first));
+        string sentenceNew = Cache(navi, clipChanged, c => c.GetSentence("town", "dist.soon,dir.right.mp3", clipChanged));
+        string clipOld = Cache(navi, first, c => c.GetVoiceClip("town", "dir.right.mp3", first));
+        string clipNew = Cache(navi, clipChanged, c => c.GetVoiceClip("town", "dir.right.mp3", clipChanged));
+        string manifestOld = Cache(navi, first, c => c.GetVoiceManifest("town", first));
+
+        // Only a length, in the fallback's manifest and then in the pack's own
+        SetMs(fallback, "dist.soon", 1500);
+        string fallbackMs = Server().Rev;
+        SetMs(own, "jct.town", 2000);
+        string ownMs = Server().Rev;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(again, Is.EqualTo(first), "the same files after a restart: what the players have stays good");
+            Assert.That(new[] { first, clipChanged, fallbackMs, ownMs }, Is.Unique);
+            Assert.That(manifest.RootElement.GetProperty("rev").GetString(), Is.EqualTo(clipChanged), "the manifest names the same revision as the info");
+            Assert.That((sentenceOld, clipOld, manifestOld), Is.EqualTo(("no-cache", "no-cache", "no-cache")), "an address of before the change is not kept");
+            Assert.That(sentenceNew, Does.Contain("immutable"));
+            Assert.That(clipNew, Does.Contain("immutable"));
+        });
+    }
+
     [Test]
     public void Endpoints_ServeTheManifestClipsAndSentences()
     {
@@ -265,15 +418,15 @@ public class NaviVoiceTests
         var navi = Service(voice);
 
         var controller = Controller(navi);
-        var manifest = (FileContentResult)controller.GetVoiceManifest("default", pack.Revision);
+        var manifest = (FileContentResult)controller.GetVoiceManifest("default", voice.Revision(pack));
         string cacheByRevision = controller.Response.Headers.CacheControl.ToString();
         controller = Controller(navi);
         var lua = (FileContentResult)controller.GetVoiceManifest("default", null, "lua");
         string cacheWithout = controller.Response.Headers.CacheControl.ToString();
         controller = Controller(navi);
-        var clip = controller.GetVoiceClip("default", "dist.soon.mp3", pack.Revision);
+        var clip = controller.GetVoiceClip("default", "dist.soon.mp3", voice.Revision(pack));
         controller = Controller(navi);
-        var said = controller.GetSentence("default", "dist.soon,dir.right.mp3", pack.Revision);
+        var said = controller.GetSentence("default", "dist.soon,dir.right.mp3", voice.Revision(pack));
         string saidCache = controller.Response.Headers.CacheControl.ToString();
 
         using var json = JsonDocument.Parse(manifest.FileContents);
@@ -281,7 +434,7 @@ public class NaviVoiceTests
         {
             Assert.That(manifest.ContentType, Is.EqualTo("application/json"));
             Assert.That(json.RootElement.GetProperty("id").GetString(), Is.EqualTo("default"));
-            Assert.That(json.RootElement.GetProperty("rev").GetString(), Is.EqualTo(pack.Revision));
+            Assert.That(json.RootElement.GetProperty("rev").GetString(), Is.EqualTo(voice.Revision(pack)));
             Assert.That(json.RootElement.GetProperty("format").GetString(), Is.EqualTo("mp3"));
             Assert.That(json.RootElement.GetProperty("clips").GetProperty("dist.soon").GetInt32(), Is.EqualTo(900 + 9 * 40));
             Assert.That(cacheByRevision, Does.Contain("immutable"));
@@ -344,7 +497,7 @@ public class NaviVoiceTests
             Assert.That(v.GetProperty("pack").GetString(), Is.EqualTo("default"));
             Assert.That(v.GetProperty("url").GetString(), Is.Empty, "this server");
             Assert.That(v.GetProperty("format").GetString(), Is.EqualTo("mp3"));
-            Assert.That(v.GetProperty("rev").GetString(), Is.EqualTo(voice.Pack!.Revision));
+            Assert.That(v.GetProperty("rev").GetString(), Is.EqualTo(voice.Revision(voice.Pack!)));
             Assert.That(v.GetProperty("clips").GetInt32(), Is.EqualTo(2));
             Assert.That(v.GetProperty("say").GetBoolean(), Is.True);
             Assert.That(v.GetProperty("maxClips").GetInt32(), Is.EqualTo(12));

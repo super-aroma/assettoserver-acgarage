@@ -384,9 +384,10 @@ public static class NaviJson
                 w.WriteString("credit", pack.Credit);
                 w.WriteNumber("version", pack.Version);
                 w.WriteString("format", pack.Format);
-                w.WriteString("rev", pack.Revision);
+                w.WriteString("rev", voice!.Revision(pack));
                 w.WriteNumber("clips", voice!.ClipCount(pack));
-                w.WriteBoolean("say", string.IsNullOrEmpty(p.VoiceBaseUrl));
+                // Sentences as one file: from this server only, and only when the pack and its fallback can be joined
+                w.WriteBoolean("say", string.IsNullOrEmpty(p.VoiceBaseUrl) && voice.CanJoin(pack));
                 w.WriteNumber("maxClips", NaviVoice.MaxSentenceClips);
             }
 

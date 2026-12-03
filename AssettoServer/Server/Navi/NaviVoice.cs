@@ -46,8 +46,13 @@ public sealed partial class NaviVoicePack
     public string Fallback { get; init; } = "";
     /// <summary>Clip id to its length in milliseconds (0 when the manifest doesn't say)</summary>
     public required IReadOnlyDictionary<string, int> Clips { get; init; }
-    /// <summary>Stands for the manifest and the clip files: addresses with it can be cached for good</summary>
-    public required string Revision { get; init; }
+    /// <summary>
+    /// Stands for this pack's own manifest and clip files. What the players get under a pack also comes from its
+    /// fallback: the revision their addresses carry is <see cref="NaviVoice.Revision"/>.
+    /// </summary>
+    public required string OwnRevision { get; init; }
+    /// <summary>The kind of audio of the clips (<see cref="NaviAudio.Kind"/> of the first one), empty when unknown</summary>
+    public string Audio { get; init; } = "";
 
     public string ContentType => Format == Wav ? "audio/wav" : "audio/mpeg";
 
@@ -85,13 +90,14 @@ public sealed partial class NaviVoicePack
                     int ms = clip.Value.ValueKind == JsonValueKind.Object && clip.Value.TryGetProperty("ms", out var length) && length.TryGetInt32(out int value) ? Math.Max(0, value)
                         : clip.Value.ValueKind == JsonValueKind.Number && clip.Value.TryGetInt32(out int plain) ? Math.Max(0, plain) : 0;
                     clips[clip.Name] = ms;
-                    hasher.Append(Encoding.UTF8.GetBytes($"{clip.Name}:{file.Length}:{file.LastWriteTimeUtc.Ticks};"));
+                    // The length too: the script times the voice by it
+                    hasher.Append(Encoding.UTF8.GetBytes($"{clip.Name}:{ms}:{file.Length}:{file.LastWriteTimeUtc.Ticks};"));
                 }
             }
 
             int version = root.TryGetProperty("version", out var v) && v.TryGetInt32(out int number) ? number : 0;
             string fallback = Text("fallback");
-            hasher.Append(Encoding.UTF8.GetBytes($"{id}:{version}:{format}:{fallback}"));
+            hasher.Append(Encoding.UTF8.GetBytes($"{id}\n{version}\n{format}\n{fallback}\n{Text("name")}\n{Text("language")}\n{Text("credit")}"));
             if (clips.Count < listed) Log.Warning("Navi: voice pack {Pack}: {Missing} of {Listed} clips of the manifest have no file", id, listed - clips.Count, listed);
 
             return new NaviVoicePack
@@ -105,7 +111,8 @@ public sealed partial class NaviVoicePack
                 Format = format,
                 Fallback = IsPackId(fallback) && fallback != id ? fallback : "",
                 Clips = clips,
-                Revision = Convert.ToHexString(hasher.GetCurrentHash())
+                OwnRevision = Convert.ToHexString(hasher.GetCurrentHash()),
+                Audio = clips.Count > 0 ? NaviAudio.Kind(File.ReadAllBytes(Path.Join(folder, "clips", $"{clips.Keys.First()}.{format}")), format) : ""
             };
         }
         catch (Exception ex)
@@ -134,6 +141,7 @@ public sealed class NaviVoice
 
     private readonly Dictionary<string, NaviVoicePack> _packs = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, byte[]> _manifests = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _revisions = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, LinkedListNode<(string Key, byte[] Bytes)>> _sentences = new(StringComparer.Ordinal);
     private readonly LinkedList<(string Key, byte[] Bytes)> _sentenceOrder = new();
     private readonly object _lock = new();
@@ -169,6 +177,29 @@ public sealed class NaviVoice
         {
             Pack = Find(DefaultPack) ?? _packs.Values.OrderBy(p => p.Id, StringComparer.Ordinal).FirstOrDefault();
         }
+
+        foreach (var pack in _packs.Values)
+        {
+            var hasher = new XxHash64();
+            foreach (var source in Chain(pack)) hasher.Append(Encoding.UTF8.GetBytes($"{source.Id}:{source.OwnRevision};"));
+            _revisions[pack.Id] = Convert.ToHexString(hasher.GetCurrentHash());
+        }
+    }
+
+    /// <summary>
+    /// Stands for everything the players get under this pack: its manifest and clips and those of the packs it falls
+    /// back to. Addresses with it can be cached for good: a change to any of these packs gives another revision.
+    /// </summary>
+    public string Revision(NaviVoicePack pack) => _revisions.TryGetValue(pack.Id, out string? revision) ? revision : pack.OwnRevision;
+
+    /// <summary>
+    /// Can any sentence of the pack's clips and its fallback's be joined into one file: only when they are the same
+    /// kind of audio. If not, the script is told to play clip by clip (info: say).
+    /// </summary>
+    public bool CanJoin(NaviVoicePack pack)
+    {
+        var kinds = Chain(pack).Where(p => p.Clips.Count > 0).Select(p => p.Audio).ToList();
+        return kinds.Count <= 1 || kinds.All(k => k.Length > 0 && k == kinds[0]);
     }
 
     public NaviVoicePack? Find(string? id) => id != null && NaviVoicePack.IsPackId(id) && _packs.TryGetValue(id, out var pack) ? pack : null;
@@ -223,7 +254,7 @@ public sealed class NaviVoice
             w.WriteString("credit", pack.Credit);
             w.WriteNumber("version", pack.Version);
             w.WriteString("format", pack.Format);
-            w.WriteString("rev", pack.Revision);
+            w.WriteString("rev", Revision(pack));
             w.WriteString("fallback", pack.Fallback);
             w.WriteStartObject("clips");
             foreach (var (id, ms) in clips) w.WriteNumber(id, ms);
@@ -240,17 +271,23 @@ public sealed class NaviVoice
     public int ClipCount(NaviVoicePack pack) => Chain(pack).SelectMany(p => p.Clips.Keys).Distinct(StringComparer.Ordinal).Count();
 
     /// <summary>
-    /// A sentence as one file: its clips joined in order. All clips come from one pack, so a sentence never mixes two
-    /// voices: the asked pack if it has them all, else its fallback. Null when no pack has them all, when an id is
-    /// not a clip id or there are too many.
+    /// A sentence as one file: its clips joined in order. One voice when one pack has the whole sentence: the asked
+    /// pack, else its fallback. Else every clip from the first of them that has it (two voices rather than nothing:
+    /// names of one's own over a base pack). Null when a clip is in no pack, when an id is not a clip id, when there
+    /// are too many, or when the clips are not the same kind of audio.
     /// </summary>
     public byte[]? Say(NaviVoicePack pack, IReadOnlyList<string> clips)
     {
         if (clips.Count == 0 || clips.Count > MaxSentenceClips || clips.Any(c => !NaviVoicePack.IsClipId(c))) return null;
-        var source = Chain(pack).FirstOrDefault(p => clips.All(p.Clips.ContainsKey));
-        if (source == null) return null;
+        var whole = Chain(pack).FirstOrDefault(p => clips.All(p.Clips.ContainsKey));
+        var sources = new NaviVoicePack[clips.Count];
+        for (int i = 0; i < clips.Count; i++)
+        {
+            if ((whole ?? Chain(pack).FirstOrDefault(p => p.Clips.ContainsKey(clips[i]))) is not { } source) return null;
+            sources[i] = source;
+        }
 
-        string key = source.Id + "|" + string.Join(',', clips);
+        string key = whole != null ? whole.Id + "|" + string.Join(',', clips) : string.Join(',', clips.Select((c, i) => sources[i].Id + ":" + c));
         lock (_lock)
         {
             if (_sentences.TryGetValue(key, out var node))
@@ -264,8 +301,11 @@ public sealed class NaviVoice
         byte[] joined;
         try
         {
-            var parts = clips.Select(c => File.ReadAllBytes(source.ClipPath(c))).ToList();
-            if ((source.Format == NaviVoicePack.Wav ? NaviAudio.JoinWav(parts) : NaviAudio.JoinMp3(parts)) is not { } bytes) return null;
+            var parts = clips.Select((c, i) => File.ReadAllBytes(sources[i].ClipPath(c))).ToList();
+            bool wav = pack.Format == NaviVoicePack.Wav;
+            // Frames of another sample rate in the middle of a file would be played at the wrong speed
+            if (whole == null && !wav && parts.Select(part => NaviAudio.Kind(part, pack.Format)).Distinct().Count() != 1) return null;
+            if ((wav ? NaviAudio.JoinWav(parts) : NaviAudio.JoinMp3(parts)) is not { } bytes) return null;
             joined = bytes;
         }
         catch (IOException)
@@ -358,6 +398,17 @@ public static class NaviAudio
         int bitrate = (v1 ? BitratesV1 : BitratesV2)[bitrateIndex] * 1000;
         int rate = RatesV1[rateIndex] >> (version == 3 ? 0 : version == 2 ? 1 : 2);
         return (v1 ? 144 : 72) * bitrate / rate + padding;
+    }
+
+    /// <summary>
+    /// What clips must have in common to follow each other in one file. MP3: version, sample rate and mono or stereo
+    /// of the first frame; WAV: the format chunk. Empty when the file is neither.
+    /// </summary>
+    public static string Kind(byte[] file, string format)
+    {
+        if (format == NaviVoicePack.Wav) return TryWav(file, out var fmt, out _) ? Convert.ToHexString(fmt.Span) : "";
+        var frames = Mp3Frames(file);
+        return FrameLength(frames) > 0 ? $"{frames[1] >> 3 & 3}:{frames[2] >> 2 & 3}:{(frames[3] >> 6 == 3 ? 1 : 2)}" : "";
     }
 
     /// <summary>WAV: one header and the samples of all clips. Null when a clip is no WAV file or the formats differ</summary>

@@ -45,6 +45,12 @@ local S = {
   blue = hex('#2F93DA'),
   yellow = hex('#E2BD3A'),
   green = hex('#5CC48E'),
+  -- The guidance panel and the sentence under it: white on the green of an expressway guide sign
+  sign = hex('#00693E', 0.97),
+  signDeep = hex('#00522F', 0.97),
+  signCell = hex('#003F24'),
+  signBorder = rgbm(1, 1, 1, 0.7),
+  signSoft = hex('#DDF1E6'),
   -- Map
   road = hex('#8C95A5'),
   roadRamp = hex('#667082'),
@@ -2187,10 +2193,13 @@ function Guide.tick()
   if Guide.rerouting then return end
 
   -- Arrival: 40 m before the end of the line, or its end; a destination off the road (a place of a parking area)
-  -- within 60 m
+  -- within 60 m. Only on the road of the route: a car beside its last metres or on another level (the last turn
+  -- missed, in the two seconds before that counts as off the route) has not arrived
   local left = r.length - Guide.s
   local dx, dz = Map.carX - r.toX, Map.carZ - r.toZ
-  if left <= 40 or (r.toOff > 15 and dx * dx + dz * dz <= 60 * 60 and left < 300) then
+  local onLine = off <= Guide.offMeters and height <= Guide.offHeight
+  local atPlace = r.toOff > 15 and dx * dx + dz * dz <= 60 * 60 and left < 300 and math.abs(Map.carY - r.y[r.n]) <= Guide.offHeight
+  if (left <= 40 and onLine) or atPlace then
     Guide.arrive()
     return
   end
@@ -2502,11 +2511,11 @@ end
 function Win.drawGuidance(x1, y1, x2, y2, compact)
   local m, dist = Guide.nextManoeuvre()
   local h = y2 - y1
-  D.rect(x1, y1, x2, y2, S.surfaceStrong, compact and D.px(S.radius) or 0)
+  D.rect(x1, y1, x2, y2, S.sign, compact and D.px(S.radius) or 0)
   local cell = h - D.px(14)
   local cx1, cy1 = x1 + D.px(8), y1 + D.px(7)
-  D.rect(cx1, cy1, cx1 + cell, cy1 + cell, S.cellDark, D.px(2))
-  D.frame(cx1, cy1, cx1 + cell, cy1 + cell, S.cellBorder, D.px(2))
+  D.rect(cx1, cy1, cx1 + cell, cy1 + cell, S.signCell, D.px(2))
+  D.frame(cx1, cy1, cx1 + cell, cy1 + cell, S.signBorder, D.px(2))
   local left, time = Guide.remaining()
   local tx = cx1 + cell + D.px(12)
   -- What is left: on the right, two short lines
@@ -2514,8 +2523,8 @@ function Win.drawGuidance(x1, y1, x2, y2, compact)
   local figure, unit = fmtDist(left)
   local leftText = (lang == 'en') and (figure .. ' ' .. unit .. ' ' .. tr().remaining) or (tr().remaining .. ' ' .. figure .. ' ' .. unit)
   local rw = math.max(D.measure(leftText, 13, D.fText('Medium')), D.measure(fmtMinutes(time), 13, D.fText('Medium')))
-  D.text(leftText, 13, rx, y1 + h * 0.42, S.soft, D.fText('Medium'), 1)
-  D.text(fmtMinutes(time), 13, rx, y1 + h * 0.42 + D.px(19), S.label, D.fText('Medium'), 1)
+  D.text(leftText, 13, rx, y1 + h * 0.42, S.text, D.fText('Medium'), 1)
+  D.text(fmtMinutes(time), 13, rx, y1 + h * 0.42 + D.px(19), S.signSoft, D.fText('Medium'), 1)
   local maxX = rx - rw - D.px(12)
   if not m then
     D.clip(tr().guiding, 17, tx, y1 + h * 0.5 + D.px(6), maxX, S.text, D.fText('SemiBold'))
@@ -2527,10 +2536,10 @@ function Win.drawGuidance(x1, y1, x2, y2, compact)
   local base = y1 + h * 0.5 + D.px(1)
   local nw = D.measure(number, S.sizeBig, D.fNum('SemiBold'))
   D.text(number, S.sizeBig, tx, base, S.text, D.fNum('SemiBold'))
-  D.text(numberUnit, 14, tx + nw + D.px(4), base, S.label, D.fNum('Medium'))
+  D.text(numberUnit, 14, tx + nw + D.px(4), base, S.signSoft, D.fNum('Medium'))
   local wx = tx + nw + D.px(4) + D.measure(numberUnit, 14, D.fNum('Medium')) + D.px(12)
   D.clip(way, 17, wx, base - D.px(1), maxX, S.text, D.fFor(way, 'SemiBold'))
-  D.clip(what, 14, tx, base + D.px(21), maxX, S.soft, D.fFor(what, 'Medium'))
+  D.clip(what, 14, tx, base + D.px(21), maxX, S.text, D.fFor(what, 'Medium'))
 end
 
 -- A text in at most two lines of a width: broken after a comma, a full stop or a space, as late as the first line
@@ -2568,7 +2577,7 @@ function Win.drawCaption(x1, y, x2)
   end
   local line = D.px(cache.size) * 1.38
   local h = cache.second and line * 2 + D.px(9) or D.px(26)
-  D.rect(x1, y, x2, y + h, fade(S.surfaceStrong, alpha))
+  D.rect(x1, y, x2, y + h, fade(S.signDeep, alpha))
   local base = cache.second and y + D.px(4) + line * 0.8 or y + h / 2 + D.px(cache.size) * 0.36
   D.clip(cache.first, cache.size, x1 + D.px(10), base, x2 - D.px(6), fade(S.text, alpha), cache.font)
   if cache.second then D.clip(cache.second, cache.size, x1 + D.px(10), base + line, x2 - D.px(6), fade(S.text, alpha), cache.font) end
