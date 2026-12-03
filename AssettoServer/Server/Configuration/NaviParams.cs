@@ -25,15 +25,19 @@ public class NaviParams
     public bool TeleportRules { get; set; } = true;
     public int TeleportCooldownSeconds { get; set; } = 300;
     public int TeleportAfterContactSeconds { get; set; } = 60;
+    [YamlMember(Description = "Seconds a car can't be hit after a teleport, for players whose CSP can do that (0.2.8 or newer). 0 = collisions stay on")]
+    public int TeleportGhostSeconds { get; set; } = 5;
     [YamlMember(Description = "Other players on the map")]
     public bool ShowPlayers { get; set; } = false;
     [YamlMember(Description = "Internet radio in the navi window")]
     public bool Radio { get; set; } = true;
-    [YamlMember(Description = "Radio stations offered to the players: Name and Url of a stream")]
+    [YamlMember(Description = "Radio stations offered to the players: Name and Url of a stream (MP3 or AAC). Empty = the built-in list (J1 Radio)")]
     public List<NaviRadioStation> RadioStations { get; set; } = [];
-    [YamlMember(Description = "Voice pack, empty = built-in")]
+    [YamlMember(Description = "Streams the diagnostics page of the navi window offers to try besides the stations (which formats play in the game): Name, e.g. AAC or HLS, and Url")]
+    public List<NaviRadioStation> TestStreams { get; set; } = [];
+    [YamlMember(Description = "Voice pack: a folder of navi/voice (in the configuration folder, then next to the server). Empty = the one called default, else the first one there. Without a pack the guidance is shown, not spoken")]
     public string VoicePack { get; set; } = "";
-    [YamlMember(Description = "Address the voice pack is loaded from, empty = this server")]
+    [YamlMember(Description = "Address the voice pack's clips are loaded from (<address>/<pack>/clips/<id>.mp3), empty = this server")]
     public string VoiceBaseUrl { get; set; } = "";
     [YamlMember(Description = "Landmarks for servers that keep [TELEPORT_DESTINATIONS] out of csp_extra_options.ini: a file with that section, relative to the configuration folder. Empty = navi_landmarks.ini if it is there")]
     public string LandmarksFile { get; set; } = "";

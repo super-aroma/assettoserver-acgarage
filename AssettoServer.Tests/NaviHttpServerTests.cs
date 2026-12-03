@@ -26,11 +26,17 @@ public class NaviHttpServerTests
 
     private WebApplication _app = null!;
     private HttpClient _http = null!;
+    private string _voiceRoot = null!;
+    private NaviVoice _voice = null!;
 
     [OneTimeSetUp]
     public async Task Start()
     {
-        var navi = NaviRouteTests.Navi(NaviRoads.Exit().Graph(), null, NaviLandmarks.Parse("[TELEPORT_DESTINATIONS]\nPOINT_0 = Gate\nPOINT_0_POS = 2500,0.4,10\nPOINT_0_GROUP = 芝浦"));
+        _voiceRoot = Path.Join(Path.GetTempPath(), $"acg_navi_http_voice_{Guid.NewGuid():N}");
+        NaviScriptFixtureTests.WritePack(_voiceRoot, "default", ["dist.soon", "dir.right", "rem.km.15"]);
+        _voice = new NaviVoice([_voiceRoot], "");
+        var navi = new NaviService(new AssettoServer.Server.Configuration.NaviParams { Enabled = true }, "test_track", false, NaviRoads.Exit().Graph(), null,
+            NaviLandmarks.Parse("[TELEPORT_DESTINATIONS]\nPOINT_0 = Gate\nPOINT_0_POS = 2500,0.4,10\nPOINT_0_GROUP = 芝浦"), _voice);
 
         // Two car slots; a player sits in the second, on the right lane at x = 100
         var manager = (EntryCarManager)RuntimeHelpers.GetUninitializedObject(typeof(EntryCarManager));
@@ -86,6 +92,7 @@ public class NaviHttpServerTests
         _http.Dispose();
         await _app.StopAsync();
         await _app.DisposeAsync();
+        Directory.Delete(_voiceRoot, true);
     }
 
     private Task<HttpResponseMessage> Get(string address, string? carId = null, string? key = null, string? acceptEncoding = null)
@@ -122,6 +129,49 @@ public class NaviHttpServerTests
             string lua = await new StreamReader(unzipped).ReadToEndAsync();
             Assert.That(lua.Split('\n'), Has.Length.EqualTo(2));
             Assert.That(lua, Does.StartWith("{version=1,hash=\"" + hash + "\""));
+        });
+    }
+
+    [Test]
+    public async Task Voice_IsServedAsTheScriptAsksForIt()
+    {
+        string rev = _voice.Pack!.Revision;
+        using var manifest = await Get($"/acg/navi/voice/default/manifest.json?format=lua&r={rev}");
+        using var clip = await Get($"/acg/navi/voice/default/clips/rem.km.15.mp3?r={rev}");
+        using var said = await Get($"/acg/navi/say/default/dist.soon,dir.right.mp3?r={rev}");
+        using var byQuery = await Get("/acg/navi/say?v=default&c=dist.soon,dir.right");
+        using var credits = await Get("/acg/navi/voice/default/CREDITS.txt");
+        using var missing = await Get("/acg/navi/say/default/dist.soon,dir.left.mp3");
+        using var outside = await Get("/acg/navi/voice/default/clips/..%2F..%2Fmanifest.json");
+        var part = new HttpRequestMessage(HttpMethod.Get, $"/acg/navi/say/default/dist.soon,dir.right.mp3?r={rev}");
+        part.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(192, 383);
+        using var range = await _http.SendAsync(part);
+
+        Assert.Multiple(async () =>
+        {
+            Assert.That(manifest.Content.Headers.ContentType?.MediaType, Is.EqualTo("text/x-lua"));
+            Assert.That(await manifest.Content.ReadAsStringAsync(), Does.StartWith("{id=\"default\"").And.Contain("[\"rem.km.15\"]="));
+            Assert.That(manifest.Headers.CacheControl?.MaxAge, Is.EqualTo(TimeSpan.FromDays(365)), "by the pack's revision: for good");
+
+            Assert.That(clip.StatusCode, Is.EqualTo(System.Net.HttpStatusCode.OK));
+            Assert.That(clip.Content.Headers.ContentType?.MediaType, Is.EqualTo("audio/mpeg"));
+            Assert.That((await clip.Content.ReadAsByteArrayAsync()).Length, Is.EqualTo(4 * 192));
+            Assert.That(clip.Headers.AcceptRanges, Does.Contain("bytes"), "media players ask for parts of a file");
+
+            Assert.That(said.StatusCode, Is.EqualTo(System.Net.HttpStatusCode.OK));
+            Assert.That(said.Content.Headers.ContentType?.MediaType, Is.EqualTo("audio/mpeg"));
+            Assert.That((await said.Content.ReadAsByteArrayAsync()).Length, Is.EqualTo(8 * 192));
+            Assert.That(said.Headers.CacheControl?.MaxAge, Is.EqualTo(TimeSpan.FromDays(365)));
+            Assert.That(range.StatusCode, Is.EqualTo(System.Net.HttpStatusCode.PartialContent));
+            Assert.That((await range.Content.ReadAsByteArrayAsync()).Length, Is.EqualTo(192));
+            Assert.That((await byQuery.Content.ReadAsByteArrayAsync()).Length, Is.EqualTo(8 * 192));
+            Assert.That(byQuery.Headers.CacheControl?.NoCache, Is.True, "without the revision: asked again each time");
+
+            Assert.That(credits.Content.Headers.ContentType?.MediaType, Is.EqualTo("text/plain"));
+            Assert.That(credits.Content.Headers.ContentType?.CharSet, Is.EqualTo("utf-8"));
+            Assert.That(await credits.Content.ReadAsStringAsync(), Does.Contain("VOICEVOX Nemo"));
+            Assert.That(missing.StatusCode, Is.EqualTo(System.Net.HttpStatusCode.NotFound));
+            Assert.That(outside.StatusCode, Is.EqualTo(System.Net.HttpStatusCode.NotFound));
         });
     }
 

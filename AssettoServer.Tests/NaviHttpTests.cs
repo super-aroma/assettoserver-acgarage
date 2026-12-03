@@ -125,7 +125,7 @@ public class NaviHttpTests
             Assert.That(features.GetProperty("map").GetBoolean(), Is.True);
             Assert.That(features.GetProperty("routes").GetBoolean(), Is.True);
             Assert.That(features.GetProperty("names").GetBoolean(), Is.False, "the annotation has landmark names only");
-            Assert.That(features.GetProperty("teleport").GetBoolean(), Is.False, "the owner's setting is under 'teleport'; nothing teleports before the script and its events are there");
+            Assert.That(features.GetProperty("teleport").GetBoolean(), Is.True, "the owner turned it on; how is under 'teleport'");
             Assert.That(features.GetProperty("radio").GetBoolean(), Is.True);
             Assert.That(features.GetProperty("players").GetBoolean(), Is.False);
             Assert.That(features.GetProperty("voice").GetBoolean(), Is.False);

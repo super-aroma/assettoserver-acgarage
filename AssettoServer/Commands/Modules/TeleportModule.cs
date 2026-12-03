@@ -169,7 +169,7 @@ public class TeleportModule : ACModuleBase
         Client.SendPacket(new TeleportCarPacket
         {
             Position = point.Position + new Vector3(0, HeightOffsetMeters, 0),
-            Direction = forward,
+            Direction = forward * TeleportCarPacket.DirectionSign,
             Velocity = forward * (speedKph / 3.6f)
         });
         Reply($"Teleported to {what}: point {pointId}, x {point.Position.X:F0} z {point.Position.Z:F0}");

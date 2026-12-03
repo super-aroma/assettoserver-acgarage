@@ -57,10 +57,16 @@ public class ACServerConfigurationValidator : AbstractValidator<ACServerConfigur
                 navi.RuleFor(n => n.Teleport).IsInEnum();
                 navi.RuleFor(n => n.TeleportCooldownSeconds).GreaterThanOrEqualTo(0);
                 navi.RuleFor(n => n.TeleportAfterContactSeconds).GreaterThanOrEqualTo(0);
+                navi.RuleFor(n => n.TeleportGhostSeconds).InclusiveBetween(0, 30);
+                navi.RuleFor(n => n.VoicePack).NotNull().Matches("^[A-Za-z0-9._-]*$").WithMessage("Navi.VoicePack is the name of a folder of navi/voice: letters, digits, '.', '_' and '-'");
+                navi.RuleFor(n => n.VoiceBaseUrl).Must(u => string.IsNullOrEmpty(u) || HttpUrl(u)).WithMessage("Navi.VoiceBaseUrl must be empty or an http or https address");
                 navi.RuleFor(n => n.RadioStations).NotNull();
                 // The players' games open these addresses
                 navi.RuleForEach(n => n.RadioStations).Must(s => s != null && HttpUrl(s.Url))
                     .WithMessage("Navi.RadioStations: every station needs a Url that is an http or https address");
+                navi.RuleFor(n => n.TestStreams).NotNull();
+                navi.RuleForEach(n => n.TestStreams).Must(s => s != null && HttpUrl(s.Url))
+                    .WithMessage("Navi.TestStreams: every stream needs a Url that is an http or https address");
             });
 
             extra.RuleFor(x => x.AiParams).ChildRules(aiParams =>

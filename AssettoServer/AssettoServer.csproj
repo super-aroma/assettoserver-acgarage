@@ -90,6 +90,14 @@
         <!-- and for the server browser heartbeat (OnlineLobby) -->
         <EmbeddedResource Include="acg-features.json" LogicalName="AssettoServer.acg-features.json" />
     </ItemGroup>
+    <ItemGroup>
+        <!-- ACGarage (Navi): what ships next to the server: voice packs (navi/voice/<pack>/manifest.json, clips/<id>.mp3,
+             CREDITS.txt) and the names of tracks (navi/<track>.yml). Nothing is there until a pack is added -->
+        <ContentWithTargetPath Include="navi\**\*">
+            <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+            <TargetPath>navi\%(RecursiveDir)%(Filename)%(Extension)</TargetPath>
+        </ContentWithTargetPath>
+    </ItemGroup>
     <ItemGroup Condition="'$(RuntimeIdentifier)' == 'linux-x64'">
         <ContentWithTargetPath Include="Redist/libsteam_api.so">
             <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
@@ -143,6 +151,8 @@
         <EmbeddedResource Include="Server\Lua\assettoserver.lua" />
         <None Remove="Server\Driving\acg_driving.lua" />
         <EmbeddedResource Include="Server\Driving\acg_driving.lua" />
+        <None Remove="Server\Navi\acg_navi.lua" />
+        <EmbeddedResource Include="Server\Navi\acg_navi.lua" />
         <None Remove="Assets\logo_42.png" />
         <EmbeddedResource Include="Assets\logo_42.png" />
         <None Remove="Assets\srp-logo-new.png" />
