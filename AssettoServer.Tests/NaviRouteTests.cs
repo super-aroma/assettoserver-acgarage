@@ -250,6 +250,80 @@ public class NaviRouteTests
         Assert.That(route.Manoeuvres[1].Announce, Is.False, "the driver is busy with the fork");
     }
 
+    /// <summary>The way along the lane split through the left or the right lane: from x = 100 to 2500</summary>
+    private static NaviRoute ThroughTheSplit(RoadGraph g, bool right)
+    {
+        int before = NaviGraphTests.EdgeAt(g, 500, 0), lane = NaviGraphTests.EdgeAt(g, 1075, right ? 9 : -6), after = NaviGraphTests.EdgeAt(g, 2500, 0);
+        var from = new RoadSnap(-1, before, g.Project(before, P(100, 1.5f)).Offset, 0);
+        var to = new RoadSnap(-1, after, g.Project(after, P(2500, 1.5f)).Offset, 0);
+        return NaviGuidance.Build(g, new RoutePath([before, lane, after], from, to, 0), P(2500, 1.5f));
+    }
+
+    [Test]
+    public void LanesThatPartAndMeetAgain_AreNeitherAForkNorAMerge()
+    {
+        var g = NaviRoads.LaneSplit().Graph();
+        int before = NaviGraphTests.EdgeAt(g, 500, 0), left = NaviGraphTests.EdgeAt(g, 1075, -6), right = NaviGraphTests.EdgeAt(g, 1075, 9);
+        Assert.That(g.Out(before).ToArray(), Is.EquivalentTo(new[] { left, right }), $"the lines part into two edges\n{NaviGraphTests.Describe(g)}");
+        Assert.That(g.EdgeTo[left], Is.EqualTo(g.EdgeTo[right]), "and meet again at one node");
+
+        Assert.Multiple(() =>
+        {
+            // Whichever lane the route is drawn through (the router takes one of the two), nothing to say
+            Assert.That(Kinds(ThroughTheSplit(g, right: false)), Is.EqualTo("arrive:ahead"));
+            Assert.That(Kinds(ThroughTheSplit(g, right: true)), Is.EqualTo("arrive:ahead"));
+            Assert.That(Kinds(Route(g, P(100, 0), P(2500, 0))), Is.EqualTo("arrive:ahead"));
+            // A car between the two lines: where they meet again, nobody joins the road
+            Assert.That(Kinds(Route(g, P(1075, 9), P(2500, 3))), Is.EqualTo("arrive:ahead"));
+            Assert.That(Kinds(Route(g, P(1075, -6), P(2500, 0))), Is.EqualTo("arrive:ahead"));
+            // A destination between them: the route ends in one of the lanes, so which one is said
+            Assert.That(Kinds(Route(g, P(100, 0), P(1100, 9), exact: true)), Is.EqualTo("fork:right arrive:ahead"));
+        });
+
+        // The right lane ends 200 m after the lines meet again: the end of the lane that was drawn apart, as after a merge
+        var drop = new TestRoad()
+            .Lane("a", P(0, 0), P(1000, 0), P(1030, -6), P(1120, -6), P(1150, 0), P(4000, 0))
+            .Lane("b", P(0, 3), P(1000, 3), P(1030, 9), P(1120, 9), P(1150, 3), P(1350, 3))
+            .Graph();
+        Assert.That(Kinds(Route(drop, P(100, 0), P(2500, 0))), Is.EqualTo("arrive:ahead"), NaviGraphTests.Describe(drop));
+    }
+
+    [Test]
+    public void LanesThatPart_AreAForkOnlyWhenApartForLongOrNamed()
+    {
+        var names = NaviAnnotationFile.Parse("""
+            track: test_track
+            version: 3
+            names:
+              heiwajima: { ja: 平和島, kana: へいわじま, en: Heiwajima }
+            junctions:
+              - at: [1008, 1.5]
+                kind: jct
+                name: heiwajima
+            """);
+        var g = NaviRoads.LaneSplit().Graph();
+        var named = Navi(g, names).Annotations!;
+        Assert.That(named.Junctions.Keys, Is.EqualTo(new[] { g.EdgeTo[NaviGraphTests.EdgeAt(g, 500, 0)] }), string.Join("\n", named.Report));
+        // Apart for 600 m: farther than lanes of one road go apart (RejoinMeters), two roads that meet again
+        var far = NaviRoads.LaneSplit(600).Graph();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(Kinds(ThroughTheSplit(g, right: true)), Is.EqualTo("arrive:ahead"));
+
+            // What the annotation names is said, a split or not
+            var namedSplit = NaviGuidance.Build(g, ThroughTheSplit(g, right: true).Path, P(2500, 1.5f), named);
+            Assert.That(Kinds(namedSplit), Is.EqualTo("fork:right merge-caution:left arrive:ahead"));
+            Assert.That(namedSplit.Manoeuvres[0].Name?.Ja, Is.EqualTo("平和島"));
+            Assert.That(namedSplit.Manoeuvres[1].Announce, Is.False, "the merge right after the fork is not said");
+
+            var longSplit = ThroughTheSplit(far, right: true);
+            Assert.That(Kinds(longSplit), Is.EqualTo("fork:right merge-caution:left arrive:ahead"));
+            Assert.That(longSplit.Manoeuvres[0].Announce, Is.True);
+            Assert.That(longSplit.Manoeuvres[1].Announce, Is.True, "the other road joins 600 m after the fork");
+        });
+    }
+
     [Test]
     public void OneWay_ARouteGoesAroundTheRingNotBack()
     {
