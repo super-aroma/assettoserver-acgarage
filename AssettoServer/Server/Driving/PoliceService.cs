@@ -373,7 +373,9 @@ public sealed class PoliceService : BackgroundService
         if (!_driving.Enabled) return;
         var aiParams = _configuration.Extra.AiParams;
         bool driverTypes = _configuration.Extra.EnableAi && aiParams.DriverTypes.Enabled && aiParams.FollowingModel == AiFollowingModel.Acc && aiParams.LaneChanges.Enabled;
-        var aiModels = _entryCarManager.EntryCars.Where(c => c.AiMode != AiMode.None && c.DriverTypes.Contains(AiDriverType.Police)).Select(c => c.Model).ToList();
+        // The entry list's slots, not the cars' AiMode: without EnableAi every car is None, and the warning below says why
+        var aiModels = _configuration.EntryList.Cars.Take(_entryCarManager.EntryCars.Length)
+            .Where(e => e.AiMode != AiMode.None && AiDriverTypes.Parse(e.AiDriverTypes).Contains(AiDriverType.Police)).Select(e => e.Model).ToList();
         int playerSlots = _entryCarManager.EntryCars.Count(c => c.IsPoliceSlot);
         foreach (var (warning, line) in StatusLines(_params.Enabled, _params.SpeedCapKph, driverTypes, aiModels, playerSlots))
         {
