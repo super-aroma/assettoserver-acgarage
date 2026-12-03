@@ -321,7 +321,7 @@ public static class NaviJson
     ];
 
     public static byte[] Info(NaviParams p, string track, bool official, RoadGraph? graph, string? graphHash, int graphBytes, NaviAnnotations? notes, IReadOnlyList<NaviLandmark> landmarks,
-        NaviVoice? voice = null)
+        NaviVoice? voice = null, NaviRadioRelay? relay = null)
     {
         var buffer = new ArrayBufferWriter<byte>();
         using (var w = new Utf8JsonWriter(buffer, Options))
@@ -404,11 +404,25 @@ public static class NaviJson
                     w.WriteStartObject();
                     w.WriteString("name", string.IsNullOrWhiteSpace(station.Name) ? station.Url : station.Name);
                     w.WriteString("url", station.Url);
+                    if (relay?.RelayId(station) is { } id) w.WriteNumber("relay", id);
                     w.WriteEndObject();
                 }
             }
 
             w.WriteEndArray();
+
+            // HLS through this server: /acg/navi/radio/<car id>/<the player's key>/<relay id of a station>.<format> (or
+            // url.<format>?u=<address> with mode any); the key is in the path as the media player sends no headers
+            var relayMode = relay?.Mode ?? NaviRadioRelayMode.Off;
+            w.WriteStartObject("radioRelay");
+            w.WriteString("mode", relayMode.ToString().ToLowerInvariant());
+            w.WriteStartArray("formats");
+            if (relay != null)
+                foreach (string format in relay.Formats)
+                    w.WriteStringValue(format);
+            w.WriteEndArray();
+            w.WriteString("format", relay == null || relayMode == NaviRadioRelayMode.Off ? "aac" : NaviRadioRelay.FormatName(relay.DefaultFormat));
+            w.WriteEndObject();
 
             // For the diagnostics page of the window: more addresses to try (other formats than the stations')
             w.WriteStartArray("testStreams");
@@ -418,6 +432,7 @@ public static class NaviJson
                 w.WriteStartObject();
                 w.WriteString("name", string.IsNullOrWhiteSpace(stream.Name) ? stream.Url : stream.Name);
                 w.WriteString("url", stream.Url);
+                if (relay?.RelayId(stream) is { } id) w.WriteNumber("relay", id);
                 w.WriteEndObject();
             }
 

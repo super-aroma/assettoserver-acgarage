@@ -67,6 +67,15 @@ public class ACServerConfigurationValidator : AbstractValidator<ACServerConfigur
                 navi.RuleFor(n => n.TestStreams).NotNull();
                 navi.RuleForEach(n => n.TestStreams).Must(s => s != null && HttpUrl(s.Url))
                     .WithMessage("Navi.TestStreams: every stream needs a Url that is an http or https address");
+                navi.RuleFor(n => n.RadioRelay).IsInEnum();
+                navi.RuleFor(n => n.RadioRelayFormat).IsInEnum();
+                navi.RuleFor(n => n.RadioRelayFfmpeg).NotNull();
+                navi.RuleFor(n => n.RadioRelayMp3Kbps).InclusiveBetween(32, 320);
+                navi.RuleFor(n => n.RadioRelayMaxStations).InclusiveBetween(1, 32);
+                navi.RuleFor(n => n.RadioRelayMaxListenersPerPlayer).InclusiveBetween(1, 4);
+                navi.RuleFor(n => n.RadioRelayDenyHosts).NotNull();
+                navi.RuleForEach(n => n.RadioRelayDenyHosts).Must(h => h != null && System.Text.RegularExpressions.Regex.IsMatch(h.Trim(), @"^[A-Za-z0-9*][A-Za-z0-9*.-]*$"))
+                    .WithMessage("Navi.RadioRelayDenyHosts: every entry is a host name (example.com) or a pattern with * (*.example.com), without scheme, port or path");
             });
 
             extra.RuleFor(x => x.AiParams).ChildRules(aiParams =>

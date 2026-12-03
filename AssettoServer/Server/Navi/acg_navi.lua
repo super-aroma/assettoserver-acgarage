@@ -550,7 +550,7 @@ function Info.apply(data)
   Info.official = data.official == true
   Info.radio = {}
   for _, s in ipairs(type(data.radio) == 'table' and data.radio or {}) do
-    if type(s) == 'table' and Stations.valid(s.url) then Info.radio[#Info.radio + 1] = { name = tostring(s.name or s.url), url = s.url } end
+    if type(s) == 'table' and Stations.valid(s.url) then Info.radio[#Info.radio + 1] = { name = tostring(s.name or s.url), url = s.url, relay = tonumber(s.relay) } end
   end
   -- Ids of the server are 0-based positions in its lists
   Info.landmarks = {}
@@ -1556,16 +1556,46 @@ function Radio.askMeta(url)
   end)
 end
 
+-- HLS (.m3u8), which the media player can't play, through the server (/acg/navi/radio): by the station's relay id, or
+-- by its address where the server relays the players' own too (RadioRelay: Any). The media player sends no headers,
+-- so the player's key goes in the path. "#relay-aac", "#relay-mp3" or "#relay-none" after an address (the diagnostics
+-- page) asks for that format or for the address itself; else the server's default. The address itself when the
+-- server doesn't relay it
+function Radio.isHls(url)
+  local lower = tostring(url):lower()
+  return lower:match('%.m3u8$') ~= nil or lower:match('%.m3u8[?#]') ~= nil
+end
+
+function Radio.source(station)
+  local url, via = station.url, nil
+  local plain, asked = url:match('^(.-)#relay%-(%a+)$')
+  if plain then url, via = plain, asked end
+  local relay = Info.data and Info.data.radioRelay
+  if via == 'none' or type(relay) ~= 'table' or relay.mode == 'off' or not Net.base or not Net.hasKey then return url end
+  local path
+  if station.relay ~= nil then
+    path = string.format('%d', tonumber(station.relay) or -1)
+  elseif relay.mode == 'any' and (via or Radio.isHls(url)) then
+    path = 'url'
+  else
+    return url
+  end
+  local format = (via == 'aac' or via == 'mp3') and via or (relay.format == 'mp3' and 'mp3' or 'aac')
+  local address = Net.base .. '/acg/navi/radio/' .. tostring(Net.headers['X-Car-Id']) .. '/' .. tostring(Net.headers['X-Api-Key']) .. '/' .. path .. '.' .. format
+  if path == 'url' then address = address .. '?u=' .. (url:gsub('[^%w%-%._~]', function(c) return string.format('%%%02X', c:byte()) end)) end
+  return address
+end
+
 function Radio.play(station)
   local player = Radio.ensurePlayer()
   if not player then
     Radio.state = 'failed'
     return false
   end
-  Radio.url, Radio.name = station.url, station.name
+  Radio.url, Radio.name, Radio.relay = station.url, station.name, station.relay
   Radio.state, Radio.startedAt = 'connecting', now
   Radio.applied = Radio.volume()
-  method(player, 'setSource', station.url)
+  method(player, 'setSource', Radio.source(station))
   method(player, 'setMuted', opts.streamer)
   method(player, 'setVolume', Radio.applied)
   method(player, 'play')
@@ -1579,13 +1609,13 @@ function Radio.stop()
     method(Radio.player, 'pause')
     method(Radio.player, 'setSource', nil)
   end
-  Radio.state, Radio.url, Radio.name = 'stopped', nil, nil
+  Radio.state, Radio.url, Radio.name, Radio.relay = 'stopped', nil, nil, nil
 end
 
 -- Diagnostics: plays an address for a few seconds and notes whether and how soon it sounds
 function Radio.startTest(station, results)
   if Radio.test then return end
-  local before = Radio.state ~= 'stopped' and { url = Radio.url, name = Radio.name } or nil
+  local before = Radio.state ~= 'stopped' and { url = Radio.url, name = Radio.name, relay = Radio.relay } or nil
   Radio.test = { url = station.url, at = now, before = before, results = results }
   results[station.url] = { state = 'testing' }
   if not Radio.play(station) then
@@ -3015,15 +3045,27 @@ Diag.apis = {
   { 'os.preciseClock', function() return os.preciseClock end },
 }
 
--- The streams to try: the server's stations and test addresses, then the player's own
+-- The streams to try: the server's stations and test addresses, then the player's own. One the server relays is tried
+-- three ways: as it is, and through the server as AAC and as MP3 (which of them the media player plays)
 function Diag.streamList()
   local list = {}
-  for _, s in ipairs(Info.radio) do list[#list + 1] = s end
+  local relay = Info.data and type(Info.data.radioRelay) == 'table' and Info.data.radioRelay or {}
+  local function add(s)
+    if s.relay == nil and not (relay.mode == 'any' and Radio.isHls(s.url)) then
+      list[#list + 1] = s
+      return
+    end
+    list[#list + 1] = { name = s.name .. ' (direct)', url = s.url .. '#relay-none', relay = s.relay }
+    for _, format in ipairs(type(relay.formats) == 'table' and relay.formats or {}) do
+      if format == 'aac' or format == 'mp3' then list[#list + 1] = { name = s.name .. ' (server ' .. format:upper() .. ')', url = s.url .. '#relay-' .. format, relay = s.relay } end
+    end
+  end
+  for _, s in ipairs(Info.radio) do add(s) end
   local tests = Info.data and Info.data.testStreams
   for _, s in ipairs(type(tests) == 'table' and tests or {}) do
-    if type(s) == 'table' and Stations.valid(s.url) then list[#list + 1] = { name = tostring(s.name or s.url), url = s.url } end
+    if type(s) == 'table' and Stations.valid(s.url) then add({ name = tostring(s.name or s.url), url = s.url, relay = tonumber(s.relay) }) end
   end
-  for _, s in ipairs(Stations.list()) do list[#list + 1] = s end
+  for _, s in ipairs(Stations.list()) do add(s) end
   return list
 end
 
@@ -3056,6 +3098,10 @@ function Diag.lines()
   add('voice: %s%s, sentences %s, played %d, last start %s, failures %d', Voice.state, Voice.suspect and ' (no sound reported)' or '', opts.join and 'joined' or 'clip by clip', Voice.played,
     Voice.latencyMs and string.format('%.0f ms after play()', Voice.latencyMs) or 'not measured', Voice.failures)
   add('radio: %s%s', Radio.state, Radio.heardAfter and Radio.state == 'playing' and string.format(', heard after %.1f s', Radio.heardAfter) or '')
+  local relay = Info.data and type(Info.data.radioRelay) == 'table' and Info.data.radioRelay
+  if relay then
+    add('radio relay: %s, formats %s, default %s', tostring(relay.mode), type(relay.formats) == 'table' and table.concat(relay.formats, ' ') or '-', tostring(relay.format))
+  end
   for _, s in ipairs(Diag.streamList()) do
     local result = Diag.streams[s.url]
     add('stream %s (%s): %s', s.name, s.url, result and (result.state .. (result.seconds and string.format(' after %.1f s', result.seconds) or '')) or 'not tested')
