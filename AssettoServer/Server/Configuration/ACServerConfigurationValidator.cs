@@ -39,6 +39,7 @@ public class ACServerConfigurationValidator : AbstractValidator<ACServerConfigur
                     courtesy.RuleFor(c => c.LetInBehindMeters).GreaterThan(0);
                     courtesy.RuleFor(c => c.CutInBrakingMs2).GreaterThan(0);
                     courtesy.RuleFor(c => c.CutInWatchSeconds).GreaterThanOrEqualTo(0);
+                    courtesy.RuleFor(c => c.LetInMaxClosingKph).GreaterThanOrEqualTo(0);
                     courtesy.RuleFor(c => c.MadeWayAheadMeters).GreaterThan(0);
                     courtesy.RuleFor(c => c.MadeWayPassSeconds).GreaterThan(0);
                     courtesy.RuleFor(c => c.HazardMinSeconds).GreaterThanOrEqualTo(0).LessThanOrEqualTo(c => c.HazardMaxSeconds);

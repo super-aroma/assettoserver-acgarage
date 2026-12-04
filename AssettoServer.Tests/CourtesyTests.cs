@@ -118,6 +118,45 @@ public class CourtesyTests
         Assert.That(follower.Toasts, Is.Empty);
     }
 
+    /// <summary>
+    /// The car behind was catching up (105 km/h behind 80 km/h): the player moved over in front of it, nobody let it in,
+    /// even though the car behind slows down only gently
+    /// </summary>
+    [Test]
+    public void LetIn_NotWhenTheCarBehindIsCatchingUp()
+    {
+        using var sim = Sim();
+        var follower = Player(sim, 3, 1000, 105, Guid2);
+        var mover = Player(sim, 0, 1035, 80, Guid1);
+        follower.BrakeMs2 = 3;
+        ChangeLane(sim, mover, 3);
+        Assert.That(mover.X - follower.X, Is.InRange(5, 40), "moved over in front of it");
+        follower.DesiredSpeed = 80 / 3.6f;
+        Hazards(sim, mover);
+        Assert.That(mover.Toasts, Is.Empty);
+        Assert.That(follower.Toasts, Is.Empty);
+    }
+
+    /// <summary>
+    /// The car behind drifted toward the player's lane without leaving its own (1.4 m from the middle of the player's
+    /// lane, the middle of the other 1.6 m away): when the player moves to the other lane, it made way, it wasn't let in
+    /// </summary>
+    [Test]
+    public void LetIn_NotTheCarBehindInTheLaneItLeaves()
+    {
+        using var sim = Sim();
+        var follower = Player(sim, 3, 1000, 80, Guid2);
+        var mover = Player(sim, 6, 1025, 80, Guid1);
+        sim.Run(1);
+        follower.TargetZ = 4.6f;
+        sim.Run(2);
+        Assert.That(follower.Z, Is.EqualTo(4.6f).Within(0.05f));
+        ChangeLane(sim, mover, 3);
+        Hazards(sim, mover);
+        Assert.That(mover.Toasts, Is.Empty);
+        Assert.That(follower.Toasts, Is.Empty);
+    }
+
     // Made way --------------------------------------------------------------------------------------------------------
 
     /// <summary>The slower car ahead leaves the player's lane, the player passes it and thanks it</summary>

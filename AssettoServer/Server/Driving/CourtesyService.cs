@@ -26,16 +26,19 @@ public enum CourtesyKind
 /// <summary>
 /// ACGarage (Driving.Courtesy): thank-you hazards. The lanes of the players and of the AI cars near them are followed
 /// on the AI spline (a lane change counts once the car is near the middle of the new lane):
-/// - let in: a car changes lanes in front of a car up to LetInBehindMeters behind it in the new lane, which doesn't
-///   brake harder than CutInBrakingMs2 in the next CutInWatchSeconds (else it was a cut-in);
+/// - let in: a car changes lanes in front of a car up to LetInBehindMeters behind it in the new lane, which wasn't
+///   catching up faster than LetInMaxClosingKph (it was there, not closing in) and doesn't brake harder than
+///   CutInBrakingMs2 in the next CutInWatchSeconds (else it was a cut-in);
 /// - made way: the car up to MadeWayAheadMeters ahead in the lane of a player leaves it, and the player passes it within
 ///   MadeWayPassSeconds.
 /// A player who then switches the hazards on within HazardWithinSeconds, for HazardMinSeconds to HazardMaxSeconds,
 /// thanks the other car: points for both when it is a player (and Cr for the one thanked), for the thanker when it is an
-/// AI car. An AI car let in by a player thanks it itself: two flashes of the hazards and points for the player (not
-/// Jerk drivers, police on duty or lane closure cars). The hazards of the players come with their position updates
-/// (CarStatusFlags.HazardsOn). Limits: the same two cars once per SamePairMinutes, MaxPerHour thanks given and received
-/// per player, both at MinSpeedKph or faster, no contact between the two in the last NoContactSeconds.
+/// AI car. A car around a lane change is in a lane when it committed to it and is nearest to it now (a car that drifted
+/// toward another lane without committing is not in the lane it left). An AI car let in by a player thanks it itself:
+/// two flashes of the hazards and points for the player (not Jerk drivers, police on duty or lane closure cars). The
+/// hazards of the players come with their position updates (CarStatusFlags.HazardsOn). Limits: the same two cars once
+/// per SamePairMinutes, MaxPerHour thanks given and received per player, both at MinSpeedKph or faster, no contact
+/// between the two in the last NoContactSeconds. Each thanks counted is logged with what was judged.
 /// </summary>
 public sealed class CourtesyService : BackgroundService
 {
@@ -66,7 +69,10 @@ public sealed class CourtesyService : BackgroundService
         public float Speed;
         public float Braking;
         public int Lanes = -1;
+        /// <summary>The lane it committed to (a lane change counts near the middle of the new lane)</summary>
         public int Lane = -1;
+        /// <summary>The lane it is nearest to now (-1: off the spline or against the lanes)</summary>
+        public int NearestLane = -1;
         public long SeenAt;
         public readonly Queue<(long At, float Speed)> Speeds = new();
         public bool HazardsOn;
@@ -88,6 +94,8 @@ public sealed class CourtesyService : BackgroundService
         public long ThankedAt = -1;
         public float ThankerKph;
         public float OtherKph;
+        /// <summary>Let in: how far behind the other car was (m), for the log</summary>
+        public float Gap;
         /// <summary>The thanker is an AI car let in by the other car, a player: it thanks by itself</summary>
         public bool AiThanks;
     }
@@ -261,6 +269,7 @@ public sealed class CourtesyService : BackgroundService
         if (player != null) ObserveHazards(car, (player.Status.StatusFlag & CarStatusFlags.HazardsOn) != 0, now);
 
         var (pointId, distanceSquared) = _spline!.WorldToSpline(car.Position);
+        car.NearestLane = -1;
         if (pointId < 0 || distanceSquared > MaxDistanceToSplineMeters * MaxDistanceToSplineMeters)
         {
             car.Lanes = car.Lane = -1;
@@ -280,6 +289,7 @@ public sealed class CourtesyService : BackgroundService
         var lanes = _spline.GetLanes(pointId);
         int index = lanes.IndexOf(pointId);
         if (lanes.Length == 0 || index < 0) return;
+        car.NearestLane = index;
         if (lanes.Length != car.Lanes || car.Lane < 0)
         {
             // A new road or another number of lanes: the lane it is in, no lane change
@@ -341,7 +351,9 @@ public sealed class CourtesyService : BackgroundService
         var normal = Vector3.Normalize(Vector3.Cross(Vector3.UnitY, car.Forward));
         foreach (var other in _cars.Values)
         {
-            if (other == car || other.SeenAt != car.SeenAt || other.Lanes != car.Lanes || other.Lane != lane) continue;
+            // In that lane: committed to it and nearest to it now (a car that drifted toward another lane without
+            // committing is not behind in the lane it left)
+            if (other == car || other.SeenAt != car.SeenAt || other.Lanes != car.Lanes || other.Lane != lane || other.NearestLane != lane) continue;
             if (playersOnly && other.Player == null) continue;
             var offset = car.Position - other.Position;
             float along = Vector3.Dot(offset, car.Forward);
@@ -359,15 +371,18 @@ public sealed class CourtesyService : BackgroundService
 
     private void OnLaneChange(Car mover, int from, int to, long now)
     {
-        // Let in: the car behind in the new lane
-        if (Behind(mover, to, _params.LetInBehindMeters, false) is { } follower && follower.Speed >= MovingSpeed)
+        // Let in: the car behind in the new lane, not catching up (a car closing in was cut off or simply had a car move
+        // over in front of it: it didn't make room)
+        if (Behind(mover, to, _params.LetInBehindMeters, false) is { } follower && follower.Speed >= MovingSpeed
+            && (follower.Speed - mover.Speed) * 3.6f <= _params.LetInMaxClosingKph)
         {
+            float gap = Vector3.Dot(mover.Position - follower.Position, mover.Forward);
             if (mover.Player != null)
             {
                 _pending.Add(new Pending
                 {
                     Kind = CourtesyKind.LetIn, Thanker = mover, Other = follower, At = now, WatchUntil = now + (long)(_params.CutInWatchSeconds * 1000),
-                    ThankerKph = mover.Speed * 3.6f, OtherKph = follower.Speed * 3.6f
+                    ThankerKph = mover.Speed * 3.6f, OtherKph = follower.Speed * 3.6f, Gap = gap
                 });
             }
             else if (mover.Ai is { CanThank: true } && follower.Player != null && _params.AiThanks)
@@ -375,7 +390,7 @@ public sealed class CourtesyService : BackgroundService
                 _pending.Add(new Pending
                 {
                     Kind = CourtesyKind.LetIn, Thanker = mover, Other = follower, At = now, WatchUntil = now + (long)(_params.CutInWatchSeconds * 1000),
-                    ThankerKph = mover.Speed * 3.6f, OtherKph = follower.Speed * 3.6f, AiThanks = true
+                    ThankerKph = mover.Speed * 3.6f, OtherKph = follower.Speed * 3.6f, Gap = gap, AiThanks = true
                 });
             }
         }
@@ -488,7 +503,7 @@ public sealed class CourtesyService : BackgroundService
         var flags = other != null ? HudToastFlags.Player : HudToastFlags.None;
         _driving.Reward(thanker, points, 0, DrivingNotice.Courtesy, total => _driving.Messages.Courtesy(points, total),
             HudPackets.Toast(HudToastKind.Courtesy, points, other: HudEncode.SessionId(other), flags: flags));
-        Log.Debug("Courtesy: {Name} thanked {Other} ({Kind})", thanker.Client?.Name, other?.Client?.Name ?? "an AI car", pending.Kind);
+        Log.Information("Courtesy: {Name} thanked {Other} ({What})", thanker.Client?.Name, other?.Client?.Name ?? "an AI car", Describe(pending));
 
         if (other == null || !UnderHourlyLimit(_received, pending.Other.Key, now)) return;
         Count(_received, pending.Other.Key, now);
@@ -508,11 +523,17 @@ public sealed class CourtesyService : BackgroundService
         _pairs[Pair(pending.Thanker.Key, pending.Other.Key)] = now;
         Count(_received, pending.Other.Key, now);
         ai.ThankWithHazards(now);
+        Log.Information("Courtesy: an AI car thanked {Name} ({What})", player.Client?.Name, Describe(pending));
 
         int points = _params.AiThanksPoints;
         _driving.Reward(player, points, 0, DrivingNotice.CourtesyThanked, total => _driving.Messages.CourtesyThanked(null, points, 0, total),
             HudPackets.Toast(HudToastKind.CourtesyThanked, points));
     }
+
+    /// <summary>What was thanked, for the log: the kind, the gap of a let-in, the speeds of the thanker and the other car</summary>
+    private static string Describe(Pending pending) => pending.Kind == CourtesyKind.LetIn
+        ? $"let in, {pending.Gap:F0} m behind, {pending.ThankerKph:F0} / {pending.OtherKph:F0} km/h"
+        : $"made way, {pending.ThankerKph:F0} / {pending.OtherKph:F0} km/h";
 
     private void Forget(long now)
     {

@@ -188,12 +188,14 @@ public class PoliceParams
 [UsedImplicitly(ImplicitUseKindFlags.Assign, ImplicitUseTargetFlags.WithMembers)]
 public class CourtesyParams
 {
-    [YamlMember(Description = "Thank-you hazards (official servers only): the hazards on for HazardMinSeconds to HazardMaxSeconds, switched on within HazardWithinSeconds after being let in (a lane change in front of a car up to LetInBehindMeters behind in the new lane that didn't have to brake harder than CutInBrakingMs2) or after passing a car that left the lane ahead (within MadeWayAheadMeters, passed within MadeWayPassSeconds)")]
+    [YamlMember(Description = "Thank-you hazards (official servers only): the hazards on for HazardMinSeconds to HazardMaxSeconds, switched on within HazardWithinSeconds after being let in (a lane change in front of a car up to LetInBehindMeters behind in the new lane that wasn't catching up faster than LetInMaxClosingKph and didn't have to brake harder than CutInBrakingMs2) or after passing a car that left the lane ahead (within MadeWayAheadMeters, passed within MadeWayPassSeconds)")]
     public bool Enabled { get; set; } = true;
     public float LetInBehindMeters { get; set; } = 40;
     [YamlMember(Description = "The car behind braking harder than this (m/s^2) within CutInWatchSeconds after the lane change: a cut-in, no thanks")]
     public float CutInBrakingMs2 { get; set; } = 4;
     public float CutInWatchSeconds { get; set; } = 3;
+    [YamlMember(Description = "The car behind closing in faster than this (km/h) at the lane change: it was catching up, not making room (no thanks, and an AI car doesn't thank it)")]
+    public float LetInMaxClosingKph { get; set; } = 10;
     public float MadeWayAheadMeters { get; set; } = 80;
     public float MadeWayPassSeconds { get; set; } = 30;
     public float HazardMinSeconds { get; set; } = 1;
