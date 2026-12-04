@@ -37,11 +37,13 @@ Download `assetto-server-win-x64.zip` from [Releases](../../releases) (Linux bui
 
 Set it up like AssettoServer 0.0.54, see the [AssettoServer documentation](https://assettoserver.org/). To switch an existing 0.0.54 server, replace its server executable with `AssettoServer.exe` of the release. Configs stay the same.
 
-A Windows build of every push to `main` (newer than the latest release, not a release) is on GitHub: Actions → **Test** → the newest run on `main` → artifact `assetto-server-win-x64` (kept for 14 days, needs a GitHub login). You can also build it yourself, see [Building from source](#building-from-source).
+A Windows build of every push to `main` is also on GitHub: Actions → **Test** → the newest run on `main` → artifact `assetto-server-win-x64` (kept for 14 days, needs a GitHub login). You can also build it yourself, see [Building from source](#building-from-source).
 
 ### Releasing
 
-Push a tag `v*` (for example `v0.0.54-acg.2`): the **Build** workflow builds Windows and Linux and publishes a normal release marked latest, which AC Garage then downloads. A tag with `-pre` (for example `v0.0.54-acg.2-pre1`) makes a pre-release instead, which AC Garage ignores.
+Automatic: when a push to `main` passes the **Test** workflow, the **Release** workflow tags it with the next number (`v0.0.54-acg.6` → `v0.0.54-acg.7`), and the **Build** workflow builds Windows and Linux and publishes a normal release marked latest, which AC Garage then downloads. A push that only changes workflows, `docs/`, the relay kit or `*.md` files makes no release.
+
+By hand: push a tag `v*` and **Build** releases it. A tag with `-pre` (for example `v0.0.54-acg.7-pre1`) makes a pre-release, which AC Garage ignores. When the upstream version moves, tag the first release by hand (for example `v0.0.55-acg.1`); the automatic numbering continues from the newest tag.
 
 ## Configuration
 
