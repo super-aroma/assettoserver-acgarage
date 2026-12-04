@@ -51,7 +51,13 @@ public class NaviTrackNamesTests
                 Assert.That(route.Ja, Is.Not.Null.And.Not.Empty, $"route {route.Id}: ja");
                 Assert.That(route.Clip, Does.StartWith("rt."), $"route {route.Id}: clip");
                 Assert.That(route.Path, Has.Count.GreaterThanOrEqualTo(2), $"route {route.Id}: a path of at least two points");
+                Assert.That(route.Line, Is.Not.Null.And.Not.Empty, $"route {route.Id}: line");
+                if (route.Shield != null) Assert.That(route.Shield, Does.Match("^[A-Z]?[0-9]{0,2}$").And.Not.Empty, $"route {route.Id}: shield");
             }
+
+            // Both directions of a road are one line with one number
+            foreach (var line in file.Routes.GroupBy(r => r.Line))
+                Assert.That(line.Select(r => r.Shield).Distinct().Count(), Is.EqualTo(1), $"line {line.Key}: one shield");
 
             for (int i = 0; i < file.Junctions.Count; i++)
             {

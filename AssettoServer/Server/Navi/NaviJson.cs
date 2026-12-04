@@ -245,6 +245,8 @@ public static class NaviJson
                 w.WriteString("id", route.Id);
                 if (route.Ja != null) w.WriteString("ja", route.Ja);
                 if (route.En != null) w.WriteString("en", route.En);
+                if (!string.IsNullOrWhiteSpace(route.Line)) w.WriteString("line", route.Line);
+                if (!string.IsNullOrWhiteSpace(route.Shield)) w.WriteString("shield", route.Shield);
                 w.WriteStartArray("edges");
                 for (int e = 0; e < g.EdgeCount; e++)
                 {

@@ -103,6 +103,10 @@ public class NaviRouteEntry
     public string? Ja { get; set; }
     public string? En { get; set; }
     public string? Clip { get; set; }
+    /// <summary>The road both directions of a route belong to (the map gives a line one colour)</summary>
+    public string? Line { get; set; }
+    /// <summary>The route number of the signs (C1, 1, K1, B), drawn on the map; none where the road has no number</summary>
+    public string? Shield { get; set; }
     /// <summary>Speed limit (km/h), for the travel time</summary>
     public float? Speed { get; set; }
     /// <summary>A few points on the road, in driving order (x, z)</summary>
