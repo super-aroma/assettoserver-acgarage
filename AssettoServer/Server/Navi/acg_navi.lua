@@ -1615,19 +1615,32 @@ end
 -- The chime: the tone before a guidance sentence (the "ポーン" of a car navi). The server makes it, so it is the same
 -- with any pack and with none. It has a player of its own (the voice's two load the sentence meanwhile); the sentence
 -- starts when the tone has died away (Info.chime.lead), and the radio is down from the tone on.
+-- A second tone, the "ピンポーン" when the guidance starts (Info.chime.start), is played the same way by the same
+-- player: it holds one tone at a time, the one due next while it is quiet (Chime.idle, with the guidance). A server
+-- before it has none: the guidance then starts without a tone.
 
-local Chime = { player = nil, loaded = nil, played = 0 }
+local Chime = { player = nil, loaded = nil, holds = nil, quietAt = -100, played = 0 }
 
-function Chime.url()
+-- What the server says of a tone: 'start' the start's, anything else the guidance's
+function Chime.info(kind)
   local c = Info.chime
-  if type(c) ~= 'table' or type(c.url) ~= 'string' or not c.url:match('^/acg/navi/[%w%._%-/]+$') then return nil end
+  if kind == 'start' then c = type(c) == 'table' and c.start end
+  return type(c) == 'table' and c or nil
+end
+
+function Chime.url(kind)
+  local c = Chime.info(kind)
+  if not c or type(c.url) ~= 'string' or not c.url:match('^/acg/navi/[%w%._%-/]+$') then return nil end
   return Net.base .. c.url .. (c.rev and ('?r=' .. tostring(c.rev)) or '')
 end
 
-function Chime.usable() return opts.voice and opts.chime and ui.MediaPlayer ~= nil and Chime.player ~= false and Chime.url() ~= nil end
+function Chime.usable(kind) return opts.voice and opts.chime and ui.MediaPlayer ~= nil and Chime.player ~= false and Chime.url(kind) ~= nil end
 
 -- Seconds from the tone to the sentence
-function Chime.lead() return clamp((tonumber(Info.chime and Info.chime.lead) or 1000) / 1000, 0, 3) end
+function Chime.lead(kind)
+  local c = Chime.info(kind)
+  return clamp((tonumber(c and c.lead) or 1000) / 1000, 0, 3)
+end
 
 function Chime.get()
   if Chime.player == nil then
@@ -1639,36 +1652,39 @@ function Chime.get()
 end
 
 -- Loaded once, played from its start each time
-function Chime.preload()
-  if not Chime.usable() then return end
-  local player, url = Chime.get(), Chime.url()
+function Chime.preload(kind)
+  if not Chime.usable(kind) then return end
+  local player, url = Chime.get(), Chime.url(kind)
   if player and Chime.loaded ~= url then
     method(player, 'setSource', url)
     Chime.loaded = url
   end
+  Chime.holds = kind == 'start' and 'start' or 'guide'
 end
 
-function Chime.play()
-  if not Chime.usable() then return false end
-  Chime.preload()
+function Chime.play(kind)
+  if not Chime.usable(kind) then return false end
+  Chime.preload(kind)
   local player = Chime.get()
   if not player then return false end
   method(player, 'setCurrentTime', 0)
   method(player, 'setVolume', opts.voiceVol)
   method(player, 'play')
   Chime.played = Chime.played + 1
+  Chime.quietAt = now + clamp((tonumber(Chime.info(kind).ms) or 1100) / 1000, 0, 5)
   return true
 end
 
 function Chime.stop()
   if Chime.player then method(Chime.player, 'pause') end
+  Chime.quietAt = now
 end
 
 -- The navi switched itself off: the player lets go of the file
 function Chime.release()
   Chime.stop()
   if Chime.player then method(Chime.player, 'setSource', nil) end
-  Chime.loaded = nil
+  Chime.loaded, Chime.holds = nil, nil
 end
 
 local Voice = {
@@ -1691,8 +1707,11 @@ function Voice.update()
     Voice.warmed = true
     Voice.player(1)
   end
-  -- The chime is there with a pack and without one
-  if Info.state == 'ready' and not Chime.loaded and Chime.usable() then Chime.preload() end
+  -- The chime is there with a pack and without one. While it is quiet, its player holds the tone due next
+  if Info.state == 'ready' and now >= Chime.quietAt then
+    local due = Chime.idle()
+    if Chime.holds ~= due or not Chime.loaded then Chime.preload(due) end
+  end
   if Voice.state ~= 'none' or Info.state ~= 'ready' then return end
   local v = Info.voice
   if not (v.available and type(v.pack) == 'string' and v.pack:match('^[%w%._%-]+$')) or not ui.MediaPlayer then
@@ -1789,7 +1808,8 @@ function Voice.prepare(clips, fallback)
 end
 
 -- Queues a prompt: { clips, fallback, context (for the text), urgent, expires (it must start by then), gap (seconds
--- after the prompt before it), chime (the tone first: a guidance sentence), tag }. Returns the prompt
+-- after the prompt before it), chime (the tone first: true for a guidance sentence, 'start' for the start's tone),
+-- tag }. Returns the prompt
 function Voice.say(p)
   p.text = p.text or clipsText(p.clips, p.context)
   p.spoken = Voice.canSpeak() and Voice.resolve(p.clips, p.fallback) or nil
@@ -1842,8 +1862,8 @@ function Voice.start(p)
   Voice.caption, Voice.captionAt = p.text, now
   Voice.note(p, 'started')
   -- The tone first, then the sentence when it has died away (one that would start too late goes without it)
-  local lead = p.chime and not p.noChime and Chime.lead() or 0
-  if lead > 0 and Chime.play() then Voice.note(p, 'chime') else lead = 0 end
+  local lead = p.chime and not p.noChime and Chime.lead(p.chime) or 0
+  if lead > 0 and Chime.play(p.chime) then Voice.note(p, 'chime') else lead = 0 end
   p.lead, p.sayAt = lead, now + lead
   if p.spoken and lead == 0 then Voice.playPart(p, 1) end
   Voice.speaking = p.spoken ~= nil or lead > 0
@@ -1941,7 +1961,7 @@ function Voice.tick()
         -- The voice may have been switched off since the prompt was queued
         if nextPrompt.spoken and not Voice.canSpeak() then nextPrompt.spoken = nil end
         -- Its time is when the sentence starts: one that would be late after the chime goes without it
-        if nextPrompt.chime and nextPrompt.expires and now + Chime.lead() > nextPrompt.expires then nextPrompt.noChime = true end
+        if nextPrompt.chime and nextPrompt.expires and now + Chime.lead(nextPrompt.chime) > nextPrompt.expires then nextPrompt.noChime = true end
         Voice.start(nextPrompt)
         break
       end
@@ -2526,7 +2546,7 @@ end
 -- 500 m is nine seconds): early (a minute before), middle (25 s) and last (8 s, "まもなく"), each naming the distance
 -- at that moment in a round figure there is a clip for. A turn in the streets is called twice, nearer: 300 to 700 m
 -- before ("およそ300メートル先、交差点を、左折です。") and 80 to 200 m ("まもなく、左折です。"). Each call starts
--- with the chime.
+-- with the chime, and the guidance itself with the start's tone ("ピンポーン").
 
 local EARLY = { { 5000, 'dist.5km' }, { 3000, 'dist.3km' }, { 2000, 'dist.2km' }, { 1000, 'dist.1km' } }
 local MIDDLE = { { 1000, 'dist.1km' }, { 700, 'dist.700m' }, { 500, 'dist.500m' }, { 300, 'dist.300m' } }
@@ -2641,7 +2661,8 @@ function Guide.begin(route, rerouted)
   else
     Guide.quiet, Guide.reroutes = false, {}
     local context = { landmark = route.landmark }
-    Guide.say({ clips = route.say.start, fallback = { 'sys.start', 'sys.caution' }, context = context, tag = 'start' })
+    -- "ピンポーン", then "ルート案内を開始します。" (only here: not after a re-route, and not when the route only changes)
+    Guide.say({ clips = route.say.start, fallback = { 'sys.start', 'sys.caution' }, context = context, tag = 'start', chime = 'start' })
     if #route.say.remaining > 0 then
       Guide.say({ clips = append(append({}, route.say.remaining), route.say.eta), fallback = route.say.remaining, tag = 'remaining' })
     end
@@ -2653,6 +2674,17 @@ function Guide.start()
   if Route.state ~= 'ready' or not Route.data then return false end
   Guide.begin(Route.data, false)
   return true
+end
+
+-- The tone the chime's player holds while it is quiet: the start's while a route waits for its guidance to be started
+-- and while the sentence of the start waits in the queue (so that it sounds at once), else the guidance's
+function Chime.idle()
+  if not Chime.info('start') then return 'guide' end
+  if not Guide.active and Route.state == 'ready' then return 'start' end
+  for _, p in ipairs(Voice.queue) do
+    if p.chime == 'start' then return 'start' end
+  end
+  return 'guide'
 end
 
 function Guide.stop(announce)
@@ -4798,8 +4830,8 @@ function Diag.lines()
   add('media players: %s (Media Foundation: %s)', ui.MediaPlayer and 'yes' or 'no', Diag.media)
   add('voice: %s%s, sentences %s, played %d, last start %s, failures %d', Voice.state, Voice.suspect and ' (no sound reported)' or '', opts.join and 'joined' or 'clip by clip', Voice.played,
     Voice.latencyMs and string.format('%.0f ms after play()', Voice.latencyMs) or 'not measured', Voice.failures)
-  add('chime: %s, %s, played %d', opts.chime and 'on' or 'off', Chime.player == false and 'no player' or not Chime.url() and 'none from the server'
-    or Chime.loaded and 'loaded' or 'not loaded', Chime.played)
+  add('chime: %s, %s, played %d, start tone %s', opts.chime and 'on' or 'off', Chime.player == false and 'no player' or not Chime.url() and 'none from the server'
+    or Chime.loaded and 'loaded' or 'not loaded', Chime.played, not Chime.url('start') and 'none from the server' or Chime.holds == 'start' and 'loaded' or 'not loaded')
   -- The PC's music: are the functions there, and what does it read now
   local function has(name) return field(ac, name) ~= nil and 'yes' or 'no' end
   add('music: currentlyPlaying %s, mediaPlayPause %s, mediaNextTrack %s, mediaPreviousTrack %s, pause for the voice %s, keys sent %d', has('currentlyPlaying'),
