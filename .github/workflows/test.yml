@@ -38,3 +38,12 @@ jobs:
         name: assetto-server-win-x64
         path: out-win-x64/
         retention-days: 14
+
+  # The script that numbers the automatic releases (release.yml)
+  release-tag:
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v4
+    - name: Test
+      run: bash .github/scripts/next-release-tag.test.sh

@@ -1,0 +1,47 @@
+name: Release
+# After each merge to main whose tests pass: the next v<upstream>-acg.<n> tag and its release, built by dotnet.yml.
+# AC Garage's "更新" (and its update before starting) then finds it. Nothing to tag by hand; a tag pushed by hand
+# still releases through dotnet.yml, and the numbering continues from the newest tag
+on:
+  workflow_run:
+    workflows: [Test]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+# One at a time, the others waiting in order (queue: max; the default keeps only one waiting and cancels the older
+# one): two merges in a row get two numbers, and a failed test run that waits here can't drop a release before it
+concurrency:
+  group: release
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  next:
+    # Only here (not in a fork of this fork), and only for a push to main that passed the tests
+    if: github.repository == 'super-aroma/assettoserver-acgarage' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.next.outputs.tag }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ github.event.workflow_run.head_sha }}
+        fetch-depth: 0
+    - name: Next tag
+      id: next
+      env:
+        SHA: ${{ github.event.workflow_run.head_sha }}
+      run: bash .github/scripts/next-release-tag.sh "$SHA" >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: next
+    if: needs.next.outputs.tag != ''
+    permissions:
+      contents: write
+    uses: ./.github/workflows/dotnet.yml
+    with:
+      tag: ${{ needs.next.outputs.tag }}
+      ref: ${{ github.event.workflow_run.head_sha }}
