@@ -30,8 +30,7 @@ public sealed class NaviRadioAddressPolicy
     /// <param name="allowLocal">The owner's stations with RadioRelayLocalStations: any address</param>
     public NaviRadioAddressPolicy(IEnumerable<string> denyHosts, bool allowLocal, Func<IEnumerable<IPAddress>>? ownAddresses = null)
     {
-        // NHK and radiko whatever the owner's list says: their terms don't allow relaying
-        _deny = NaviParams.BuiltInRelayDenyHosts.Concat(denyHosts).Where(h => !string.IsNullOrWhiteSpace(h)).Select(DenyPattern).ToArray();
+        _deny = denyHosts.Where(h => !string.IsNullOrWhiteSpace(h)).Select(DenyPattern).ToArray();
         AllowLocal = allowLocal;
         _ownAddresses = ownAddresses ?? (() => []);
     }

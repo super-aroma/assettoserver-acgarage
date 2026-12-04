@@ -421,24 +421,21 @@ public class NaviRadioRelayTests
     [Test]
     public async Task DenyListedHosts_AreRefused_WithoutBeingAsked()
     {
-        // An empty list of the owner's: NHK and radiko are built in
-        var policy = new NaviRadioAddressPolicy([], false);
-        string[] denied =
-        [
-            "radio-stream.nhk.jp", "www.nhk.or.jp", "nhk.or.jp", "simul.drdi.st.nhk", "nhkradioakr1-i.akamaihd.net", "radiko.jp", "www.radiko.jp",
-            "f-radiko.smartstream.ne.jp", "RADIKO.JP.", "c-radiko.smartstream.ne.jp"
-        ];
-        string[] allowed = ["example.com", "nhk.example.com", "notradiko.jp", "smartstream.ne.jp", "akamaihd.net", "jenny.torontocast.com"];
+        string[] owners = ["blocked.example", "*radio*.example.org"];
+        var policy = new NaviRadioAddressPolicy(owners, false);
+        string[] denied = ["blocked.example", "www.blocked.example", "live.radio.blocked.example", "BLOCKED.EXAMPLE.", "myradio1.example.org"];
+        string[] allowed = ["example.com", "notblocked.example", "blocked.example.com", "example.org", "jenny.torontocast.com"];
+        var none = new NaviRadioAddressPolicy([], false);
 
         await using var server = await NaviRadioTestServer.StartAsync(null);
-        server.Redirect("/to-radiko.m3u8", "https://radiko.jp/v2/api/ts/playlist.m3u8");
+        server.Redirect("/to-blocked.m3u8", "https://live.radio.blocked.example/playlist.m3u8");
         var p = new NaviParams
         {
-            Enabled = true, RadioRelay = NaviRadioRelayMode.Any, RadioRelayLocalStations = true,
-            RadioStations = [new NaviRadioStation { Name = "NHK", Url = "https://radio-stream.nhk.jp/hls/live/x/master.m3u8" }, Station(server.Url("to-radiko.m3u8"))]
+            Enabled = true, RadioRelay = NaviRadioRelayMode.Any, RadioRelayLocalStations = true, RadioRelayDenyHosts = [.. owners],
+            RadioStations = [new NaviRadioStation { Name = "Blocked", Url = "https://radio.blocked.example/hls/live/x/master.m3u8" }, Station(server.Url("to-blocked.m3u8"))]
         };
         using var relay = Relay(p);
-        var direct = Assert.Throws<NaviRadioException>(() => relay.PlayerSource("https://www.nhk.or.jp/radio/x.m3u8"));
+        var direct = Assert.Throws<NaviRadioException>(() => relay.PlayerSource("https://www.blocked.example/radio/x.m3u8"));
         using var listener = relay.Join(Player, relay.OwnerSource(1)!, NaviRadioRelayFormat.Aac);
         var redirected = Assert.ThrowsAsync<NaviRadioException>(async () => await listener.NextAsync(TimeSpan.FromSeconds(10), default));
 
@@ -446,11 +443,11 @@ public class NaviRadioRelayTests
         {
             foreach (string host in denied) Assert.That(policy.IsDenied(host), Is.True, host);
             foreach (string host in allowed) Assert.That(policy.IsDenied(host), Is.False, host);
-            Assert.That(new NaviRadioAddressPolicy(["*radio*.example.com"], false).IsDenied("myradio1.example.com"), Is.True, "a pattern of the owner");
-            Assert.That(relay.OwnerStations[0].Relayed, Is.False, "the owner's NHK station isn't relayed (the game opens it itself)");
+            Assert.That(denied.Concat(allowed).Any(none.IsDenied), Is.False, "nothing is built in: an empty list denies no host");
+            Assert.That(relay.OwnerStations[0].Relayed, Is.False, "the owner's station on a denied host isn't relayed (the game opens it itself)");
             Assert.That(relay.OwnerSource(0), Is.Null);
             Assert.That((direct!.Problem, direct.Status), Is.EqualTo((NaviRadioProblem.Denied, 403)));
-            Assert.That(direct.Message, Does.Contain("www.nhk.or.jp").And.Contain("deny list"));
+            Assert.That(direct.Message, Does.Contain("www.blocked.example").And.Contain("deny list"));
             Assert.That(redirected!.Problem, Is.EqualTo(NaviRadioProblem.Denied), "a redirect to a host of the list is not followed");
         });
     }
@@ -574,12 +571,13 @@ public class NaviRadioRelayTests
         var p = new NaviParams
         {
             Enabled = true,
+            RadioRelayDenyHosts = ["blocked.example"],
             RadioStations =
             [
                 new() { Name = "MP3", Url = "https://example.test/stream" },
                 new() { Name = "HLS", Url = "https://example.test/live/master.m3u8?x=1" },
                 new() { Name = "Marked", Url = "https://example.test/playlist", Hls = true },
-                new() { Name = "NHK", Url = "https://radio-stream.nhk.jp/hls/live/x/master.m3u8" }
+                new() { Name = "Blocked", Url = "https://radio.blocked.example/hls/live/x/master.m3u8" }
             ],
             TestStreams = [new() { Name = "Test HLS", Url = "https://example.test/test.m3u8" }]
         };
@@ -592,7 +590,7 @@ public class NaviRadioRelayTests
         Assert.Multiple(() =>
         {
             Assert.That(radio.Select(r => r.TryGetProperty("relay", out var id) ? id.GetInt32() : -1), Is.EqualTo(new[] { -1, 1, 2, -1 }),
-                "the .m3u8 address and the station marked Hls; not the MP3 stream, not NHK (deny list)");
+                "the .m3u8 address and the station marked Hls; not the MP3 stream, not a host of the deny list");
             Assert.That(info.RootElement.GetProperty("testStreams")[0].GetProperty("relay").GetInt32(), Is.EqualTo(4), "test streams come after the stations");
             Assert.That(relay.GetProperty("mode").GetString(), Is.EqualTo("stations"), "the default: the owner's stations only");
             Assert.That(relay.GetProperty("formats")[0].GetString(), Is.EqualTo("aac"));
@@ -653,13 +651,12 @@ public class NaviRadioRelayTests
             {
                 Assert.That(written, Does.Contain("RadioRelay: Stations").And.Contain("RadioRelayFormat: Aac").And.Contain("RadioRelayMaxStations: 4")
                     .And.Contain("RadioRelayDenyHosts: []").And.Contain("RadioRelayLocalStations: false"));
-                Assert.That(written, Does.Not.Contain("BuiltInRelayDenyHosts"));
                 Assert.That(read.RadioRelay, Is.EqualTo(NaviRadioRelayMode.Any));
                 Assert.That(read.RadioRelayFormat, Is.EqualTo(NaviRadioRelayFormat.Mp3));
                 Assert.That(read.RadioRelayDenyHosts, Is.EqualTo(new[] { "example.com" }));
                 var policy = new NaviRadioAddressPolicy(read.RadioRelayDenyHosts, true);
-                Assert.That(policy.IsDenied("example.com") && policy.IsDenied("www.nhk.or.jp") && policy.IsDenied("radiko.jp"), Is.True,
-                    "the owner's list adds to NHK and radiko, which stay denied");
+                Assert.That(policy.IsDenied("example.com") && policy.IsDenied("www.example.com") && !policy.IsDenied("example.org"), Is.True,
+                    "the owner's list, and nothing else");
                 Assert.That(read.RadioStations.Single().Hls, Is.True);
 
                 Assert.That(Errors(new NaviParams()), Is.Empty);
