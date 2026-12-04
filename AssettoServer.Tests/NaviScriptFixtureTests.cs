@@ -352,6 +352,7 @@ public class NaviScriptFixtureTests
                 Assert.That(graph.Split('\n').Length, Is.GreaterThanOrEqualTo(2));
                 Assert.That(graph, Does.StartWith("{version=2,hash=\""));
                 Assert.That(info, Does.Contain($"chime={{url=\"{NaviChime.Path}\",rev=\"{NaviChime.Revision}\""));
+                Assert.That(info, Does.Contain($"start={{url=\"{NaviStartChime.Path}\",rev=\"{NaviStartChime.Revision}\",ms=1400,lead=1300}}}}"));
                 Assert.That(Kinds(toStreet.Route!), Does.Match("^exit:right@[0-9]+ turn:left@[0-9]+ arrive:"), Kinds(toStreet.Route!));
                 Assert.That(Kinds(onto.Route!), Does.Match("^turn:left@[0-9]+ enter:left@[0-9]+ join:left@"), Kinds(onto.Route!));
                 Assert.That(toStreet.Route!.Manoeuvres.First(m => m.Kind == ManoeuvreKind.Turn).Clips, Is.EqualTo(new[] { "br.cross", "dir.turn_left" }));

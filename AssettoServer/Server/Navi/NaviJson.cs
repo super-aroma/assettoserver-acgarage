@@ -405,12 +405,19 @@ public static class NaviJson
 
             w.WriteEndObject();
 
-            // The tone before guidance: the server's own, with or without a voice pack. The voice starts "lead" after it
+            // The tone before guidance: the server's own, with or without a voice pack. The voice starts "lead" after it.
+            // "start": the tone when the guidance starts ("ピンポーン"), the same way
             w.WriteStartObject("chime");
             w.WriteString("url", NaviChime.Path);
             w.WriteString("rev", NaviChime.Revision);
             w.WriteNumber("ms", NaviChime.Milliseconds);
             w.WriteNumber("lead", NaviChime.LeadMilliseconds);
+            w.WriteStartObject("start");
+            w.WriteString("url", NaviStartChime.Path);
+            w.WriteString("rev", NaviStartChime.Revision);
+            w.WriteNumber("ms", NaviStartChime.Milliseconds);
+            w.WriteNumber("lead", NaviStartChime.LeadMilliseconds);
+            w.WriteEndObject();
             w.WriteEndObject();
 
             w.WriteStartArray("radio");

@@ -222,6 +222,29 @@ public class NaviHttpTests
     }
 
     [Test]
+    public void StartChime_IsAnsweredLikeTheChime()
+    {
+        var navi = Service();
+        var controller = Controller(navi);
+        var result = (FileContentResult)controller.GetStartChime(NaviStartChime.Revision);
+        var info = Json(Controller(navi).GetInfo()).GetProperty("chime").GetProperty("start");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.ContentType, Is.EqualTo("audio/wav"));
+            Assert.That(result.FileContents, Is.EqualTo(NaviStartChime.Wav));
+            Assert.That(controller.Response.Headers.CacheControl.ToString(), Does.Contain("immutable"), "the address carries its rev");
+            Assert.That(controller.Response.Headers.ETag.ToString(), Is.EqualTo($"\"{NaviStartChime.Revision}\""));
+            Assert.That(info.GetProperty("url").GetString(), Is.EqualTo("/acg/navi/start.wav"));
+            Assert.That(info.GetProperty("rev").GetString(), Is.EqualTo(NaviStartChime.Revision));
+            var stale = Controller(navi);
+            stale.GetStartChime(NaviChime.Revision);
+            Assert.That(stale.Response.Headers.CacheControl.ToString(), Is.EqualTo("no-cache"), "the chime's rev is not the start's");
+            Assert.That(Controller(Service(new NaviParams())).GetStartChime(), Is.InstanceOf<NotFoundResult>(), "navi off");
+        });
+    }
+
+    [Test]
     public void Graph_IsTheRoadMapInCompactLists()
     {
         var navi = Service();

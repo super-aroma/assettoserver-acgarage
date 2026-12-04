@@ -152,12 +152,18 @@ public class NaviController : ControllerBase
 
     /// <summary>The tone before guidance (<see cref="NaviChime"/>), with or without a voice pack. For anyone; with r=&lt;its rev in info&gt; it may be cached for good</summary>
     [HttpGet("chime.wav")]
-    public IActionResult GetChime(string? r = null)
+    public IActionResult GetChime(string? r = null) => Tone(NaviChime.Wav, NaviChime.Revision, r);
+
+    /// <summary>The tone when the guidance starts (<see cref="NaviStartChime"/>), the same way</summary>
+    [HttpGet("start.wav")]
+    public IActionResult GetStartChime(string? r = null) => Tone(NaviStartChime.Wav, NaviStartChime.Revision, r);
+
+    private IActionResult Tone(byte[] wav, string revision, string? r)
     {
         if (!_navi.Enabled) return NotFound();
-        Response.Headers.CacheControl = r == NaviChime.Revision ? Forever : "no-cache";
-        Response.Headers.ETag = $"\"{NaviChime.Revision}\"";
-        return File(NaviChime.Wav, "audio/wav", enableRangeProcessing: true);
+        Response.Headers.CacheControl = r == revision ? Forever : "no-cache";
+        Response.Headers.ETag = $"\"{revision}\"";
+        return File(wav, "audio/wav", enableRangeProcessing: true);
     }
 
     /// <summary>Who made the voice, as the pack says it</summary>

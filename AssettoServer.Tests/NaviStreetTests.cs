@@ -306,11 +306,57 @@ public class NaviStreetTests
     }
 
     [Test]
+    public void StartChime_IsAHighNoteThenTheChimesNote()
+    {
+        var wav = NaviStartChime.Wav;
+        var samples = NaviStartChime.Samples();
+        int ms = NaviChime.Rate / 1000;
+        int second = NaviStartChime.SecondMilliseconds * ms;
+        double Rms(int from, int to) => Math.Sqrt(samples[from..to].Select(s => s * s).Average());
+        double Db(double v) => 20 * Math.Log10(v);
+        // The strength of a frequency over 200 ms from a sample on (Goertzel)
+        double Tone(double hz, int from)
+        {
+            int n = NaviChime.Rate / 5;
+            double k = 2 * Math.Cos(2 * Math.PI * hz / NaviChime.Rate), s1 = 0, s2 = 0;
+            for (int i = from; i < from + n; i++) (s1, s2) = (samples[i] + k * s1 - s2, s1);
+            return Math.Sqrt(s1 * s1 + s2 * s2 - k * s1 * s2) / n;
+        }
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(System.Text.Encoding.ASCII.GetString(wav, 0, 4), Is.EqualTo("RIFF"));
+            Assert.That(BitConverter.ToInt32(wav, 24), Is.EqualTo(24_000), "24 kHz");
+            Assert.That(BitConverter.ToInt16(wav, 34), Is.EqualTo(16), "16 bit");
+            Assert.That(BitConverter.ToInt32(wav, 40), Is.EqualTo(samples.Length * 2));
+            Assert.That(samples.Length, Is.EqualTo(NaviStartChime.Milliseconds * ms));
+            Assert.That(Db(samples.Max(Math.Abs)), Is.EqualTo(-7.5).Within(0.2), "the peak of the chime");
+            Assert.That(Math.Abs(samples[0]), Is.LessThan(0.01), "a soft start");
+            Assert.That(Math.Abs(samples[^1]), Is.LessThan(0.001), "and a silent end");
+            // "ピン": D alone before the second note, a major third over the chime's B flat
+            Assert.That(NaviStartChime.High / NaviChime.Fundamental, Is.EqualTo(Math.Pow(2, 4 / 12.0)).Within(0.001), "a major third");
+            Assert.That(Db(Tone(587.33, 50 * ms) / Tone(466.16, 50 * ms)), Is.GreaterThan(30), "the high note first");
+            Assert.That(Db(Tone(587.33, 50 * ms) / Tone(1174.7, 50 * ms)), Is.InRange(22, 40), "with the chime's faint octave");
+            // Short: down more than 10 dB when the second note strikes, gone 120 ms after it
+            Assert.That(Db(Rms(second - 30 * ms, second) / Rms(0, 30 * ms)), Is.LessThan(-10));
+            Assert.That(Db(Tone(466.16, second + 150 * ms) / Tone(587.33, second + 150 * ms)), Is.GreaterThan(30), "then the chime's note alone");
+            // "ポーン": the chime's own note, as loud, and dying away as it does
+            Assert.That(Db(samples[second..(second + 50 * ms)].Max(Math.Abs) / samples[..second].Max(Math.Abs)), Is.InRange(0, 3), "the second note a little louder");
+            int lead = NaviStartChime.LeadMilliseconds * ms;
+            Assert.That(Db(Rms(lead - 100 * ms, lead) / Rms(second, second + 100 * ms)), Is.LessThan(-20), "more than 20 dB down when the voice starts");
+            Assert.That(NaviStartChime.LeadMilliseconds, Is.EqualTo(1300).And.LessThan(NaviStartChime.Milliseconds));
+            Assert.That(NaviStartChime.Revision, Has.Length.EqualTo(16).And.Not.EqualTo(NaviChime.Revision));
+            Assert.That(NaviChime.Revision, Is.EqualTo("C78A5984D4642E8E"), "the chime itself has not changed");
+        });
+    }
+
+    [Test]
     public void Info_NamesTheChime()
     {
         var navi = Navi(NaviRoads.Fork().Graph());
         using var info = JsonDocument.Parse(navi.Info());
         var chime = info.RootElement.GetProperty("chime");
+        var start = chime.GetProperty("start");
 
         Assert.Multiple(() =>
         {
@@ -318,6 +364,11 @@ public class NaviStreetTests
             Assert.That(chime.GetProperty("rev").GetString(), Is.EqualTo(NaviChime.Revision));
             Assert.That(chime.GetProperty("ms").GetInt32(), Is.EqualTo(1100));
             Assert.That(chime.GetProperty("lead").GetInt32(), Is.EqualTo(1000));
+            // The start's tone in the chime's entry: a script before it reads the fields above only
+            Assert.That(start.GetProperty("url").GetString(), Is.EqualTo("/acg/navi/start.wav"));
+            Assert.That(start.GetProperty("rev").GetString(), Is.EqualTo(NaviStartChime.Revision));
+            Assert.That(start.GetProperty("ms").GetInt32(), Is.EqualTo(1400));
+            Assert.That(start.GetProperty("lead").GetInt32(), Is.EqualTo(1300));
         });
     }
 }
