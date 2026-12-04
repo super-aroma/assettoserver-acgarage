@@ -18,7 +18,9 @@
 #   a junction, or the same names carried on from a sign up the road. Fewer names rather than wrong ones; a branch
 #   with none is said without 方面. Not checked on a drive yet.
 # - Routes: a few points on each road in order; the server labels the roads between them. A route is announced
-#   just after a place where roads part and the route changes.
+#   just after a place where roads part and the route changes. `line` puts both directions of a road together (one
+#   colour on the map); `shield` is the route number of today's signs (C1, 1, K1, B), which players know better than
+#   the signs of 2007. 八重洲線 and the KK線 carry no number.
 track: shutoko_revival_project_094_ptb1
 version: 1
 frame: { scale: 1.0, note: "SRP 0.9.4 test build: metres of the track, x east, z south" }
@@ -82,6 +84,8 @@ routes:
   - id: c1_out
     ja: 都心環状線 外回り
     en: C1 Outer Loop
+    line: c1
+    shield: C1
     clip: rt.c1_out
     speed: 50
     path: [[2947, -9225], [2989, -9168], [1778, -6994], [-498, -6001], [-813, -6251], [-209, -7771], [-130, -8935], [22, -9736], [1717, -9788], [2724, -9207], [2783, -9216]]
@@ -89,6 +93,8 @@ routes:
   - id: c1_in
     ja: 都心環状線 内回り
     en: C1 Inner Loop
+    line: c1
+    shield: C1
     clip: rt.c1_in
     speed: 50
     path: [[2980, -9133], [2988, -9181], [2933, -9223], [515, -9797], [-141, -8975], [95, -8662], [354, -8357], [104, -7904], [-822, -6292], [-560, -6011], [1747, -6972], [2778, -8726]]
@@ -96,6 +102,7 @@ routes:
   - id: yaesu_n
     ja: 八重洲線
     en: Yaesu Route
+    line: yaesu
     clip: rt.yaesu
     speed: 50
     path: [[1922, -8368], [2330, -9197], [2195, -9464]]
@@ -103,6 +110,7 @@ routes:
   - id: yaesu_s
     ja: 八重洲線
     en: Yaesu Route
+    line: yaesu
     clip: rt.yaesu
     speed: 50
     path: [[2193, -9473], [2074, -8616]]
@@ -110,6 +118,7 @@ routes:
   - id: kk_n
     ja: 東京高速道路（KK線）
     en: Tokyo Expressway (KK)
+    line: kk
     clip: rt.kk
     speed: 50
     path: [[1613, -7114], [1833, -8253], [1880, -8274], [2143, -8195]]
@@ -117,6 +126,7 @@ routes:
   - id: kk_s
     ja: 東京高速道路（KK線）
     en: Tokyo Expressway (KK)
+    line: kk
     clip: rt.kk
     speed: 50
     path: [[2317, -8113], [1422, -7899], [1216, -7478], [1259, -7418], [1621, -7116], [1627, -7092]]
@@ -124,54 +134,72 @@ routes:
   - id: r1h_down
     ja: 1号羽田線 下り
     en: Route 1 Haneda (outbound)
+    line: r1h
+    shield: '1'
     clip: rt.r1h_down
     path: [[954, -4752], [564, -2282], [238, -312], [-73, 1647], [859, 3947], [831, 4144]]
   # from the 多摩川 -> 芝浦JCT
   - id: r1h_up
     ja: 1号羽田線 上り
     en: Route 1 Haneda (inbound)
+    line: r1h
+    shield: '1'
     clip: rt.r1h_up
     path: [[366, 3277], [-585, 979], [-402, 581], [586, -1698], [709, -4193], [894, -4630]]
   # from the 多摩川 -> 生麦 -> 金港 -> 石川町
   - id: k1_down
     ja: 横羽線 下り
     en: K1 Yokohane (outbound)
+    line: k1
+    shield: K1
     clip: rt.k1_down
     path: [[35, 4908], [-655, 7287], [-2556, 8881], [-4669, 10202], [-6954, 11159], [-9252, 12083], [-11018, 13688], [-10335, 15043], [-10254, 15390], [-10199, 15614], [-9579, 16124]]
   # 石川町 -> 金港 -> 生麦 -> the 多摩川
   - id: k1_up
     ja: 横羽線 上り
     en: K1 Yokohane (inbound)
+    line: k1
+    shield: K1
     clip: rt.k1_up
     path: [[-10217, 15604], [-11038, 13706], [-9189, 12035], [-6879, 11105], [-4590, 10140], [-2483, 8834], [-618, 7202]]
   # 石川町 -> 本牧JCT
   - id: k3_e
     ja: 狩場線
     en: K3 Kariba
+    line: k3
+    shield: K3
     clip: rt.k3
     path: [[-9213, 16327], [-8868, 16235], [-7521, 16419]]
   # 本牧JCT -> 石川町JCT
   - id: k3_w
     ja: 狩場線
     en: K3 Kariba
+    line: k3
+    shield: K3
     clip: rt.k3
     path: [[-7268, 16588], [-7880, 16095], [-8392, 16040]]
   # 生麦JCT -> 大黒JCT
   - id: k5_s
     ja: 大黒線
     en: K5 Daikoku
+    line: k5
+    shield: K5
     clip: rt.k5
     path: [[-6362, 12259], [-5997, 14109], [-5936, 14153]]
   # 大黒JCT -> 生麦JCT
   - id: k5_n
     ja: 大黒線
     en: K5 Daikoku
+    line: k5
+    shield: K5
     clip: rt.k5
     path: [[-6146, 13777], [-6312, 11909]]
   # 辰巳 -> 有明 -> 大井 -> 東海 -> 空港中央 -> 浮島 -> 大黒 -> 本牧
   - id: wangan_w
     ja: 湾岸線 西行き
     en: Bayshore Route (westbound)
+    line: wangan
+    shield: B
     clip: rt.wangan_w
     speed: 80
     path: [[6015, -4696], [3836, -3482], [1831, -2000], [936, 323], [1288, 2776], [3263, 4298], [4558, 6427], [3875, 8812], [1736, 10105], [-501, 11223], [-2744, 12327], [-4980, 13443], [-6708, 15232], [-7084, 16247]]
@@ -179,6 +207,8 @@ routes:
   - id: wangan_e
     ja: 湾岸線 東行き
     en: Bayshore Route (eastbound)
+    line: wangan
+    shield: B
     clip: rt.wangan_e
     speed: 80
     path: [[-6666, 15138], [-4897, 13386], [-2660, 12270], [-417, 11165], [1812, 10051], [3932, 8734], [4511, 6315], [3168, 4218], [1240, 2656], [922, 188], [1919, -2094], [3925, -3561], [5933, -4679]]
@@ -186,60 +216,80 @@ routes:
   - id: r11_down
     ja: 11号台場線
     en: Route 11 Daiba
+    line: r11
+    shield: '11'
     clip: rt.r11
     path: [[1182, -4081], [2764, -3883], [3363, -3465]]
   # 有明JCT -> レインボーブリッジ -> 芝浦
   - id: r11_up
     ja: 11号台場線
     en: Route 11 Daiba
+    line: r11
+    shield: '11'
     clip: rt.r11
     path: [[3313, -3498], [2379, -3745], [1668, -3861]]
   # 箱崎JCT -> 辰巳JCT
   - id: r9_down
     ja: 9号深川線
     en: Route 9 Fukagawa
+    line: r9
+    shield: '9'
     clip: rt.r9
     path: [[4352, -8441], [5600, -6578]]
   # 辰巳JCT -> 箱崎JCT
   - id: r9_up
     ja: 9号深川線
     en: Route 9 Fukagawa
+    line: r9
+    shield: '9'
     clip: rt.r9
     path: [[6009, -5718], [5368, -7863], [5203, -7913]]
   # 江戸橋JCT -> 箱崎JCT (a stub after that)
   - id: r6_down
     ja: 6号向島線
     en: Route 6 Mukojima
+    line: r6
+    shield: '6'
     clip: rt.r6
     path: [[3247, -8847], [3386, -8752], [3685, -8904]]
   # 箱崎JCT -> 江戸橋JCT
   - id: r6_up
     ja: 6号向島線
     en: Route 6 Mukojima
+    line: r6
+    shield: '6'
     clip: rt.r6
     path: [[3440, -8750], [3284, -8788], [3199, -8880]]
   # 谷町JCT -> 渋谷 (a stub after that)
   - id: r3_down
     ja: 3号渋谷線
     en: Route 3 Shibuya
+    line: r3
+    shield: '3'
     clip: rt.r3
     path: [[-2403, -6440], [-4648, -5972], [-4663, -5953]]
   # 渋谷 -> 谷町JCT
   - id: r3_up
     ja: 3号渋谷線
     en: Route 3 Shibuya
+    line: r3
+    shield: '3'
     clip: rt.r3
     path: [[-4811, -5815], [-2563, -6429]]
   # 三宅坂JCT -> 新宿 (a stub after that)
   - id: r4_down
     ja: 4号新宿線
     en: Route 4 Shinjuku
+    line: r4
+    shield: '4'
     clip: rt.r4
     path: [[-2382, -8732], [-4711, -8731], [-4977, -9141], [-5049, -9143]]
   # 新宿 -> 三宅坂JCT
   - id: r4_up
     ja: 4号新宿線
     en: Route 4 Shinjuku
+    line: r4
+    shield: '4'
     clip: rt.r4
     path: [[-4751, -8801], [-4590, -8729], [-2339, -8734]]
 

@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Text.Json;
 using AssettoServer.Server.Configuration;
 using AssettoServer.Server.Navi;
 using static AssettoServer.Tests.TestRoad;
@@ -25,6 +26,8 @@ public class NaviDataTests
         routes:
           - id: c1_in
             ja: 都心環状線 内回り
+            line: c1
+            shield: C1
             clip: rt.c1_in
             speed: 50
             path: [[1200, 1], [2900, 1]]
@@ -73,6 +76,9 @@ public class NaviDataTests
             Assert.That(file.Names["hakozaki"].Kana, Is.EqualTo("はこざき"));
             Assert.That(file.Routes[0].Speed, Is.EqualTo(50));
             Assert.That(file.Routes[0].Path, Has.Count.EqualTo(2));
+            Assert.That(file.Routes[0].Line, Is.EqualTo("c1"));
+            Assert.That(file.Routes[0].Shield, Is.EqualTo("C1"));
+            Assert.That(file.Routes[1].Shield, Is.Null, "a road without a number");
             Assert.That(file.Junctions[0].At, Is.EqualTo(new[] { 1090f, 5, 0 }));
             Assert.That(file.Junctions[0].Branches[0].Signs, Has.Count.EqualTo(4));
             Assert.That(file.Merges, Is.Empty);
@@ -117,6 +123,27 @@ public class NaviDataTests
             // The junction, its two branches, the toll and the two routes
             Assert.That(notes.Matched, Is.EqualTo(6));
             Assert.That(notes.HasNames, Is.True);
+        });
+    }
+
+    [Test]
+    public void GraphLabels_GiveEachRouteItsEdgesLineAndShield()
+    {
+        var g = NaviRoads.Exit(leadsOn: true).Graph();
+        var notes = NaviRouteTests.Navi(g, NaviAnnotationFile.Parse(Names)).Annotations!;
+        using var doc = JsonDocument.Parse(NaviJson.GraphDocument(NaviJson.Graph(g, "test_track", notes)));
+        var routes = doc.RootElement.GetProperty("labels").GetProperty("routes").EnumerateArray().ToArray();
+        int main = NaviGraphTests.EdgeAt(g, 2000, 0), ramp = NaviGraphTests.EdgeAt(g, 2000, 20);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(routes.Select(r => r.GetProperty("id").GetString()), Is.EqualTo(new[] { "c1_in", "r1" }));
+            Assert.That(routes[0].GetProperty("line").GetString(), Is.EqualTo("c1"));
+            Assert.That(routes[0].GetProperty("shield").GetString(), Is.EqualTo("C1"));
+            Assert.That(routes[1].TryGetProperty("line", out _), Is.False, "none given");
+            Assert.That(routes[1].TryGetProperty("shield", out _), Is.False, "none given");
+            Assert.That(routes[0].GetProperty("edges").EnumerateArray().Select(e => e.GetInt32()), Does.Contain(main));
+            Assert.That(routes[1].GetProperty("edges").EnumerateArray().Select(e => e.GetInt32()), Does.Contain(ramp));
         });
     }
 
