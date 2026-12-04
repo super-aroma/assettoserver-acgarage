@@ -226,7 +226,7 @@ end
 
 local T = {
   ja = {
-    brand = 'ACG NAVI', menuTitle = 'ACGarage ナビ', menuTooltip = '地図・ルート案内・ラジオ',
+    brand = 'ACG NAVI', menuTitle = 'ACGarage ナビ', broken = 'ナビを表示できませんでした', retry = 'もう一度',
     here = '現在地', north = '北が上', heading = '進行方向が上',
     landmarks = 'ランドマーク', radio = 'ラジオ', settings = '設定', diagnostics = '診断', close = '閉じる', back = '戻る',
     menu = 'メニュー', map = '地図', audio = 'オーディオ', route = 'ルート', music = '音楽',
@@ -281,7 +281,7 @@ local T = {
     scaleM = 'm', scaleKm = 'km',
   },
   en = {
-    brand = 'ACG NAVI', menuTitle = 'ACGarage Navi', menuTooltip = 'Map, guidance and radio',
+    brand = 'ACG NAVI', menuTitle = 'ACGarage Navi', broken = 'The navi could not be shown', retry = 'Try again',
     here = 'My position', north = 'North up', heading = 'Heading up',
     landmarks = 'Landmarks', radio = 'Radio', settings = 'Settings', diagnostics = 'Diagnostics', close = 'Close', back = 'Back',
     menu = 'Menu', map = 'Map', audio = 'Audio', route = 'Route', music = 'Music',
@@ -5065,9 +5065,12 @@ end
 -- The entry in CSP's online extras menu: opens the window, and holds what needs typing (CSP's own UI): the key, the
 -- search of the landmark list, a radio station's address
 local Menu = { remove = nil, lastCall = -100, name = '', url = '', message = nil }
+-- Switched off because drawing kept failing (see giveUp): the entry stays and says why
+local broken, brokenReason = false, nil
 
 function Menu.draw()
   local t = tr()
+  if broken then return Menu.drawBroken(t) end
   -- The entry was just chosen: the window opens
   if now - Menu.lastCall > 0.5 then Win.setOpen(true) end
   Menu.lastCall = now
@@ -5108,6 +5111,19 @@ function Menu.draw()
   return false
 end
 
+-- After giving up: what failed, to copy for a report, and a second try
+function Menu.drawBroken(t)
+  if not ui.text then return false end
+  ui.text(t.broken)
+  local reason = tostring(brokenReason or '')
+  if ui.textWrapped then ui.textWrapped(reason) else ui.text(reason) end
+  local set = ui.setClipboardText or ac.setClipboardText
+  if ui.button and set and ui.button(t.copy .. '##acgNaviBrokenCopy') then pcall(set, 'ACG Navi: ' .. reason) end
+  if ui.sameLine and set then ui.sameLine() end
+  if ui.button and ui.button(t.retry .. '##acgNaviRetry') then Menu.retry() end
+  return false
+end
+
 function Menu.register()
   if not ui.registerOnlineExtra then return end
   local t = tr()
@@ -5118,7 +5134,8 @@ function Menu.register()
     return okIcon and value or nil
   end
   local icon = ui.Icons and (iconNamed('GPS') or iconNamed('Compass') or iconNamed('Navigation') or iconNamed('Settings')) or nil
-  local ok, remove = pcall(ui.registerOnlineExtra, icon, { title = t.menuTitle, tooltip = t.menuTooltip }, nil, function()
+  -- The title a plain string: a CSP that takes only a string shows "table: 0x..." for { title = , tooltip = }
+  local ok, remove = pcall(ui.registerOnlineExtra, icon, t.menuTitle, nil, function()
     local okDraw, result = pcall(Menu.draw)
     if okDraw then return result == true end
     logOnce('menu', result)
@@ -5129,7 +5146,7 @@ end
 
 -- Online events (the same layouts as AssettoServer/Server/Navi/NaviTeleport.cs) -------------------------------------
 
-local helloSent, helloTries, broken, failedFrames = -100, 0, false, 0
+local helloSent, helloTries, failedFrames = -100, 0, 0
 
 -- Declares an online event. nil on a CSP that can't (the navi then goes without what the event is for, the rest works)
 local function onlineEvent(declare)
@@ -5247,16 +5264,23 @@ function script.update(dt)
   if not ok then logOnce('update:' .. tostring(err), err) end
 end
 
--- Can't draw here: the navi goes away quietly (one line in the log), the sounds stop, the server is told
+-- Can't draw here: the window goes away (one line in the log), the sounds stop, the server is told. The menu entry
+-- stays and shows why, with a second try
 local function giveUp(err)
-  broken = true
+  broken, brokenReason = true, tostring(err)
   logOnce('broken', 'switched off, it can not draw here: ' .. tostring(err))
   sayHello(0)
-  if Menu.remove then pcall(Menu.remove) end
   pcall(Voice.clear)
   pcall(Chime.release)
   pcall(Radio.stop)
   pcall(Music.release)
+end
+
+function Menu.retry()
+  broken, brokenReason, failedFrames = false, nil, 0
+  logged.broken = nil
+  sayHello(1)
+  Win.setOpen(true)
 end
 
 function script.drawUI()
