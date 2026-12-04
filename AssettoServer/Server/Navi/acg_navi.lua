@@ -3954,6 +3954,8 @@ end
 -- Streamer mode: the radio silent, and the PC's music paused (the navi can't make that silent)
 function Win.setStreamer(on)
   setOption('streamer', on == true)
+  -- Paused for the voice: it stays paused, not played again when the voice ends
+  if on then Music.pausedByNavi, Music.idleSince = false, nil end
   if on and Music.playing and Music.command('mediaPlayPause') then Music.playing, Win.hold, Win.holdUntil = false, 'music', now + 10 end
 end
 
