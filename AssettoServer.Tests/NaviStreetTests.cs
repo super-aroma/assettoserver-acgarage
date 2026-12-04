@@ -334,7 +334,8 @@ public class NaviStreetTests
             Assert.That(Math.Abs(samples[0]), Is.LessThan(0.01), "a soft start");
             Assert.That(Math.Abs(samples[^1]), Is.LessThan(0.001), "and a silent end");
             // "ピン": D alone before the second note, a major third over the chime's B flat
-            Assert.That(NaviStartChime.High / NaviChime.Fundamental, Is.EqualTo(Math.Pow(2, 4 / 12.0)).Within(0.001), "a major third");
+            double interval = NaviStartChime.High / NaviChime.Fundamental;
+            Assert.That(interval, Is.EqualTo(Math.Pow(2, 4 / 12.0)).Within(0.001), "a major third");
             Assert.That(Db(Tone(587.33, 50 * ms) / Tone(466.16, 50 * ms)), Is.GreaterThan(30), "the high note first");
             Assert.That(Db(Tone(587.33, 50 * ms) / Tone(1174.7, 50 * ms)), Is.InRange(22, 40), "with the chime's faint octave");
             // Short: down more than 10 dB when the second note strikes, gone 120 ms after it
