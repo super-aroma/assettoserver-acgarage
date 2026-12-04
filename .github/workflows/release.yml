@@ -11,10 +11,12 @@ on:
 permissions:
   contents: read
 
-# One at a time: two merges in a row get two numbers, in order
+# One at a time, the others waiting in order (queue: max; the default keeps only one waiting and cancels the older
+# one): two merges in a row get two numbers, and a failed test run that waits here can't drop a release before it
 concurrency:
   group: release
   cancel-in-progress: false
+  queue: max
 
 jobs:
   next:
