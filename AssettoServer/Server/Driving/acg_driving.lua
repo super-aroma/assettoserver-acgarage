@@ -178,7 +178,7 @@ local T = {
     closureKinds = { [1] = '故障車', [2] = '工事' }, closureIn = function(kind, m) return kind .. '・' .. m .. ' m 先' end,
     closurePassed = '車線規制を安全に通過', closurePassedSub = function(kph) return kph .. ' km/h 以下・接触なし' end,
     -- Options
-    optTitle = 'ACGarage HUD', optTooltip = '表示・サイズ・位置', optDisplay = '表示', optNotice = 'お知らせ',
+    optTitle = 'ACGarage HUD', optDisplay = '表示', optNotice = 'お知らせ',
     optShow = 'HUD を表示', optOn = 'オン', optOff = 'オフ', optKey = '切り替えキー',
     optMode = '表示モード', modes = { full = '標準', compact = '簡略', notify = '通知のみ' },
     optSize = 'サイズ', optCorner = '位置', corners = { tl = '左上', tr = '右上', bl = '左下', br = '右下' },
@@ -239,7 +239,7 @@ local T = {
     closureAhead = function(side) return 'Lane closed ahead (' .. side .. ' lane)' end,
     closureKinds = { [1] = 'Broken-down car', [2] = 'Roadworks' }, closureIn = function(kind, m) return kind .. ' in ' .. m .. ' m' end,
     closurePassed = 'Passed the lane closure safely', closurePassedSub = function(kph) return kph .. ' km/h or less, no contact' end,
-    optTitle = 'ACGarage HUD', optTooltip = 'Show, size and corner', optDisplay = 'Display', optNotice = 'Note',
+    optTitle = 'ACGarage HUD', optDisplay = 'Display', optNotice = 'Note',
     optShow = 'Show the HUD', optOn = 'On', optOff = 'Off', optKey = 'Key',
     optMode = 'Mode', modes = { full = 'Full', compact = 'Compact', notify = 'Toasts only' },
     optSize = 'Size', optCorner = 'Corner', corners = { tl = 'Top left', tr = 'Top right', bl = 'Bottom left', br = 'Bottom right' },
@@ -1470,7 +1470,8 @@ local function registerOptions()
   local t = tr()
   local flags = ui.OnlineExtraFlags and ui.OnlineExtraFlags.Tool or nil
   local icon = ui.Icons and ui.Icons.Settings or nil
-  local ok, remove = pcall(ui.registerOnlineExtra, icon, { title = t.optTitle, tooltip = t.optTooltip }, nil, function()
+  -- The title a plain string: a CSP that takes only a string shows "table: 0x..." for { title = , tooltip = }
+  local ok, remove = pcall(ui.registerOnlineExtra, icon, t.optTitle, nil, function()
     local okDraw, result = pcall(drawOptionsWindow)
     if okDraw then return result == true end
     if ac.log then ac.log('ACG HUD options: ' .. tostring(result)) end
