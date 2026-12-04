@@ -21,20 +21,50 @@ local function hex(h, a)
 end
 
 local S = {
-  -- The window is a tool the player opens, not an overlay on the road: a solid dark panel
-  panel = rgbm(13 / 255, 16 / 255, 22 / 255, 0.97),
+  -- The window is a tool the player opens, not an overlay on the road: a solid dark panel, a darker strip at its top
+  -- to move it by, a header on each page and a bar under the map
   title = rgbm(20 / 255, 24 / 255, 32 / 255, 1),
-  mapBg = hex('#10141B'),
-  surface = rgbm(11 / 255, 14 / 255, 19 / 255, 0.62),
+  frame = hex('#090C11'),
+  screen = hex('#0D1016'),
+  header = hex('#141922'),
+  bar = rgbm(12 / 255, 15 / 255, 21 / 255, 0.95),
+  card = rgbm(11 / 255, 14 / 255, 19 / 255, 0.92),
   surfaceStrong = rgbm(11 / 255, 14 / 255, 19 / 255, 0.88),
+  side = rgbm(1, 1, 1, 0.035),
   cellDark = rgbm(22 / 255, 27 / 255, 35 / 255, 0.92),
   cellBorder = rgbm(1, 1, 1, 0.28),
   cellLight = hex('#E4E7EC'),
+  lightOver = hex('#C9CED6'),
   onLight = hex('#12151B'),
   hair = rgbm(1, 1, 1, 0.14),
   hairSoft = rgbm(1, 1, 1, 0.08),
+  hairStrong = rgbm(1, 1, 1, 0.24),
   track = rgbm(1, 1, 1, 0.16),
+  switchOff = rgbm(1, 1, 1, 0.18),
   shadow = rgbm(0, 0, 0, 0.55),
+  -- Controls over the map (compass, zoom, music), buttons, tiles of the menu
+  ctl = rgbm(16 / 255, 20 / 255, 28 / 255, 0.88),
+  ctlOver = rgbm(30 / 255, 36 / 255, 47 / 255, 0.92),
+  ctlShadow = rgbm(40 / 255, 30 / 255, 10 / 255, 0.2),
+  button = rgbm(1, 1, 1, 0.11),
+  buttonOver = rgbm(1, 1, 1, 0.20),
+  buttonBar = rgbm(1, 1, 1, 0.12),
+  buttonHeader = rgbm(1, 1, 1, 0.10),
+  selected = rgbm(1, 1, 1, 0.10),
+  rowOver = rgbm(1, 1, 1, 0.05),
+  tabTrack = rgbm(0, 0, 0, 0.35),
+  tile = hex('#161C25'),
+  tileOver = hex('#1D2530'),
+  tileIcon = hex('#7FB8EA'),
+  gripDot = rgbm(1, 1, 1, 0.35),
+  needle = hex('#E0453A'),
+  needleTail = hex('#C9CFD8'),
+  radioCell = hex('#1F5E8C'),
+  musicCell = hex('#2F4F7A'),
+  cover = hex('#283A55'),
+  coverNote = rgbm(1, 1, 1, 0.45),
+  legendDayTitle = hex('#4A505B'),
+  legendDayText = hex('#2A2F37'),
   text = hex('#FFFFFF'),
   label = hex('#AEB6C4'),
   dim = hex('#788293'),
@@ -51,13 +81,8 @@ local S = {
   signCell = hex('#003F24'),
   signBorder = rgbm(1, 1, 1, 0.7),
   signSoft = hex('#DDF1E6'),
-  -- Map
-  road = hex('#8C95A5'),
-  roadRamp = hex('#667082'),
-  roadEdge = hex('#06080C'),
+  -- Map (the roads' and the route's colours are the theme's: PAL)
   route = hex('#3BA0F0'),
-  routeEdge = hex('#0A2540'),
-  routeDone = hex('#3BA0F0', 0.35),
   carFill = hex('#FFFFFF'),
   carEdge = hex('#0B0E13'),
   player = hex('#C9CFD8'),
@@ -71,8 +96,8 @@ local S = {
   ascent = 1.08,
   -- Sizes
   winX = 40, winY = 300, winW = 480, winMin = 320, winMax = 1280,
-  titleH = 30,
-  button = 28,
+  frameH = 18,
+  headerH = 30,
   guideH = 58,
   barH = 40,
   rowH = 36,
@@ -82,12 +107,42 @@ local S = {
   grip = 16,
   sizeLabel = 13,
   sizeText = 14.5,
-  sizeTitle = 15,
   sizeBig = 27,
   sizeMin = 11.5,
   -- Motion
   fade = 0.2,
 }
+
+-- The map's colours: day (cream, as a Japanese car navi by day) and night (dark). Only the map changes with them; the
+-- window, its bars and controls stay dark. Roads by class: the expressway in the green of its guide signs, its ramps,
+-- the surface roads. With colours by route each route of the annotation gets one of `routes`, edged on the day map in
+-- a darker shade of it (the night map keeps the black edge)
+local function shade(c, f) return rgbm(c.r * f, c.g * f, c.b * f, c.mult) end
+
+local PAL = {
+  day = {
+    bg = hex('#F2EEE3'), split = hex('#F2EEE3'),
+    mainCase = hex('#2E7D4F'), main = hex('#5BB27F'), rampCase = hex('#4F8D68'), ramp = hex('#A9D9B8'), surfCase = hex('#948B77'), surf = hex('#FFFFFF'),
+    routeCase = hex('#0B3F8A'), route = hex('#2B7DE9'), routeDone = hex('#2B7DE9', 0.38),
+    label = hex('#1E232B'), halo = hex('#FFFFFF'), halo2 = 1.5, jctFill = hex('#FFFFFF'), jctRing = hex('#3A414C'),
+    carHalo = hex('#2B7DE9', 0.18), carRing = hex('#2B7DE9', 0.60), pinEdge = hex('#7A5C00'), shieldEdge = hex('#FFFFFF'),
+    routes = { hex('#2E9A5C'), hex('#D9822B'), hex('#8E5CC2'), hex('#C2457A'), hex('#1F9AA0'), hex('#8C6A3F') },
+    shadeCases = true,
+  },
+  night = {
+    bg = hex('#10141B'), split = hex('#10141B'),
+    mainCase = hex('#06080C'), main = hex('#4F9A72'), rampCase = hex('#06080C'), ramp = hex('#3A6B55'), surfCase = hex('#06080C'), surf = hex('#6F7889'),
+    routeCase = hex('#0A2540'), route = hex('#3BA0F0'), routeDone = hex('#3BA0F0', 0.35),
+    label = hex('#E6E9EE'), halo = hex('#06080C'), halo2 = 1, jctFill = hex('#0B0E13'), jctRing = hex('#C9CFD8'),
+    carHalo = hex('#2F93DA', 0.22), carRing = hex('#3BA0F0', 0.55), pinEdge = nil, shieldEdge = hex('#06080C'),
+    routes = { hex('#4FB07A'), hex('#E39A4E'), hex('#A47DD8'), hex('#D96C99'), hex('#3DB6BB'), hex('#AB8C65') },
+    shadeCases = false,
+  },
+}
+for _, p in pairs(PAL) do
+  p.routeCases = {}
+  for i, c in ipairs(p.routes) do p.routeCases[i] = p.shadeCases and shade(c, 0.62) or p.mainCase end
+end
 
 -- Configuration from the server (the script's INI section). Everything else comes from /acg/navi/info
 local cfg = { language = 'ja', directionSign = -1 }
@@ -128,6 +183,14 @@ local function method(object, name, ...)
   return nil
 end
 
+-- A field of a CSP object that an older CSP may not have (reading a missing field of a structure is an error)
+local function field(object, name)
+  if object == nil then return nil end
+  local ok, value = pcall(member, object, name)
+  if ok then return value end
+  return nil
+end
+
 -- The first bytes of a text, never cut inside a character
 local function utf8cut(s, bytes)
   if #s <= bytes then return s end
@@ -163,16 +226,33 @@ end
 
 local T = {
   ja = {
-    title = 'ナビ', menuTitle = 'ACGarage ナビ', menuTooltip = '地図・ルート案内・ラジオ',
-    here = '現在地', north = '北が上', heading = '進行方向が上', zoomIn = '拡大', zoomOut = '縮小',
+    brand = 'ACG NAVI', menuTitle = 'ACGarage ナビ', menuTooltip = '地図・ルート案内・ラジオ',
+    here = '現在地', north = '北が上', heading = '進行方向が上',
     landmarks = 'ランドマーク', radio = 'ラジオ', settings = '設定', diagnostics = '診断', close = '閉じる', back = '戻る',
+    menu = 'メニュー', map = '地図', audio = 'オーディオ', route = 'ルート', music = '音楽',
     loading = '地図を読み込んでいます', noMap = 'このサーバーには道路地図がありません', noServer = 'サーバーに接続できません',
     mapFailed = '地図を読み込めませんでした',
     destination = '目的地', pin = '地図の地点', searching = 'ルートを探しています', noRoute = 'ルートが見つかりませんでした',
-    routeFailed = 'ルートを取得できませんでした', startGuide = '案内開始', stopGuide = '案内中止', clear = '消去',
+    routeFailed = 'ルートを取得できませんでした', startGuide = '案内開始', stopGuide = '案内を中止', clear = '消去',
     guiding = '案内中', remaining = '残り', arrived = '目的地周辺です', offRoute = 'ルートを外れました', rerouting = 'ルートを再探索します',
     newRoute = '新しいルートで案内します', straight = 'しばらく道なりです', min = '分', about = '約',
-    guideTo = 'ここへ案内', teleport = 'テレポート', teleportHere = 'ここへ移動', all = 'すべて',
+    guideTo = 'ここへ案内', teleportHere = 'ここへ移動', all = 'すべて',
+    surfaceRoad = '一般道', noDest = '目的地なし', nextTurns = '次の案内',
+    left = function(d) return '残り ' .. d end, eta = function(c) return '到着 ' .. c end, trip = function(d, c) return d .. '・' .. c .. '着' end,
+    landmarkCount = function(n) return 'ランドマーク ' .. n .. ' 件' end, routeTo = function(name, d) return name .. ' まで ' .. d end,
+    audioSub = 'ラジオ・音楽', settingsSub = '案内・地図・オーディオ', streamerSub = 'ラジオと音楽を消音', diagSub = '動作の確認・結果のコピー',
+    cats = { '案内', '地図', 'オーディオ', 'ウィンドウ', 'その他' },
+    mapTheme = '地図の色', themeAuto = '自動（ヘッドライト）', day = '昼', night = '夜',
+    roadColors = '道路の色分け', byType = '種別', byRoute = '路線別',
+    legendDay = '昼（ライト消灯）', legendNight = '夜（ライト点灯）', legend = { '首都高', 'ランプ', '一般道', 'ルート' },
+    canvas = '地図のキャッシュ', capture = 'マウスの取り込み', captureFlag = '標準', captureWindow = 'ウィンドウ',
+    join = '案内の音声ファイル', joined = 'まとめて', oneByOne = '1 つずつ', resetAll = '設定を既定に戻す', open = '開く',
+    live = 'LIVE', addUrl = 'URL を貼り付けて局を追加',
+    pcMusic = 'PC の音楽アプリ', pcTitle = 'PC で再生中の曲', pcVolume = '音量は PC のアプリで調整します',
+    pcLines = { 'メディア プレーヤーや Spotify など、PC の', 'アプリで再生している曲を表示して操作します。', '音量と曲の一覧はそのアプリで操作します。', '',
+      'ナビの音声案内は音楽に重ねて流れます。' },
+    musicPause = '案内のとき一時停止', noMusic = 'この CSP では PC の音楽を操作できません', noTrack = '再生中の曲はありません',
+    voiceName = function(n) return '音声: ' .. n end, checkFolder = '音楽フォルダを確認',
     noLandmarks = 'ランドマークがありません', asking = '確認中…', moved = '移動しました',
     refused = {
       [1] = 'このサーバーではテレポートできません',
@@ -188,7 +268,7 @@ local T = {
       timeout = 'サーバーから返事がありません',
     },
     play = '再生', stop = '停止', nowPlaying = '再生中', stopped = '停止中', streamer = '配信モード', streamerOn = '配信モード（ラジオは消音）',
-    volume = '音量', addStation = '局を追加', paste = '貼り付けて追加', remove = '削除', addHint = 'メニューの「ACGarage ナビ」で URL を入力できます',
+    volume = '音量', addStation = '局を追加', remove = '削除', addHint = 'メニューの「ACGarage ナビ」で URL を入力できます',
     noRadio = 'このサーバーではラジオを使えません', noPlayer = 'この CSP では音声を再生できません', badUrl = 'http(s) の URL ではありません',
     connecting = '接続中…', noSound = '音が出ていないようです', preset = '標準', mine = '自分の局',
     voice = '音声案内', voiceVol = '案内の音量', radioVol = 'ラジオの音量', mapMode = '地図の向き', units = '距離の単位', cautions = '合流・車線の注意',
@@ -201,16 +281,33 @@ local T = {
     scaleM = 'm', scaleKm = 'km',
   },
   en = {
-    title = 'NAVI', menuTitle = 'ACGarage Navi', menuTooltip = 'Map, guidance and radio',
-    here = 'My position', north = 'North up', heading = 'Heading up', zoomIn = 'Zoom in', zoomOut = 'Zoom out',
+    brand = 'ACG NAVI', menuTitle = 'ACGarage Navi', menuTooltip = 'Map, guidance and radio',
+    here = 'My position', north = 'North up', heading = 'Heading up',
     landmarks = 'Landmarks', radio = 'Radio', settings = 'Settings', diagnostics = 'Diagnostics', close = 'Close', back = 'Back',
+    menu = 'Menu', map = 'Map', audio = 'Audio', route = 'Route', music = 'Music',
     loading = 'Loading the map', noMap = 'This server has no road map', noServer = 'No connection to the server',
     mapFailed = 'The map could not be loaded',
     destination = 'Destination', pin = 'Point on the map', searching = 'Looking for a route', noRoute = 'No route found',
-    routeFailed = 'The route could not be loaded', startGuide = 'Start', stopGuide = 'Stop', clear = 'Clear',
+    routeFailed = 'The route could not be loaded', startGuide = 'Start', stopGuide = 'Stop guidance', clear = 'Clear',
     guiding = 'Guiding', remaining = 'left', arrived = 'You have arrived', offRoute = 'Off the route', rerouting = 'Looking for a new route',
     newRoute = 'New route', straight = 'Follow the road', min = 'min', about = '',
-    guideTo = 'Guide', teleport = 'Teleport', teleportHere = 'Move here', all = 'All',
+    guideTo = 'Guide', teleportHere = 'Move here', all = 'All',
+    surfaceRoad = 'Surface road', noDest = 'No destination', nextTurns = 'Next',
+    left = function(d) return d .. ' left' end, eta = function(c) return 'ETA ' .. c end, trip = function(d, c) return d .. ' · ' .. c end,
+    landmarkCount = function(n) return n .. ' landmarks' end, routeTo = function(name, d) return d .. ' to ' .. name end,
+    audioSub = 'Radio and music', settingsSub = 'Guidance, map, audio', streamerSub = 'Mutes radio and music', diagSub = 'Checks and results to copy',
+    cats = { 'Guidance', 'Map', 'Audio', 'Window', 'Other' },
+    mapTheme = 'Map colours', themeAuto = 'Auto (headlights)', day = 'Day', night = 'Night',
+    roadColors = 'Road colours', byType = 'By type', byRoute = 'By route',
+    legendDay = 'Day (lights off)', legendNight = 'Night (lights on)', legend = { 'Expressway', 'Ramp', 'Surface', 'Route' },
+    canvas = 'Map cache', capture = 'Mouse capture', captureFlag = 'Flag', captureWindow = 'Window',
+    join = 'Voice files', joined = 'Joined', oneByOne = 'One by one', resetAll = 'Reset the settings', open = 'Open',
+    live = 'LIVE', addUrl = 'Paste a URL to add a station',
+    pcMusic = 'Music app of the PC', pcTitle = 'Playing on the PC', pcVolume = 'Set the volume in the app of the PC',
+    pcLines = { 'Shows and controls what a music app of the', 'PC plays (Media Player, Spotify and others).', 'Its volume and lists stay in that app.', '',
+      'The navi speaks over the music.' },
+    musicPause = 'Pause for guidance', noMusic = 'This CSP cannot control PC music', noTrack = 'Nothing is playing',
+    voiceName = function(n) return 'Voice: ' .. n end, checkFolder = 'Check the music folder',
     noLandmarks = 'No landmarks', asking = 'Asking…', moved = 'Moved',
     refused = {
       [1] = 'No teleport on this server',
@@ -226,14 +323,14 @@ local T = {
       timeout = 'No answer from the server',
     },
     play = 'Play', stop = 'Stop', nowPlaying = 'Playing', stopped = 'Stopped', streamer = 'Streamer mode', streamerOn = 'Streamer mode (radio muted)',
-    volume = 'Volume', addStation = 'Add a station', paste = 'Paste and add', remove = 'Remove', addHint = 'Type a URL in "ACGarage Navi" of the menu',
+    volume = 'Volume', addStation = 'Add a station', remove = 'Remove', addHint = 'Type a URL in "ACGarage Navi" of the menu',
     noRadio = 'No radio on this server', noPlayer = 'This CSP cannot play audio', badUrl = 'Not an http(s) URL',
     connecting = 'Connecting…', noSound = 'No sound yet, it seems', preset = 'Preset', mine = 'My stations',
     voice = 'Voice guidance', voiceVol = 'Voice volume', radioVol = 'Radio volume', mapMode = 'Map', units = 'Units', cautions = 'Merge and lane cautions',
     chime = 'Guidance chime',
     strip = 'Guidance strip while closed', reset = 'Defaults', on = 'On', off = 'Off', key = 'Key', show = 'Show the navi',
     voiceNone = 'No voice pack (text only)', voiceFailed = 'The voice does not seem to play (the text is shown)',
-    voiceCredit = function(c) return 'Voice: ' .. c end,
+    voiceCredit = function(c) return 'Synthesis: ' .. c end,
     search = 'Search', stationName = 'Name', stationUrl = 'URL', add = 'Add', added = 'Added', full = 'No room for more stations',
     copy = 'Copy results', copied = 'Copied', copyLog = 'Written to the CSP log', test = 'Test', run = 'Run',
     scaleM = 'm', scaleKm = 'km',
@@ -353,11 +450,12 @@ end
 local OPTION_DEFAULTS = {
   open = false, x = -1, y = -1, w = S.winW, mode = 'north', span = 1200, voice = true, voiceVol = 0.8, radioVol = 0.5,
   streamer = false, cautions = true, strip = true, units = 'km', station = '', stations = '', canvas = true, join = true,
-  capture = 'flag', runs = 0, chime = true,
+  capture = 'flag', runs = 0, chime = true, mapTheme = 'auto', roadColors = 'type', musicPause = false,
 }
 -- What "reset" in the settings puts back (not the window's place, the stations or the diagnostics' switches)
-local RESETTABLE = { 'mode', 'span', 'voice', 'voiceVol', 'radioVol', 'streamer', 'cautions', 'strip', 'units', 'chime' }
+local RESETTABLE = { 'mode', 'span', 'voice', 'voiceVol', 'radioVol', 'streamer', 'cautions', 'strip', 'units', 'chime', 'mapTheme', 'roadColors', 'musicPause' }
 local CAPTURES = { flag = true, window = true, off = true }
+local THEMES = { auto = true, day = true, night = true }
 
 -- A stored value as the navi can use it: anything unexpected falls back to the default
 local function cleanOption(key, value)
@@ -370,6 +468,8 @@ local function cleanOption(key, value)
   if key == 'mode' then return (value == 'north' or value == 'heading') and value or default end
   if key == 'units' then return (value == 'km' or value == 'mi') and value or default end
   if key == 'capture' then return CAPTURES[value] and value or default end
+  if key == 'mapTheme' then return THEMES[value] and value or default end
+  if key == 'roadColors' then return (value == 'type' or value == 'route') and value or default end
   if type(default) == 'string' then
     if type(value) ~= 'string' then return default end
     return #value > 4000 and value:sub(1, 4000) or value
@@ -598,6 +698,7 @@ end
 
 local Graph = {
   state = 'none', edges = {}, count = 0, nodes = {}, labels = nil, hash = '', scale = 0.5,
+  edgeRoute = {}, routeSlot = {}, routeName = {}, shields = {}, junctions = {},
   minX = 0, maxX = 0, minZ = 0, maxZ = 0, vertices = 0, version = 0,
   body = nil, bodyAt = 1, pending = nil, pendingAt = 1, stats = { bytes = 0, receiveMs = 0, parseMs = 0, parseMaxMs = 0, lines = 0 },
 }
@@ -637,12 +738,16 @@ function Graph.addEdge(raw)
   if n < 1 then return end
   local levels = type(raw[7]) == 'string' and raw[7] or ''
   local flags = tonumber(raw[4]) or 0
+  local index = Graph.count + 1
   local e = {
     from = (tonumber(raw[1]) or 0) + 1, to = (tonumber(raw[2]) or 0) + 1, lanes = tonumber(raw[3]) or 1, ramp = flags % 2 == 1,
     surface = math.floor(flags / 4) % 2 == 1,
     length = tonumber(raw[5]) or 0, n = n, x = xs, y = ys, z = zs,
     lod = { [0] = false, Graph.levelIndices(levels, 1, n), Graph.levelIndices(levels, 2, n) },
   }
+  -- Its class for the map's colours (1 expressway, 2 ramp, 3 surface road) and its route of the annotation
+  e.cls = e.surface and 3 or e.ramp and 2 or 1
+  Graph.routeEdge(e, index)
   local minX, maxX, minZ, maxZ = xs[1], xs[1], zs[1], zs[1]
   for i = 2, n do
     local x, z = xs[i], zs[i]
@@ -656,10 +761,65 @@ function Graph.addEdge(raw)
     Graph.minX, Graph.maxX = math.min(Graph.minX, minX), math.max(Graph.maxX, maxX)
     Graph.minZ, Graph.maxZ = math.min(Graph.minZ, minZ), math.max(Graph.maxZ, maxZ)
   end
-  Graph.count = Graph.count + 1
-  Graph.edges[Graph.count] = e
+  Graph.count = index
+  Graph.edges[index] = e
   Graph.vertices = Graph.vertices + n
   Graph.version = Graph.version + 1
+end
+
+-- The route of the annotation an edge belongs to (ri: its index in labels.routes) and that route's colour
+function Graph.routeEdge(e, index)
+  local ri = Graph.edgeRoute[index]
+  e.ri, e.slot = ri, ri and Graph.routeSlot[ri] or nil
+end
+
+-- The annotation of the map (the head of the answer): routes and named junctions. Both directions of a road share a
+-- colour: routes are keyed by the road they belong to (line), else their sign (shield), else their id, and the keys
+-- take the colours in the order they first appear. A sign is drawn once for all the routes that carry it
+function Graph.setLabels(labels)
+  Graph.labels = type(labels) == 'table' and labels or nil
+  Graph.edgeRoute, Graph.routeSlot, Graph.routeName, Graph.shields, Graph.junctions = {}, {}, {}, {}, {}
+  local routes = Graph.labels and type(Graph.labels.routes) == 'table' and Graph.labels.routes or {}
+  local slots, slotCount, shields = {}, 0, {}
+  for i, r in ipairs(routes) do
+    if type(r) == 'table' then
+      local line = type(r.line) == 'string' and r.line ~= '' and r.line or nil
+      local sign = type(r.shield) == 'string' and r.shield ~= '' and r.shield or nil
+      local key = line or sign or tostring(r.id or i)
+      if not slots[key] then
+        slotCount = slotCount + 1
+        slots[key] = (slotCount - 1) % 6 + 1
+      end
+      Graph.routeSlot[i] = slots[key]
+      local name = nameOf(r)
+      if name and sign then name = lang == 'en' and (sign .. ' ' .. name) or (name .. '（' .. sign .. '）') end
+      Graph.routeName[i] = name
+      for _, id in ipairs(type(r.edges) == 'table' and r.edges or {}) do
+        if tonumber(id) then Graph.edgeRoute[tonumber(id) + 1] = i end
+      end
+      if sign then
+        local s = shields[sign]
+        if not s then
+          s = { text = sign, slot = slots[key], routes = {}, shown = false, x = 0, z = 0 }
+          shields[sign] = s
+          Graph.shields[#Graph.shields + 1] = s
+        end
+        s.routes[#s.routes + 1] = i
+      end
+    end
+  end
+  -- Junctions with a name: a ring and the name (parking areas are landmarks already)
+  local nodes = Graph.labels and type(Graph.labels.nodes) == 'table' and Graph.labels.nodes or {}
+  for _, l in ipairs(nodes) do
+    local node = type(l) == 'table' and l.kind == 'jct' and tonumber(l.node) and Graph.nodes[tonumber(l.node) + 1]
+    local name = node and nameOf(l.name)
+    if type(node) == 'table' and tonumber(node[1]) and tonumber(node[3]) and name then
+      Graph.junctions[#Graph.junctions + 1] = {
+        x = node[1] * Graph.scale, z = node[3] * Graph.scale, name = name .. (name:find('JCT') and '' or lang == 'en' and ' JCT' or 'JCT'),
+      }
+    end
+  end
+  for index = 1, Graph.count do Graph.routeEdge(Graph.edges[index], index) end
 end
 
 function Graph.request(hash)
@@ -712,8 +872,8 @@ function Graph.step(budgetEdges)
   if part.nodes then
     -- The head
     Graph.scale = tonumber(part.scale) or 0.5
-    Graph.nodes = part.nodes
-    Graph.labels = type(part.labels) == 'table' and part.labels or nil
+    Graph.nodes = type(part.nodes) == 'table' and part.nodes or {}
+    Graph.setLabels(part.labels)
     if type(part.edges) == 'table' then Graph.pending, Graph.pendingAt = part.edges, 1 end
   else
     Graph.pending, Graph.pendingAt = part, 1
@@ -805,10 +965,30 @@ end
 
 -- Drawing helpers (the HUD's) --------------------------------------------------------------------------------------------
 
-local D = { sc = 1, shadows = false, fonts = {}, tmp = vec2(), tmp2 = vec2() }
+-- The points handed to CSP are a few vectors used again and again: drawing makes no garbage of its own
+local D = { sc = 1, shadows = false, fonts = {}, tmp = vec2(), tmp2 = vec2(), v1 = vec2(), v2 = vec2(), v3 = vec2() }
+
+local function at1(x, y)
+  local v = D.v1
+  v.x, v.y = x, y
+  return v
+end
+local function at2(x, y)
+  local v = D.v2
+  v.x, v.y = x, y
+  return v
+end
+local function at3(x, y)
+  local v = D.v3
+  v.x, v.y = x, y
+  return v
+end
 local CF = ui.CornerFlags or {}
 
 function D.px(v) return v * D.sc end
+
+-- A hairline's width: a pixel at least, or a small window loses its lines between two pixels
+function D.hair() return math.max(1, D.sc) end
 
 function D.font(name, weight)
   local key = name .. '|' .. (weight or '')
@@ -852,8 +1032,8 @@ function D.text(str, size, x, baseline, color, font, align)
   local w = (align == 1 or align == 0) and ui.measureDWriteText(str, D.px(size)).x or 0
   local x1 = align == 1 and x - w or align == 0 and x - w / 2 or x
   local y1 = baseline - D.px(size) * S.ascent
-  if D.shadows then ui.dwriteDrawText(str, D.px(size), vec2(x1, y1 + D.px(1)), fade(S.shadow, color.mult)) end
-  ui.dwriteDrawText(str, D.px(size), vec2(x1, y1), color)
+  if D.shadows then ui.dwriteDrawText(str, D.px(size), at1(x1, y1 + D.px(1)), fade(S.shadow, color.mult)) end
+  ui.dwriteDrawText(str, D.px(size), at1(x1, y1), color)
   popFont()
   return w
 end
@@ -863,7 +1043,7 @@ function D.clip(str, size, x, baseline, maxX, color, font)
   if maxX - x < 2 then return end
   pushFont(font)
   local y1 = baseline - D.px(size) * S.ascent
-  ui.dwriteDrawTextClipped(str, D.px(size), vec2(x, y1), vec2(maxX, y1 + D.px(size) * 1.5), -1, -1, false, color)
+  ui.dwriteDrawTextClipped(str, D.px(size), at1(x, y1), at2(maxX, y1 + D.px(size) * 1.5), -1, -1, false, color)
   popFont()
 end
 
@@ -876,30 +1056,53 @@ end
 
 function D.rect(x1, y1, x2, y2, color, radius, flags)
   if x2 - x1 < 0.5 or y2 - y1 < 0.5 then return end
-  ui.drawRectFilled(vec2(x1, y1), vec2(x2, y2), color, radius or 0, flags)
+  ui.drawRectFilled(at1(x1, y1), at2(x2, y2), color, radius or 0, flags)
 end
 
 function D.frame(x1, y1, x2, y2, color, radius, thickness)
-  ui.drawRect(vec2(x1, y1), vec2(x2, y2), color, radius or 0, CF.All, thickness or math.max(1, D.px(1)))
+  ui.drawRect(at1(x1, y1), at2(x2, y2), color, radius or 0, CF.All, thickness or math.max(1, D.px(1)))
 end
 
 function D.circle(cx, cy, r, color)
-  ui.drawRectFilled(vec2(cx - r, cy - r), vec2(cx + r, cy + r), color, r)
+  ui.drawRectFilled(at1(cx - r, cy - r), at2(cx + r, cy + r), color, r)
+end
+
+-- A ring: a circle's outline
+function D.ring(cx, cy, r, color, thickness)
+  ui.drawRect(at1(cx - r, cy - r), at2(cx + r, cy + r), color, r, CF.All, thickness)
 end
 
 function D.line(x1, y1, x2, y2, color, thickness)
-  ui.drawLine(vec2(x1, y1), vec2(x2, y2), color, thickness or 1)
+  ui.drawLine(at1(x1, y1), at2(x2, y2), color, thickness or 1)
 end
 
 function D.triangle(ax, ay, bx, by, cx, cy, color)
   if ui.drawTriangleFilled then
-    ui.drawTriangleFilled(vec2(ax, ay), vec2(bx, by), vec2(cx, cy), color)
+    ui.drawTriangleFilled(at1(ax, ay), at2(bx, by), at3(cx, cy), color)
   else
-    ui.pathLineTo(vec2(ax, ay))
-    ui.pathLineTo(vec2(bx, by))
-    ui.pathLineTo(vec2(cx, cy))
+    ui.pathLineTo(at1(ax, ay))
+    ui.pathLineTo(at1(bx, by))
+    ui.pathLineTo(at1(cx, cy))
     ui.pathFillConvex(color)
   end
+end
+
+-- A point of a path (D.stroke draws it)
+function D.to(x, y)
+  local tmp = D.tmp
+  tmp.x, tmp.y = x, y
+  ui.pathLineTo(tmp)
+end
+
+function D.stroke(color, thickness, closed) ui.pathStroke(color, closed == true, thickness) end
+
+-- An arc from angle a1 to a2 (radians, clockwise from the right) in a few straight pieces
+function D.arc(cx, cy, r, a1, a2, color, thickness, pieces)
+  for k = 0, pieces do
+    local a = a1 + (a2 - a1) * k / pieces
+    D.to(cx + math.cos(a) * r, cy + math.sin(a) * r)
+  end
+  ui.pathStroke(color, false, thickness)
 end
 
 -- A line through points given as x1, y1, x2, y2, ...
@@ -923,7 +1126,7 @@ end
 -- Clipping: without ui.pushClipRect nothing is clipped, and the map then only draws what lies wholly inside it
 D.canClip = ui.pushClipRect ~= nil and ui.popClipRect ~= nil
 function D.pushClip(x1, y1, x2, y2)
-  if D.canClip then ui.pushClipRect(vec2(x1, y1), vec2(x2, y2), true) end
+  if D.canClip then ui.pushClipRect(at1(x1, y1), at2(x2, y2), true) end
 end
 function D.popClip()
   if D.canClip then ui.popClipRect() end
@@ -980,12 +1183,16 @@ function Map.readCar()
     Map.carAngle = Map.angleOf(look.x, look.z)
   end
   Map.carSpeed = (tonumber(car.speedKmh) or 0) / 3.6
+  -- The headlights, for the map's colours (nil: not known here)
+  local lights = field(car, 'headlightsActive')
+  if type(lights) == 'boolean' then Map.lights = lights else Map.lights = nil end
 end
 
 -- Lays the view into the map area of the window: scale, anchor, angle; the centre from the car while following.
--- With heading up the car sits below the middle, so more of the road ahead is seen. freeTop and freeBottom: the
--- part of the area nothing lies over (the guidance panel, the route's bar): the car is kept in there
-function Map.place(x1, y1, x2, y2, freeTop, freeBottom)
+-- With heading up the car sits below the middle, so more of the road ahead is seen; while guiding (lowCar: pixels
+-- above the bottom) low and a little to the right, clear of the music's bar. freeTop and freeBottom: the part of the
+-- area nothing lies over (the guidance panel, the destination's card): the car is kept in there
+function Map.place(x1, y1, x2, y2, freeTop, freeBottom, lowCar)
   Map.x1, Map.y1, Map.x2, Map.y2 = x1, y1, x2, y2
   Map.freeTop, Map.freeBottom = freeTop or y1, freeBottom or y2
   local w = math.max(1, x2 - x1)
@@ -995,8 +1202,14 @@ function Map.place(x1, y1, x2, y2, freeTop, freeBottom)
   local headingUp = opts.mode == 'heading'
   Map.angle = headingUp and Map.carAngle or 0
   Map.cos, Map.sin = math.cos(Map.angle), math.sin(Map.angle)
-  Map.sx = x1 + w / 2
-  Map.sy = Map.freeTop + h * ((headingUp and Map.follow) and 0.68 or 0.5)
+  Map.sx, Map.sy = x1 + w / 2, Map.freeTop + h / 2
+  if headingUp and Map.follow then
+    if lowCar then
+      Map.sx, Map.sy = x1 + w * 0.57, math.max(Map.freeTop + h * 0.5, Map.freeBottom - lowCar)
+    else
+      Map.sy = Map.freeTop + h * 0.68
+    end
+  end
   if Map.follow and Map.hasCar then
     Map.cx, Map.cz = Map.carX, Map.carZ
   elseif Map.follow and Graph.count > 0 then
@@ -1020,12 +1233,11 @@ end
 
 -- Moves the view by pixels of the screen (dragging); the view stops following the car
 function Map.pan(dx, dy)
-  if Map.follow and opts.mode == 'heading' then
+  local mx, my = (Map.x1 + Map.x2) / 2, ((Map.freeTop or Map.y1) + (Map.freeBottom or Map.y2)) / 2
+  if Map.follow and (Map.sx ~= mx or Map.sy ~= my) then
     -- The anchor goes back to the middle of the area: keep what is shown where it is
-    local middle = ((Map.freeTop or Map.y1) + (Map.freeBottom or Map.y2)) / 2
-    local wx, wz = Map.toWorld(Map.sx, middle)
-    Map.cx, Map.cz = wx, wz
-    Map.sy = middle
+    local wx, wz = Map.toWorld(mx, my)
+    Map.cx, Map.cz, Map.sx, Map.sy = wx, wz, mx, my
   end
   Map.follow = false
   Map.cx = Map.cx - (dx * Map.cos - dy * Map.sin) / Map.ppm
@@ -1045,51 +1257,208 @@ function Map.scaleBar(maxPixels)
   return nice, nice * Map.ppm
 end
 
+-- Map colours -----------------------------------------------------------------------------------------------------------
+-- Day or night as the player chose, or (auto) by the car's headlights: the first reading at once, a change once it
+-- has held for 1.5 s, so that flashing the lights does not flicker the map. Each change draws the roads' texture
+-- again, once.
+
+local Theme = { name = 'night', want = nil, since = 0, version = 1, seen = false, hold = 1.5 }
+
+function Theme.pal() return PAL[Theme.name] end
+
+function Theme.set(name)
+  Theme.want = nil
+  if name == Theme.name then return end
+  Theme.name, Theme.version = name, Theme.version + 1
+end
+
+function Theme.update()
+  if opts.mapTheme ~= 'auto' then
+    Theme.set(opts.mapTheme)
+    return
+  end
+  if Map.lights == nil then
+    Theme.want = nil
+    return
+  end
+  local want = Map.lights and 'night' or 'day'
+  if not Theme.seen then
+    Theme.seen = true
+    Theme.set(want)
+  elseif want == Theme.name then
+    Theme.want = nil
+  elseif Theme.want ~= want then
+    Theme.want, Theme.since = want, now
+  elseif now - Theme.since >= Theme.hold then
+    Theme.set(want)
+  end
+end
+
 -- Roads ----------------------------------------------------------------------------------------------------------------
 
-local Roads = { tf = { cx = 0, cz = 0, ppm = 1, cos = 1, sin = 0, sx = 0, sy = 0 } }
+local Roads = {
+  tf = { cx = 0, cz = 0, ppm = 1, cos = 1, sin = 0, sx = 0, sy = 0 }, visible = {}, stamp = 0, shieldAt = -100, shieldSpan = 2500,
+  -- Casing and fill of each class in units of the window: expressway, ramp, surface road; and the expressway's split
+  case = { 7.5, 5, 5.6 }, fill = { 4.6, 2.8, 3.6 }, split = 0.9,
+}
+
+-- What the roads' texture depends on besides the view: the theme and the colours by type or by route
+function Roads.style() return Theme.version * 2 + (opts.roadColors == 'route' and 1 or 0) end
 
 -- Strokes the edges of the graph that touch a rectangle of the world (wx1..wx2, wz1..wz2) through a transformation
--- tf (as the view's). inside: only edges wholly inside it (when nothing clips the drawing). Returns the vertices drawn
+-- tf (as the view's). inside: only edges wholly inside it (when nothing clips the drawing). By class, the lowest
+-- first (surface roads, ramps, expressways), and in each class all the casings before the fills, so that joined
+-- roads look joined. Returns the vertices drawn
 function Roads.draw(tf, level, wx1, wz1, wx2, wz2, inside)
   local cx, cz, ppm, cos, sin, sx, sy = tf.cx, tf.cz, tf.ppm, tf.cos, tf.sin, tf.sx, tf.sy
   local tmp = D.tmp
   local lineTo, stroke = ui.pathLineTo, ui.pathStroke
+  local pal = Theme.pal()
+  local byRoute = opts.roadColors == 'route'
   local drawn = 0
-  -- Wide roads get a dark edge when there is room for it; the ramps and streets first so the expressways lie over them
-  for pass = 1, 2 do
-    for index = 1, Graph.count do
-      local e = Graph.edges[index]
-      local isRamp = e.ramp or e.lanes <= 1 or e.surface
-      local visible
-      if inside then
-        visible = e.minX >= wx1 and e.maxX <= wx2 and e.minZ >= wz1 and e.maxZ <= wz2
-      else
-        visible = e.maxX >= wx1 and e.minX <= wx2 and e.maxZ >= wz1 and e.minZ <= wz2
-      end
-      if visible and (pass == 1) == isRamp then
-        local width = clamp(e.lanes * 3.3 * ppm, isRamp and 1.3 or 2, 14)
-        local xs, zs = e.x, e.z
-        local indices = level > 0 and e.lod[level] or nil
-        local count = indices and #indices or e.n
-        for layer = (width >= 4.5 and 1 or 2), 2 do
+  -- Which edges touch the rectangle, once for all the passes
+  local stamp = Roads.stamp + 1
+  Roads.stamp = stamp
+  local visible = Roads.visible
+  for index = 1, Graph.count do
+    local e = Graph.edges[index]
+    local v
+    if inside then
+      v = e.minX >= wx1 and e.maxX <= wx2 and e.minZ >= wz1 and e.maxZ <= wz2
+    else
+      v = e.maxX >= wx1 and e.minX <= wx2 and e.maxZ >= wz1 and e.minZ <= wz2
+    end
+    if v then visible[index] = stamp end
+  end
+  -- Thinner when the view is far out; close in, as wide as the lanes are (up to 16 units)
+  local factor = clamp(ppm / D.sc / 0.12, 0.55, 1)
+  local widest = D.px(16)
+  for cls = 3, 1, -1 do
+    local fill = D.px(Roads.fill[cls]) * factor
+    local edge = D.px(Roads.case[cls] - Roads.fill[cls]) * factor
+    for layer = 1, cls == 1 and 3 or 2 do
+      for index = 1, Graph.count do
+        local e = Graph.edges[index]
+        if visible[index] == stamp and e.cls == cls then
+          local width = math.max(fill, math.min(e.lanes * 3.3 * ppm, widest))
+          local color
+          if layer == 1 then
+            width = width + edge
+            color = cls == 1 and (byRoute and e.slot and pal.routeCases[e.slot] or pal.mainCase) or cls == 2 and pal.rampCase or pal.surfCase
+          elseif layer == 2 then
+            color = cls == 1 and (byRoute and e.slot and pal.routes[e.slot] or pal.main) or cls == 2 and pal.ramp or pal.surf
+          else
+            width = D.px(Roads.split) * factor
+            color = pal.split
+          end
+          local xs, zs = e.x, e.z
+          local indices = level > 0 and e.lod[level] or nil
+          local count = indices and #indices or e.n
           for k = 1, count do
             local i = indices and indices[k] or k
             local dx, dy = (xs[i] - cx) * ppm, (zs[i] - cz) * ppm
             tmp.x, tmp.y = sx + dx * cos + dy * sin, sy - dx * sin + dy * cos
             lineTo(tmp)
           end
-          if layer == 1 then
-            stroke(S.roadEdge, false, width + 2)
-          else
-            stroke(isRamp and S.roadRamp or S.road, false, width)
-          end
+          stroke(color, false, width)
           drawn = drawn + count
         end
       end
     end
   end
   return drawn
+end
+
+-- The route signs while the map is far out: each sign once, at the vertex of its routes in view that is nearest the
+-- middle, not on the car or another sign. Chosen twice a second, drawn where they are every frame
+function Roads.placeShields()
+  Roads.shieldAt = now
+  local shields = Graph.shields
+  local far = Map.span >= Roads.shieldSpan and Graph.labels ~= nil
+  local margin, gap2 = D.px(24), D.px(56) ^ 2
+  local mx, my = (Map.x1 + Map.x2) / 2, ((Map.freeTop or Map.y1) + (Map.freeBottom or Map.y2)) / 2
+  local carX, carY = Map.toScreen(Map.carX, Map.carZ)
+  for _, s in ipairs(shields) do s.shown = false end
+  if not far then return end
+  local routes = Graph.labels.routes
+  for _, s in ipairs(shields) do
+    -- Never on a junction's or a landmark's mark; clear of their names when the route has room for it, else on one
+    local best, bx, bz, crowded, cx, cz = math.huge, 0, 0, math.huge, 0, 0
+    for _, ri in ipairs(s.routes) do
+      local edges = type(routes[ri].edges) == 'table' and routes[ri].edges or {}
+      for _, id in ipairs(edges) do
+        local e = Graph.edges[(tonumber(id) or -2) + 1]
+        local indices = e and e.lod[2]
+        for k = 1, indices and #indices or 0 do
+          local i = indices[k]
+          local px, py = Map.toScreen(e.x[i], e.z[i])
+          if px > Map.x1 + margin and px < Map.x2 - margin and py > (Map.freeTop or Map.y1) + margin and py < (Map.freeBottom or Map.y2) - margin then
+            local d = (px - mx) ^ 2 + (py - my) ^ 2
+            if (d < best or d < crowded) and (not Map.hasCar or (px - carX) ^ 2 + (py - carY) ^ 2 > gap2) and not Roads.nearShield(px, py, gap2) then
+              local mark = Roads.nearMark(px, py)
+              if mark == 0 then
+                if d < best then best, bx, bz = d, e.x[i], e.z[i] end
+              elseif mark == 1 and d < crowded then
+                crowded, cx, cz = d, e.x[i], e.z[i]
+              end
+            end
+          end
+        end
+      end
+    end
+    if best < math.huge then
+      s.shown, s.x, s.z = true, bx, bz
+    elseif crowded < math.huge then
+      s.shown, s.x, s.z = true, cx, cz
+    end
+  end
+end
+
+function Roads.nearShield(px, py, gap2)
+  for _, s in ipairs(Graph.shields) do
+    if s.shown then
+      local sx, sy = Map.toScreen(s.x, s.z)
+      if (px - sx) ^ 2 + (py - sy) ^ 2 < gap2 then return true end
+    end
+  end
+  return false
+end
+
+-- What of the junctions and landmarks a sign at px, py would cover: 2 a mark, 1 a name (to the right of its mark),
+-- 0 neither
+function Roads.markAt(px, py, x, y, worst)
+  if math.abs(py - y) >= D.px(20) or px <= x - D.px(26) or px >= x + D.px(90) then return worst end
+  if px < x + D.px(26) then return 2 end
+  return math.max(worst, 1)
+end
+
+function Roads.nearMark(px, py)
+  local worst = 0
+  for _, j in ipairs(Graph.junctions) do
+    local x, y = Map.toScreen(j.x, j.z)
+    worst = Roads.markAt(px, py, x, y, worst)
+  end
+  for _, l in ipairs(Info.landmarks) do
+    local x, y = Map.toScreen(l.x, l.z)
+    worst = Roads.markAt(px, py, x, y, worst)
+  end
+  return worst
+end
+
+function Roads.drawShields(pal)
+  if now - Roads.shieldAt >= 0.5 then Roads.placeShields() end
+  if Map.span < Roads.shieldSpan then return end
+  local byRoute = opts.roadColors == 'route'
+  local h, b = D.px(16), D.px(0.75)
+  for _, s in ipairs(Graph.shields) do
+    if s.shown then
+      local px, py = Map.toScreen(s.x, s.z)
+      local w = D.px(#s.text * 7 + 10)
+      D.rect(px - w / 2 - b, py - h / 2 - b, px + w / 2 + b, py + h / 2 + b, pal.shieldEdge, D.px(3) + b)
+      D.rect(px - w / 2 + b, py - h / 2 + b, px + w / 2 - b, py + h / 2 - b, byRoute and pal.routes[s.slot] or pal.main, D.px(3) - b)
+      D.text(s.text, 11, px, py + D.px(4.2), S.text, D.fNum('Bold'), 0)
+    end
+  end
 end
 
 -- A part of a line (lists of x and z) through the view, leaving out vertices closer than a pixel and a half to the one
@@ -1138,7 +1507,7 @@ end
 -- when the zoom changes, the map got more roads, or the view leaves the square. Each frame then costs one image
 local Canvas = {
   usable = ui.ExtraCanvas ~= nil and ui.drawImage ~= nil, tex = nil, size = 0, cx = 0, cz = 0, ppm = 0, level = -1, version = -1,
-  renders = 0, at = -100, failed = false,
+  style = -1, renders = 0, at = -100, failed = false,
 }
 
 function Canvas.active() return opts.canvas and Canvas.usable and not Canvas.failed end
@@ -1166,7 +1535,7 @@ function Canvas.render(size, cx, cz, level)
     logOnce('canvas', 'the canvas can not be drawn, the roads are drawn directly: ' .. tostring(err))
     return false
   end
-  Canvas.cx, Canvas.cz, Canvas.ppm, Canvas.level, Canvas.version = cx, cz, Map.ppm, level, Graph.version
+  Canvas.cx, Canvas.cz, Canvas.ppm, Canvas.level, Canvas.version, Canvas.style = cx, cz, Map.ppm, level, Graph.version, Roads.style()
   Canvas.renders = Canvas.renders + 1
   Canvas.at = now
   return true
@@ -1185,6 +1554,7 @@ function Canvas.draw(level)
   local mx, mz = Map.toWorld((Map.x1 + Map.x2) / 2, (Map.y1 + Map.y2) / 2)
   local margin = (size - diag) / 2
   local stale = not Canvas.tex or Canvas.size ~= size or Canvas.level ~= level or math.abs(Canvas.ppm - Map.ppm) > Map.ppm * 1e-6
+    or Canvas.style ~= Roads.style()
   if not stale then
     local off = math.max(math.abs(mx - Canvas.cx), math.abs(mz - Canvas.cz)) * Map.ppm
     stale = off > margin
@@ -1197,7 +1567,7 @@ function Canvas.draw(level)
   local ax, ay = Map.toScreen(Canvas.cx - half, Canvas.cz - half)
   if Map.angle == 0 then
     local bx, by = Map.toScreen(Canvas.cx + half, Canvas.cz + half)
-    ui.drawImage(Canvas.tex, vec2(ax, ay), vec2(bx, by))
+    ui.drawImage(Canvas.tex, at1(ax, ay), at2(bx, by))
   else
     local bx, by = Map.toScreen(Canvas.cx + half, Canvas.cz - half)
     local cx, cy = Map.toScreen(Canvas.cx + half, Canvas.cz + half)
@@ -1749,6 +2119,119 @@ function Radio.tick(dt)
       Radio.stop()
       if test.before then Radio.play(test.before) end
     end
+  end
+end
+
+function Radio.playing() return Radio.state == 'playing' or Radio.state == 'connecting' or Radio.state == 'silent' end
+
+-- Play or stop: the station of last time, else the first of the list
+function Radio.toggle()
+  if Radio.playing() then
+    Radio.stop()
+    return
+  end
+  local stations = Radio.list()
+  local pick = stations[1]
+  for _, s in ipairs(stations) do
+    if s.url == opts.station then pick = s end
+  end
+  if pick then Radio.play(pick) end
+end
+
+-- The station before or after the one playing (or last played), round the list
+function Radio.step(delta)
+  local stations = Radio.list()
+  if #stations == 0 then return end
+  local current, at = Radio.url or opts.station, 0
+  for i, s in ipairs(stations) do
+    if s.url == current then at = i end
+  end
+  Radio.play(stations[at == 0 and 1 or (at - 1 + delta) % #stations + 1])
+end
+
+-- PC music -------------------------------------------------------------------------------------------------------------
+-- What the music app of the PC plays (Windows' media session, as CSP reads it: ac.currentlyPlaying) and its keys
+-- (CSP presses the media keys). Read four times a second while the window is open, or while the navi is to pause the
+-- music for its voice. An online script may not be given these: then they are tried again every 10 s and the page
+-- says that this CSP can't. The pause for the voice only resumes what the navi paused itself, a second after the
+-- voice and its queue are done.
+
+local Music = {
+  api = nil, data = nil, at = -100, failedAt = -100, error = nil, playing = false, title = '', artist = '', album = '', cover = false,
+  position = -1, duration = -1, positionAt = 0, pausedByNavi = false, commandAt = -100, idleSince = nil, holdUntil = -100, commands = 0,
+}
+
+function Music.poll()
+  Music.at = now
+  if Music.api == false and now - Music.failedAt < 10 then return end
+  local fn = field(ac, 'currentlyPlaying')
+  local ok, data = false, 'missing'
+  if fn ~= nil then ok, data = pcall(fn) end
+  if not ok or data == nil then
+    Music.api, Music.data, Music.error, Music.failedAt, Music.playing = false, nil, tostring(data), now, false
+    return
+  end
+  Music.api, Music.data, Music.error = true, data, nil
+  Music.playing = field(data, 'isPlaying') == true
+  local title, artist, album = field(data, 'title'), field(data, 'artist'), field(data, 'album')
+  Music.title = title ~= nil and tostring(title) or ''
+  Music.artist = artist ~= nil and tostring(artist) or ''
+  Music.album = album ~= nil and tostring(album) or ''
+  Music.cover = field(data, 'hasCover') == true
+  Music.duration = tonumber(field(data, 'trackDuration')) or -1
+  Music.position = tonumber(field(data, 'trackPosition')) or -1
+  Music.positionAt = now
+end
+
+-- Is there a track to show
+function Music.shown() return Music.api == true and Music.title ~= '' end
+
+-- Where the track is now: the last reading, moved on while it plays
+function Music.positionNow()
+  if Music.position < 0 then return -1 end
+  local p = Music.position + (Music.playing and now - Music.positionAt or 0)
+  return Music.duration > 0 and math.min(p, Music.duration) or p
+end
+
+-- A media key ('mediaPlayPause', 'mediaNextTrack', 'mediaPreviousTrack'). Read again soon after, to show what it did
+function Music.command(name)
+  local fn = field(ac, name)
+  if fn == nil then return false end
+  local ok = pcall(fn)
+  Music.commandAt, Music.commands = now, Music.commands + 1
+  Music.at = now - 0.15
+  return ok
+end
+
+function Music.canCommand() return field(ac, 'mediaPlayPause') ~= nil end
+
+function Music.tick()
+  if (opts.open or opts.musicPause or Music.pausedByNavi) and now - Music.at >= 0.25 then Music.poll() end
+  local speaking = opts.musicPause and Voice.speaking
+  if speaking then
+    Music.idleSince = nil
+    if Music.playing and not Music.pausedByNavi and now - Music.commandAt >= 1 and Music.command('mediaPlayPause') then
+      Music.pausedByNavi, Music.playing = true, false
+    end
+  elseif Music.pausedByNavi then
+    if opts.musicPause and (Voice.current ~= nil or #Voice.queue > 0) then
+      Music.idleSince = nil
+    else
+      Music.idleSince = Music.idleSince or now
+      if now - Music.idleSince >= 1 and now - Music.commandAt >= 1 then
+        Music.pausedByNavi, Music.idleSince = false, nil
+        -- Started again by the player meanwhile: left as it is
+        if not Music.playing then Music.command('mediaPlayPause') end
+      end
+    end
+  end
+end
+
+-- The navi switched itself off: what it paused plays again
+function Music.release()
+  if Music.pausedByNavi then
+    Music.pausedByNavi = false
+    Music.command('mediaPlayPause')
   end
 end
 
@@ -2363,14 +2846,17 @@ function Guide.tick()
 end
 
 -- Window ---------------------------------------------------------------------------------------------------------------
--- Drawn straight into the screen like the HUD, with the mouse read by hand: a title strip to move it by, a grip in
--- the corner to size it (always 16:9), the map under the strip and the lists over the map.
+-- Drawn straight into the screen like the HUD, with the mouse read by hand: a dark strip at the top to move it by
+-- (and to close it), the map with its controls and a bar under it (the menu, the road, the trip, the clock), a grip
+-- in the corner to size it (always 16:9). The menu and its pages take the place of the map, each with a header that
+-- leads back. Sizes are units of the window (D.px); below 440 units wide the layout is compact.
 
 local Win = {
-  open = opts.open, opened = opts.open, x = 0, y = 0, w = 0, h = 0, scr = 1, panel = nil, drag = nil, hover = false,
+  open = opts.open, opened = opts.open, x = 0, y = 0, w = 0, h = 0, scr = 1, panel = nil, from = nil, drag = nil, hover = false,
   mouse = { x = -1, y = -1, down = false, clicked = false, released = false, wheel = 0, wasDown = false },
   scroll = {}, filter = 'all', query = '', clipTop = nil, clipBottom = nil, clicks = 0, wheels = 0, captureBroken = false,
   press = nil, toast = nil, toastAt = -100, toastOk = true, screenW = 1920, screenH = 1080, clipDepth = 0,
+  compact = false, audioTab = 'radio', settingsCat = 1, road = nil, roadAt = -100, hold = nil, holdUntil = -100, gripX = math.huge, gripY = math.huge,
 }
 
 function Win.setOpen(value)
@@ -2400,6 +2886,67 @@ local function fmtMinutes(seconds)
   return string.format('約 %d 分', minutes)
 end
 
+-- A time of a track: m:ss
+local function fmtTrack(seconds)
+  seconds = math.max(0, math.floor(seconds))
+  return string.format('%d:%02d', math.floor(seconds / 60), seconds % 60)
+end
+
+-- The clock of the bar: the PC's time, else the game's; the arrival on the same clock. Kept as texts, made again
+-- twice a second
+local Clock = { at = -100, text = '', minutes = nil, source = nil, eta = nil, leftText = nil, etaText = nil, tripText = nil }
+
+local function clockText(minutes) return string.format('%d:%02d', math.floor(minutes / 60) % 24, minutes % 60) end
+
+function Clock.update()
+  if now - Clock.at < 0.5 then return end
+  Clock.at = now
+  local h, m
+  local text = try(os.date, '%H:%M')
+  if type(text) == 'string' then
+    local a, b = text:match('^(%d+):(%d+)$')
+    h, m = tonumber(a), tonumber(b)
+  end
+  Clock.source = h and m and 'pc' or nil
+  if not (h and m) then
+    local sim = ac.getSim and ac.getSim()
+    h, m = tonumber(field(sim, 'timeHours')), tonumber(field(sim, 'timeMinutes'))
+    Clock.source = h and m and 'game' or nil
+  end
+  if h and m then
+    local minutes = math.floor(h) * 60 + math.floor(m)
+    if minutes ~= Clock.minutes then Clock.minutes, Clock.text = minutes, clockText(minutes) end
+  else
+    Clock.minutes, Clock.text = nil, ''
+  end
+  -- The trip while guiding: what is left, and when it arrives
+  if Guide.active then
+    local t = tr()
+    local metres, seconds = Guide.remaining()
+    local figure, unit = fmtDist(metres)
+    local left = figure .. ' ' .. unit
+    Clock.eta = Clock.minutes and clockText((Clock.minutes + math.floor(seconds / 60 + 0.5)) % 1440) or nil
+    Clock.leftText = t.left(left)
+    Clock.etaText = Clock.eta and t.eta(Clock.eta) or nil
+    Clock.tripText = Clock.eta and t.trip(left, Clock.eta) or left
+  else
+    Clock.eta, Clock.leftText, Clock.etaText, Clock.tripText = nil, nil, nil, nil
+  end
+end
+
+-- The road the car is on, for the bar: its route's name, a surface road, or nothing. Twice a second
+function Win.updateRoad()
+  if now - Win.roadAt < 0.5 then return end
+  Win.roadAt = now
+  local road = nil
+  if Win.open and Map.hasCar and Graph.count > 0 then
+    local index = Graph.nearestEdge(Map.carX, Map.carY, Map.carZ, 30, 6)
+    local e = index and Graph.edges[index]
+    if e then road = e.ri and Graph.routeName[e.ri] or e.cls == 3 and tr().surfaceRoad or nil end
+  end
+  Win.road = road
+end
+
 -- Reads the mouse for this frame. Clicks are told from the button going down when CSP has no ui.mouseClicked
 function Win.readMouse()
   local m = Win.mouse
@@ -2419,11 +2966,12 @@ function Win.inside(x1, y1, x2, y2)
 end
 
 -- Is the pointer on this rectangle, and was it clicked (a click goes to the first thing that asks for it). Inside a
--- scrolled list only what is within the list counts
+-- scrolled list only what is within the list counts; the grip in the corner is never anything else
 function Win.hit(x1, y1, x2, y2)
   if Win.drag or not Win.inside(x1, y1, x2, y2) then return false, false end
   local m = Win.mouse
   if Win.clipTop and (m.y < Win.clipTop or m.y >= Win.clipBottom) then return false, false end
+  if m.x >= Win.gripX and m.y >= Win.gripY then return false, false end
   if m.clicked then
     m.clicked = false
     return true, true
@@ -2446,7 +2994,7 @@ end
 -- A button with a label: style 'light' (the thing to do), 'blue' (start), 'red', or dark. Returns clicked
 function Win.pill(label, x1, y1, x2, y2, style, size)
   local over, clicked = Win.hit(x1, y1, x2, y2)
-  local fill = style == 'light' and S.cellLight or style == 'blue' and S.blue or style == 'red' and S.red or rgbm(1, 1, 1, over and 0.20 or 0.11)
+  local fill = style == 'light' and S.cellLight or style == 'blue' and S.blue or style == 'red' and S.red or (over and S.buttonOver or S.button)
   if over and (style == 'light' or style == 'blue' or style == 'red') then fill = fade(fill, 0.86) end
   D.rect(x1, y1, x2, y2, fill, math.min(D.px(S.radius), (y2 - y1) / 2))
   local color = style == 'light' and S.onLight or S.text
@@ -2465,9 +3013,34 @@ function Win.switch(x2, cy, on)
   local w, h = D.px(40), D.px(22)
   local x1, y1 = x2 - w, cy - h / 2
   local _, clicked = Win.hit(x1 - D.px(4), y1 - D.px(4), x2 + D.px(4), y1 + h + D.px(4))
-  D.rect(x1, y1, x2, y1 + h, on and S.blue or rgbm(1, 1, 1, 0.18), h / 2)
+  D.rect(x1, y1, x2, y1 + h, on and S.blue or S.switchOff, h / 2)
   local knob = on and x2 - h / 2 or x1 + h / 2
   D.circle(knob, cy, h / 2 - D.px(3), on and S.text or S.label)
+  return clicked
+end
+
+-- A choice of a few values, its right end at x2: a dark track, the chosen one light. Returns the index clicked
+function Win.seg(x2, cy, names, selected, size)
+  local h = D.px(Win.compact and 22 or 24)
+  local pad = D.px(Win.compact and 14 or 18)
+  local total = 0
+  for i = 1, #names do total = total + D.measure(names[i], size, D.fFor(names[i], 'SemiBold')) + pad end
+  local x = x2 - total
+  D.rect(x - D.px(2), cy - h / 2 - D.px(2), x2 + D.px(2), cy + h / 2 + D.px(2), S.tabTrack, D.px(6))
+  local clicked = nil
+  for i = 1, #names do
+    local font = D.fFor(names[i], 'SemiBold')
+    local w = D.measure(names[i], size, font) + pad
+    local over, c = Win.hit(x, cy - h / 2, x + w, cy + h / 2)
+    if c then clicked = i end
+    if i == selected then
+      D.rect(x, cy - h / 2, x + w, cy + h / 2, S.cellLight, D.px(4))
+    elseif over then
+      D.rect(x, cy - h / 2, x + w, cy + h / 2, S.rowOver, D.px(4))
+    end
+    D.text(names[i], size, x + w / 2, cy + D.px(size) * 0.36, i == selected and S.onLight or S.soft, font, 0)
+    x = x + w
+  end
   return clicked
 end
 
@@ -2491,17 +3064,187 @@ function Win.slider(key, x1, cy, x2, value)
   return result
 end
 
--- Icons of the title strip and the map, drawn with lines so that no image has to be loaded
+-- Icons, drawn with lines, triangles and circles so that no image has to be loaded. r: half their size
 local Icon = {}
 
+local function pen(w) return math.max(1, D.px(w)) end
+
+function Icon.grid(cx, cy, r, color)
+  local half, round = r * 0.4, r * 0.15
+  for a = -1, 1, 2 do
+    for b = -1, 1, 2 do
+      local x, y = cx + a * r * 0.52, cy + b * r * 0.52
+      D.rect(x - half, y - half, x + half, y + half, color, round)
+    end
+  end
+end
+
+function Icon.close(cx, cy, r, color)
+  local t = pen(1.8)
+  D.line(cx - r, cy - r, cx + r, cy + r, color, t)
+  D.line(cx - r, cy + r, cx + r, cy - r, color, t)
+end
+
+function Icon.back(cx, cy, r, color)
+  D.to(cx + r * 0.45, cy - r)
+  D.to(cx - r * 0.5, cy)
+  D.to(cx + r * 0.45, cy + r)
+  D.stroke(color, pen(2))
+end
+
+function Icon.minus(cx, cy, r, color) D.line(cx - r, cy, cx + r, cy, color, pen(2.2)) end
+function Icon.plus(cx, cy, r, color)
+  Icon.minus(cx, cy, r, color)
+  D.line(cx, cy - r, cx, cy + r, color, pen(2.2))
+end
+
+-- The car's place: a ring with a dot and four ticks
 function Icon.here(cx, cy, r, color)
-  D.frame(cx - r, cy - r, cx + r, cy + r, color, r, math.max(1.5, D.px(1.6)))
-  D.circle(cx, cy, r * 0.32, color)
-  local t = math.max(1.5, D.px(1.6))
-  D.line(cx, cy - r * 1.5, cx, cy - r, color, t)
-  D.line(cx, cy + r, cx, cy + r * 1.5, color, t)
-  D.line(cx - r * 1.5, cy, cx - r, cy, color, t)
-  D.line(cx + r, cy, cx + r * 1.5, cy, color, t)
+  local t = pen(1.7)
+  D.ring(cx, cy, r * 0.62, color, t)
+  D.circle(cx, cy, r * 0.22, color)
+  D.line(cx, cy - r, cx, cy - r * 0.62, color, t)
+  D.line(cx, cy + r * 0.62, cx, cy + r, color, t)
+  D.line(cx - r, cy, cx - r * 0.62, cy, color, t)
+  D.line(cx + r * 0.62, cy, cx + r, cy, color, t)
+end
+
+function Icon.flag(cx, cy, r, color)
+  D.line(cx - r * 0.55, cy + r, cx - r * 0.55, cy - r, color, pen(2))
+  D.triangle(cx - r * 0.55, cy - r, cx + r * 0.75, cy - r * 0.5, cx - r * 0.55, cy + r * 0.05, color)
+end
+
+function Icon.note(cx, cy, r, color)
+  D.to(cx - r * 0.35, cy + r * 0.6)
+  D.to(cx - r * 0.35, cy - r * 0.85)
+  D.to(cx + r * 0.75, cy - r * 1.05)
+  D.to(cx + r * 0.75, cy + r * 0.4)
+  D.stroke(color, pen(1.8))
+  D.circle(cx - r * 0.62, cy + r * 0.65, r * 0.33, color)
+  D.circle(cx + r * 0.48, cy + r * 0.45, r * 0.33, color)
+end
+
+function Icon.radio(cx, cy, r, color)
+  D.frame(cx - r, cy - r * 0.35, cx + r, cy + r * 0.95, color, r * 0.22, pen(1.7))
+  D.circle(cx + r * 0.42, cy + r * 0.3, r * 0.3, color)
+  local t = pen(1.5)
+  D.line(cx - r * 0.65, cy + r * 0.05, cx - r * 0.05, cy + r * 0.05, color, t)
+  D.line(cx - r * 0.65, cy + r * 0.5, cx - r * 0.05, cy + r * 0.5, color, t)
+  D.line(cx - r * 0.7, cy - r * 0.35, cx + r * 0.5, cy - r, color, t)
+end
+
+-- A route: a dashed curve from a small dot to a big one
+function Icon.route(cx, cy, r, color)
+  local x0, y0, x1, y1, x2, y2, x3, y3 = cx - r * 0.6, cy + r * 0.85, cx - r * 0.6, cy - r * 0.1, cx + r * 0.6, cy + r * 0.2, cx + r * 0.6, cy - r * 0.7
+  local px, py = x0, y0
+  local t = pen(1.8)
+  for k = 1, 10 do
+    local u = k / 10
+    local a, b, c, d = (1 - u) ^ 3, 3 * (1 - u) ^ 2 * u, 3 * (1 - u) * u * u, u ^ 3
+    local x, y = a * x0 + b * x1 + c * x2 + d * x3, a * y0 + b * y1 + c * y2 + d * y3
+    if k % 2 == 1 then D.line(px, py, x, y, color, t) end
+    px, py = x, y
+  end
+  D.circle(x0, y0, r * 0.2, color)
+  D.circle(cx + r * 0.6, cy - r * 0.85, r * 0.3, color)
+end
+
+function Icon.sliders(cx, cy, r, color)
+  local t = pen(1.7)
+  D.line(cx - r, cy - r * 0.55, cx + r, cy - r * 0.55, color, t)
+  D.line(cx - r, cy + r * 0.55, cx + r, cy + r * 0.55, color, t)
+  D.circle(cx + r * 0.35, cy - r * 0.55, r * 0.3, color)
+  D.circle(cx - r * 0.35, cy + r * 0.55, r * 0.3, color)
+end
+
+-- Streaming: a dot with waves to both sides
+function Icon.cast(cx, cy, r, color)
+  local t = pen(1.6)
+  local y = cy + r * 0.1
+  D.circle(cx, y, r * 0.2, color)
+  D.arc(cx, y, r * 0.62, math.pi - 0.75, math.pi + 0.75, color, t, 6)
+  D.arc(cx, y, r * 0.62, -0.75, 0.75, color, t, 6)
+  D.arc(cx, y, r * 1.1, math.pi - 0.7, math.pi + 0.7, color, t, 8)
+  D.arc(cx, y, r * 1.1, -0.7, 0.7, color, t, 8)
+end
+
+function Icon.pulse(cx, cy, r, color)
+  D.to(cx - r, cy)
+  D.to(cx - r * 0.45, cy)
+  D.to(cx - r * 0.2, cy - r * 0.7)
+  D.to(cx + r * 0.15, cy + r * 0.75)
+  D.to(cx + r * 0.4, cy)
+  D.to(cx + r, cy)
+  D.stroke(color, pen(1.8))
+end
+
+function Icon.play(cx, cy, r, color) D.triangle(cx - r * 0.55, cy - r, cx + r * 0.9, cy, cx - r * 0.55, cy + r, color) end
+
+function Icon.pause(cx, cy, r, color)
+  D.rect(cx - r * 0.75, cy - r, cx - r * 0.23, cy + r, color, r * 0.1)
+  D.rect(cx + r * 0.23, cy - r, cx + r * 0.75, cy + r, color, r * 0.1)
+end
+
+function Icon.next(cx, cy, r, color)
+  D.triangle(cx - r * 0.8, cy - r * 0.85, cx + r * 0.4, cy, cx - r * 0.8, cy + r * 0.85, color)
+  D.rect(cx + r * 0.45, cy - r * 0.85, cx + r * 0.77, cy + r * 0.85, color)
+end
+
+function Icon.prev(cx, cy, r, color)
+  D.triangle(cx + r * 0.8, cy - r * 0.85, cx - r * 0.4, cy, cx + r * 0.8, cy + r * 0.85, color)
+  D.rect(cx - r * 0.77, cy - r * 0.85, cx - r * 0.45, cy + r * 0.85, color)
+end
+
+-- A speaker with no, one or two waves
+function Icon.speaker(cx, cy, r, color, waves)
+  D.rect(cx - r, cy - r * 0.35, cx - r * 0.5, cy + r * 0.35, color)
+  D.triangle(cx - r * 0.5, cy - r * 0.35, cx, cy - r * 0.85, cx, cy + r * 0.85, color)
+  D.triangle(cx - r * 0.5, cy - r * 0.35, cx, cy + r * 0.85, cx - r * 0.5, cy + r * 0.35, color)
+  local t = pen(1.5)
+  if waves > 0 then D.arc(cx - r * 0.03, cy, r * 0.55, -0.81, 0.81, color, t, 5) end
+  if waves > 1 then D.arc(cx + r * 0.05, cy, r, -0.93, 0.93, color, t, 7) end
+end
+
+-- The map: a folded sheet
+function Icon.map(cx, cy, r, color)
+  D.to(cx - r, cy - r * 0.7)
+  D.to(cx - r * 0.35, cy - r * 0.95)
+  D.to(cx + r * 0.35, cy - r * 0.7)
+  D.to(cx + r, cy - r * 0.95)
+  D.to(cx + r, cy + r * 0.7)
+  D.to(cx + r * 0.35, cy + r * 0.95)
+  D.to(cx - r * 0.35, cy + r * 0.7)
+  D.to(cx - r, cy + r * 0.95)
+  D.stroke(color, pen(1.5), true)
+  D.line(cx - r * 0.35, cy - r * 0.95, cx - r * 0.35, cy + r * 0.7, color, pen(1.5))
+  D.line(cx + r * 0.35, cy - r * 0.7, cx + r * 0.35, cy + r * 0.95, color, pen(1.5))
+end
+
+-- A road seen ahead: its edges closing in and the middle line
+function Icon.road(cx, cy, r, color)
+  local t = pen(1.5)
+  D.line(cx - r * 0.45, cy + r, cx - r * 0.2, cy - r, color, t)
+  D.line(cx + r * 0.45, cy + r, cx + r * 0.2, cy - r, color, t)
+  D.line(cx, cy + r * 0.7, cx, cy + r * 0.25, color, t)
+  D.line(cx, cy - r * 0.1, cx, cy - r * 0.5, color, t)
+end
+
+-- What plays now in a list: three bars
+function Icon.eq(cx, cy, r, color)
+  D.rect(cx - r * 0.7, cy + r - r, cx - r * 0.3, cy + r, color)
+  D.rect(cx - r * 0.12, cy - r, cx + r * 0.28, cy + r, color)
+  D.rect(cx + r * 0.46, cy + r - r * 1.4, cx + r * 0.86, cy + r, color)
+end
+
+-- The player's car: an arrow with a notch at its back, turned by an angle (clockwise)
+function Icon.car(cx, cy, r, angle, color)
+  local cos, sin = math.cos(angle), math.sin(angle)
+  local tx, ty = cx + r * 1.25 * sin, cy - r * 1.25 * cos
+  local rx, ry = cx + r * 0.85 * cos - r * 0.95 * sin, cy + r * 0.85 * sin + r * 0.95 * cos
+  local nx, ny = cx - r * 0.45 * sin, cy + r * 0.45 * cos
+  local lx, ly = cx - r * 0.85 * cos - r * 0.95 * sin, cy - r * 0.85 * sin + r * 0.95 * cos
+  D.triangle(tx, ty, rx, ry, nx, ny, color)
+  D.triangle(tx, ty, nx, ny, lx, ly, color)
 end
 
 -- An arrow head pointing up, turned by an angle (clockwise)
@@ -2515,57 +3258,6 @@ function Icon.arrow(cx, cy, r, angle, color)
   D.triangle(tx, ty, lx, ly, nx, ny, color)
   D.triangle(tx, ty, nx, ny, rx, ry, color)
 end
-
-function Icon.minus(cx, cy, r, color) D.line(cx - r, cy, cx + r, cy, color, math.max(1.5, D.px(2))) end
-function Icon.plus(cx, cy, r, color)
-  Icon.minus(cx, cy, r, color)
-  D.line(cx, cy - r, cx, cy + r, color, math.max(1.5, D.px(2)))
-end
-
-function Icon.flag(cx, cy, r, color)
-  local t = math.max(1.5, D.px(1.8))
-  D.line(cx - r * 0.6, cy - r, cx - r * 0.6, cy + r, color, t)
-  D.triangle(cx - r * 0.6, cy - r, cx + r * 0.9, cy - r * 0.45, cx - r * 0.6, cy + r * 0.1, color)
-end
-
-function Icon.radio(cx, cy, r, color)
-  local t = math.max(1.5, D.px(1.6))
-  D.frame(cx - r, cy - r * 0.35, cx + r, cy + r * 0.9, color, D.px(2), t)
-  D.line(cx - r * 0.5, cy - r * 0.35, cx + r * 0.6, cy - r * 1.1, color, t)
-  D.circle(cx + r * 0.45, cy + r * 0.28, r * 0.28, color)
-  D.line(cx - r * 0.65, cy + r * 0.28, cx - r * 0.05, cy + r * 0.28, color, t)
-end
-
-function Icon.sliders(cx, cy, r, color)
-  local t = math.max(1.5, D.px(1.6))
-  for i = -1, 1 do
-    local y = cy + i * r * 0.7
-    D.line(cx - r, y, cx + r, y, color, t)
-    D.circle(cx + (i == 0 and -r * 0.4 or r * 0.4), y, r * 0.27, color)
-  end
-end
-
-function Icon.close(cx, cy, r, color)
-  local t = math.max(1.5, D.px(1.8))
-  D.line(cx - r, cy - r, cx + r, cy + r, color, t)
-  D.line(cx - r, cy + r, cx + r, cy - r, color, t)
-end
-
-function Icon.back(cx, cy, r, color)
-  D.polyline({ cx + r * 0.4, cy - r, cx - r * 0.5, cy, cx + r * 0.4, cy + r }, color, math.max(1.5, D.px(2)))
-end
-
--- The map's direction: an arrow for heading up, an N for north up
-function Icon.mode(cx, cy, r, color)
-  if opts.mode == 'heading' then
-    Icon.arrow(cx, cy, r * 1.15, 0, color)
-  else
-    D.text('N', 12.5, cx, cy + D.px(4.6), color, D.fNum('Bold'), 0)
-  end
-end
-
-function Icon.play(cx, cy, r, color) D.triangle(cx - r * 0.6, cy - r, cx + r * 0.9, cy, cx - r * 0.6, cy + r, color) end
-function Icon.stop(cx, cy, r, color) D.rect(cx - r * 0.75, cy - r * 0.75, cx + r * 0.75, cy + r * 0.75, color, D.px(1.5)) end
 
 -- The sign of a manoeuvre for the guidance panel: which way the road goes
 function Icon.manoeuvre(m, cx, cy, r, color)
@@ -2663,39 +3355,45 @@ function Win.manoeuvreTexts(m)
   return way, what
 end
 
--- The next manoeuvre: sign, distance, way and place; to the right what is left of the route
-function Win.drawGuidance(x1, y1, x2, y2, compact)
+-- The next manoeuvre: sign, distance, way and place. strip: in the strip shown while the window is closed, which also
+-- has on its right what is left of the route (the window has that in its bar)
+function Win.drawGuidance(x1, y1, x2, y2, strip)
   local m, dist = Guide.nextManoeuvre()
+  local small = not strip and Win.compact
   local h = y2 - y1
-  D.rect(x1, y1, x2, y2, S.sign, compact and D.px(S.radius) or 0)
+  D.rect(x1, y1, x2, y2, S.sign, strip and D.px(S.radius) or 0)
   local cell = h - D.px(14)
   local cx1, cy1 = x1 + D.px(8), y1 + D.px(7)
   D.rect(cx1, cy1, cx1 + cell, cy1 + cell, S.signCell, D.px(2))
   D.frame(cx1, cy1, cx1 + cell, cy1 + cell, S.signBorder, D.px(2))
-  local left, time = Guide.remaining()
   local tx = cx1 + cell + D.px(12)
-  -- What is left: on the right, two short lines
-  local rx = x2 - D.px(10)
-  local figure, unit = fmtDist(left)
-  local leftText = (lang == 'en') and (figure .. ' ' .. unit .. ' ' .. tr().remaining) or (tr().remaining .. ' ' .. figure .. ' ' .. unit)
-  local rw = math.max(D.measure(leftText, 13, D.fText('Medium')), D.measure(fmtMinutes(time), 13, D.fText('Medium')))
-  D.text(leftText, 13, rx, y1 + h * 0.42, S.text, D.fText('Medium'), 1)
-  D.text(fmtMinutes(time), 13, rx, y1 + h * 0.42 + D.px(19), S.signSoft, D.fText('Medium'), 1)
-  local maxX = rx - rw - D.px(12)
+  local maxX = x2 - D.px(10)
+  if strip then
+    -- What is left: on the right, two short lines
+    local left, time = Guide.remaining()
+    local rx = x2 - D.px(10)
+    local figure, unit = fmtDist(left)
+    local leftText = tr().left(figure .. ' ' .. unit)
+    local rw = math.max(D.measure(leftText, 13, D.fText('Medium')), D.measure(fmtMinutes(time), 13, D.fText('Medium')))
+    D.text(leftText, 13, rx, y1 + h * 0.42, S.text, D.fText('Medium'), 1)
+    D.text(fmtMinutes(time), 13, rx, y1 + h * 0.42 + D.px(19), S.signSoft, D.fText('Medium'), 1)
+    maxX = rx - rw - D.px(12)
+  end
   if not m then
-    D.clip(tr().guiding, 17, tx, y1 + h * 0.5 + D.px(6), maxX, S.text, D.fText('SemiBold'))
+    D.clip(tr().guiding, small and 15 or 17, tx, y1 + h * 0.5 + D.px(6), maxX, S.text, D.fText('SemiBold'))
     return
   end
   Icon.manoeuvre(m, cx1 + cell / 2, cy1 + cell / 2, cell * 0.34, S.text)
   local way, what = Win.manoeuvreTexts(m)
   local number, numberUnit = fmtDist(math.max(0, dist))
+  local big, unitSize = small and 22 or S.sizeBig, small and 12 or 14
   local base = y1 + h * 0.5 + D.px(1)
-  local nw = D.measure(number, S.sizeBig, D.fNum('SemiBold'))
-  D.text(number, S.sizeBig, tx, base, S.text, D.fNum('SemiBold'))
-  D.text(numberUnit, 14, tx + nw + D.px(4), base, S.signSoft, D.fNum('Medium'))
-  local wx = tx + nw + D.px(4) + D.measure(numberUnit, 14, D.fNum('Medium')) + D.px(12)
-  D.clip(way, 17, wx, base - D.px(1), maxX, S.text, D.fFor(way, 'SemiBold'))
-  D.clip(what, 14, tx, base + D.px(21), maxX, S.text, D.fFor(what, 'Medium'))
+  local nw = D.measure(number, big, D.fNum('SemiBold'))
+  D.text(number, big, tx, base, S.text, D.fNum('SemiBold'))
+  D.text(numberUnit, unitSize, tx + nw + D.px(3), base, S.signSoft, D.fNum('Medium'))
+  local wx = tx + nw + D.px(3) + D.measure(numberUnit, unitSize, D.fNum('Medium')) + D.px(7)
+  D.clip(way, small and 15 or 17, wx, base - D.px(1), maxX, S.text, D.fFor(way, 'SemiBold'))
+  D.clip(what, small and 11.5 or 14, tx, base + D.px(small and 16 or 21), maxX, S.text, D.fFor(what, 'Medium'))
 end
 
 -- A text in at most two lines of a width: broken after a comma, a full stop or a space, as late as the first line
@@ -2757,20 +3455,32 @@ function Win.drawToast(x1, y2, x2)
   D.text(text, size, cx + D.px(2), y2 - D.px(8) - h / 2 + D.px(size) * 0.36, fade(S.text, alpha), font, 0)
 end
 
--- The destination and its route before guidance starts: name, distance and time, start and clear
-function Win.drawRouteBar(x1, y1, x2, y2)
+-- A control over the map: dark, with a light edge (and a soft shadow on the day map)
+function Win.ctl(x1, y1, x2, y2, radius, over)
+  if Theme.name == 'day' then D.rect(x1, y1 + D.px(1), x2, y2 + D.px(2), S.ctlShadow, radius) end
+  D.rect(x1, y1, x2, y2, over and S.ctlOver or S.ctl, radius)
+  D.frame(x1, y1, x2, y2, S.hairStrong, radius, pen(1))
+end
+
+-- The destination and its route before guidance starts: name, distance and time, start (and a move there) and clear
+function Win.drawCard(x1, y1, x2, y2)
   local t = tr()
-  D.rect(x1, y1, x2, y2, S.surfaceStrong)
+  D.rect(x1, y1, x2, y2, S.card)
+  D.rect(x1, y1, x2, y1 + D.hair(), S.hairSoft)
   local cy = (y1 + y2) / 2
   local bx = x2 - D.px(8)
   local bh = D.px(26)
   -- Clear
-  if select(2, Win.hit(bx - bh, cy - bh / 2, bx, cy + bh / 2)) then Route.clear() return end
-  D.rect(bx - bh, cy - bh / 2, bx, cy + bh / 2, rgbm(1, 1, 1, 0.11), D.px(S.radius))
-  Icon.close(bx - bh / 2, cy, bh * 0.2, S.soft)
+  local over, clear = Win.hit(bx - bh, cy - bh / 2, bx, cy + bh / 2)
+  if clear then
+    Route.clear()
+    return
+  end
+  D.rect(bx - bh, cy - bh / 2, bx, cy + bh / 2, over and S.buttonOver or S.button, D.px(S.radius))
+  Icon.close(bx - bh / 2, cy, D.px(3.6), S.soft)
   bx = bx - bh - D.px(6)
   if Route.state == 'ready' and Route.data then
-    local w = Win.pillWidth(t.startGuide)
+    local w = math.max(D.px(84), Win.pillWidth(t.startGuide))
     if Win.pill(t.startGuide, bx - w, cy - bh / 2, bx, cy + bh / 2, 'blue') then Guide.start() end
     bx = bx - w - D.px(6)
     if Route.dest and Route.dest.kind == 'pin' and Tele.freeAllowed() and x2 - x1 > D.px(380) then
@@ -2782,7 +3492,7 @@ function Win.drawRouteBar(x1, y1, x2, y2)
       bx = bx - w - D.px(6)
     end
   end
-  D.circle(x1 + D.px(14), cy, D.px(5), S.yellow)
+  D.circle(x1 + D.px(15), cy, D.px(5), S.yellow)
   local name = Route.destName()
   local info
   if Route.state == 'ready' and Route.data then
@@ -2796,51 +3506,225 @@ function Win.drawRouteBar(x1, y1, x2, y2)
     info = t.routeFailed
   end
   local tx = x1 + D.px(26)
-  D.clip(name, 14, tx, cy - D.px(2), bx - D.px(6), S.text, D.fFor(name, 'SemiBold'))
-  D.clip(info, 12.5, tx, cy + D.px(14), bx - D.px(6), (Route.state == 'noroute' or Route.state == 'failed') and S.negText or S.label, D.fText('Medium'))
+  D.clip(name, 14, tx, y1 + D.px(17), bx - D.px(6), S.text, D.fFor(name, 'SemiBold'))
+  D.clip(info, 12, tx, y1 + D.px(32), bx - D.px(6), (Route.state == 'noroute' or Route.state == 'failed') and S.negText or S.label, D.fText('Medium'))
+  Win.hit(x1, y1, x2, y2)
 end
 
--- The map: roads, route, landmarks, pin, car; then what lies over it (scale, north, guidance, the route's bar)
-function Win.drawMap(x1, y1, x2, y2)
+-- Back to the car, when the view was moved by hand
+function Win.drawHere(x2, y2)
+  local C = Win.compact
+  local label = tr().here
+  local w = C and D.px(30) or math.max(D.px(76), D.px(37) + D.measure(label, 12, D.fFor(label, 'SemiBold')))
+  local h = D.px(28)
+  local x1, y1 = x2 - w, y2 - h
+  local over, clicked = Win.hit(x1, y1, x2, y2)
+  Win.ctl(x1, y1, x2, y2, D.px(5), over)
+  Icon.here(x1 + (C and w / 2 or D.px(15)), y1 + h / 2, D.px(6), S.soft)
+  if not C then D.text(label, 12, x1 + D.px(27), y1 + h / 2 + D.px(4.4), S.text, D.fFor(label, 'SemiBold')) end
+  if clicked then Map.recentre() end
+end
+
+-- The compass at the map's top left: its needle to the north; it switches north up and heading up, as its label says
+function Win.drawCompass(x, y)
   local t = tr()
-  D.rect(x1, y1, x2, y2, S.mapBg, D.px(S.radius), CF.Bottom)
-  -- The guidance panel and the route's bar lie over the map: the car stays in what is left free
-  local freeTop = Guide.active and y1 + D.px(S.guideH) or y1
-  local freeBottom = (Route.dest and not Guide.active) and y2 - D.px(S.barH) or y2
+  local r = D.px(15)
+  local cx, cy = x + r, y + r
+  local x2 = x + 2 * r
+  if not Win.compact then
+    local label = opts.mode == 'heading' and t.heading or t.north
+    local font = D.fFor(label, 'Medium')
+    local lx = x + 2 * r - D.px(4)
+    x2 = lx + D.measure(label, 11, font) + D.px(16)
+    Win.ctl(lx, y + D.px(6), x2, y + D.px(24), D.px(9))
+    D.text(label, 11, x + 2 * r + D.px(4), y + D.px(19), S.soft, font)
+  end
+  local over, clicked = Win.hit(x, y, x2, y + 2 * r)
+  Win.ctl(x, y, x + 2 * r, y + 2 * r, r, over)
+  local nx, ny = -Map.sin, -Map.cos
+  local l, w = D.px(9), D.px(4)
+  D.triangle(cx + nx * l, cy + ny * l, cx - ny * w, cy + nx * w, cx + ny * w, cy - nx * w, S.needle)
+  D.triangle(cx - nx * l, cy - ny * l, cx + ny * w, cy - nx * w, cx - ny * w, cy + nx * w, S.needleTail)
+  if clicked then setOption('mode', opts.mode == 'heading' and 'north' or 'heading') end
+end
+
+-- The scale's text, made again only when it changes
+function Win.scaleText(metres)
+  if Win.scaleMetres ~= metres or Win.scaleUnits ~= opts.units then
+    local figure, unit = fmtDist(metres)
+    Win.scaleMetres, Win.scaleUnits, Win.scaleLabel = metres, opts.units, figure .. ' ' .. unit
+  end
+  return Win.scaleLabel
+end
+
+-- Zoom on the right: + and - with the scale between them
+function Win.drawZoom(x2, cy)
+  local C = Win.compact
+  local w, bh, sh = D.px(C and 30 or 34), D.px(C and 28 or 32), D.px(26)
+  local x1, y1 = x2 - w, cy - bh - sh / 2
+  local y2 = y1 + bh * 2 + sh
+  local mx = x2 - w / 2
+  local _, zoomIn = Win.hit(x1, y1, x2, y1 + bh)
+  local _, zoomOut = Win.hit(x1, y2 - bh, x2, y2)
+  Win.hit(x1, y1, x2, y2)
+  Win.ctl(x1, y1, x2, y2, D.px(7))
+  Icon.plus(mx, y1 + bh / 2, D.px(6.5), S.soft)
+  D.rect(x1 + D.px(6), y1 + bh, x2 - D.px(6), y1 + bh + D.hair(), S.hair)
+  local metres, pixels = Map.scaleBar(w - D.px(8))
+  D.text(Win.scaleText(metres), C and 9.5 or 10.5, mx, y1 + bh + D.px(12), S.soft, D.fNum('SemiBold'), 0)
+  local by, bx = y1 + bh + D.px(19), mx - pixels / 2
+  D.to(bx, by - D.px(3))
+  D.to(bx, by)
+  D.to(bx + pixels, by)
+  D.to(bx + pixels, by - D.px(3))
+  D.stroke(S.soft, pen(1.3))
+  D.rect(x1 + D.px(6), y1 + bh + sh, x2 - D.px(6), y1 + bh + sh + D.hair(), S.hair)
+  Icon.minus(mx, y2 - bh / 2, D.px(6.5), S.soft)
+  if zoomIn then Map.zoom(1.5) end
+  if zoomOut then Map.zoom(1 / 1.5) end
+end
+
+-- What plays, over the map's bottom left: the radio first, else the PC's music. Kept a while after it was paused from
+-- here, so that it can be started again
+function Win.nowPlaying()
+  if Radio.playing() then return 'radio' end
+  if Music.shown() and (Music.playing or Music.pausedByNavi) then return 'music' end
+  if now < Win.holdUntil and (Win.hold == 'radio' or Music.shown()) then return Win.hold end
+  return nil
+end
+
+-- Returns the height it takes over the map
+function Win.drawNowPlaying(x1, y2)
+  local kind = Win.nowPlaying()
+  if not kind then return 0 end
+  local t, C = tr(), Win.compact
+  local radio = kind == 'radio'
+  local h = D.px(C and 24 or 28)
+  local w = math.min(D.px(C and 200 or 236), Win.w * 0.47)
+  local x, y = x1 + D.px(6), y2 - h - D.px(6)
+  local bw = D.px(C and 22 or 26)
+  local right = x + w - bw * 2 - D.px(4)
+  local cy = y + h / 2
+  local playing = radio and Radio.playing() or not radio and Music.playing
+  local _, toggle = Win.hit(right, y, right + bw, y + h)
+  local _, skip = Win.hit(right + bw, y, x + w, y + h)
+  local over, open = Win.hit(x, y, right, y + h)
+  Win.ctl(x, y, x + w, y + h, D.px(5), over)
+  D.rect(x + 1, y + 1, x + h - 1, y + h - 1, radio and S.radioCell or S.musicCell, D.px(4), CF.Left)
+  if radio then Icon.radio(x + h / 2, cy, D.px(C and 5 or 6), S.text) else Icon.note(x + h / 2, cy, D.px(C and 5 or 6), S.text) end
+  local title, sub
+  if radio then
+    local meta = Radio.url and Radio.meta[Radio.url]
+    title = Radio.name or Win.holdName or t.radio
+    sub = Radio.state == 'connecting' and t.connecting or Radio.state == 'silent' and t.noSound or Radio.state == 'stopped' and t.stopped
+      or meta and (meta.description or meta.name) or nil
+  else
+    title, sub = Music.title, Music.artist ~= '' and Music.artist or nil
+  end
+  local tx, maxX = x + h + D.px(6), right - D.px(4)
+  if Voice.speaking and not C then
+    -- The guidance speaks over it: lowered (radio) or paused (music)
+    local ax = right - D.px(6)
+    Icon.speaker(right - D.px(14), cy, D.px(4.4), S.yellow, 1)
+    D.line(ax, cy - D.px(4), ax, cy + D.px(4), S.yellow, pen(1.5))
+    D.to(ax - D.px(3), cy + D.px(1))
+    D.to(ax, cy + D.px(4.5))
+    D.to(ax + D.px(3), cy + D.px(1))
+    D.stroke(S.yellow, pen(1.5))
+    maxX = maxX - D.px(22)
+  end
+  if sub and not C then
+    D.clip(title, 11.5, tx, y + D.px(12), maxX, S.text, D.fFor(title, 'SemiBold'))
+    D.clip(sub, 9.5, tx, y + D.px(24), maxX, S.label, D.fFor(sub, 'Medium'))
+  else
+    if sub and (Win.npTitle ~= title or Win.npSub ~= sub) then Win.npTitle, Win.npSub, Win.npLine = title, sub, title .. '  ' .. sub end
+    local line = sub and Win.npLine or title
+    D.clip(line, 11.5, tx, cy + D.px(4.2), maxX, S.text, D.fFor(line, 'SemiBold'))
+  end
+  if playing then Icon.pause(right + bw / 2, cy, D.px(C and 4.5 or 5), S.text) else Icon.play(right + bw / 2, cy, D.px(C and 4.5 or 5), S.text) end
+  Icon.next(right + bw * 1.5, cy, D.px(C and 4.5 or 5), S.soft)
+  D.rect(right, y + D.px(5), right + D.hair(), y + h - D.px(5), S.hairSoft)
+  if toggle then
+    Win.hold, Win.holdUntil = kind, now + 10
+    if radio then
+      Win.holdName = Radio.name or Win.holdName
+      Radio.toggle()
+    else
+      Music.pausedByNavi = false
+      if Music.command('mediaPlayPause') then Music.playing = not Music.playing end
+    end
+  elseif skip then
+    if radio then Radio.step(1) else Music.command('mediaNextTrack') end
+  elseif open then
+    Win.panel, Win.audioTab = 'audio', radio and 'radio' or 'music'
+  end
+  return h + D.px(6)
+end
+
+-- A name on the map, ringed in the map's background so that it reads over the roads
+function Win.mapLabel(label, x, base, pal)
+  local font = D.fFor(label, 'Medium')
+  local o = D.px(pal.halo2)
+  D.text(label, 12, x - o, base - o, pal.halo, font)
+  D.text(label, 12, x + o, base - o, pal.halo, font)
+  D.text(label, 12, x - o, base + o, pal.halo, font)
+  D.text(label, 12, x + o, base + o, pal.halo, font)
+  D.text(label, 12, x, base, pal.label, font)
+end
+
+-- The map: roads, route, junctions, landmarks, route signs, pin, car; then what lies over it (guidance, the
+-- destination's card, back to the car, what plays, compass, zoom). Returns the free part of it (for the mouse)
+function Win.drawMap(x1, y1, x2, y2)
+  local t, C = tr(), Win.compact
+  local pal = Theme.pal()
+  D.rect(x1, y1, x2, y2, pal.bg)
+  -- The guidance panel and the destination's card lie over the map: the car stays in what is left free
+  local guideH = Guide.active and D.px(C and 46 or 58) or 0
+  local cardH = (Route.dest and not Guide.active) and D.px(S.barH) or 0
+  local freeTop, freeBottom = y1 + guideH, y2 - cardH
   if freeBottom - freeTop < (y2 - y1) * 0.3 then freeTop, freeBottom = y1, y2 end
-  Map.place(x1, y1, x2, y2, freeTop, freeBottom)
-  Win.pushClip(x1, y1, x2, y2)
+  Map.place(x1, y1, x2, y2, freeTop, freeBottom, Guide.active and D.px(C and 26 or 32) or nil)
+  -- Nothing of the map under the guidance panel (its green lets names show through)
+  Win.pushClip(x1, y1 + guideH, x2, y2)
   if Graph.count > 0 then Roads.drawView() end
 
+  -- The route; while guiding, what is behind the car fainter
   local r = Guide.active and Guide.route or Route.data
   if r then
-    local wide, thin = clamp(D.px(7), 4, 12), clamp(D.px(4.2), 2.5, 8)
+    local case, fill = D.px(9), D.px(5.2)
     if Guide.active then
       local px, py, pz, i = Geo.at(r.x, r.y, r.z, r.d, r.n, Guide.s)
-      if i > 1 then Roads.polyline(r.x, r.z, 1, i, S.routeDone, thin) end
-      Roads.polyline(r.x, r.z, i + 1, r.n, S.routeEdge, wide, px, pz)
-      Roads.polyline(r.x, r.z, i + 1, r.n, S.route, thin, px, pz)
+      if i > 1 then Roads.polyline(r.x, r.z, 1, i, pal.routeDone, D.px(4.2)) end
+      Roads.polyline(r.x, r.z, i + 1, r.n, pal.routeCase, case, px, pz)
+      Roads.polyline(r.x, r.z, i + 1, r.n, pal.route, fill, px, pz)
     else
-      Roads.polyline(r.x, r.z, 1, r.n, S.routeEdge, wide)
-      Roads.polyline(r.x, r.z, 1, r.n, S.route, thin)
+      Roads.polyline(r.x, r.z, 1, r.n, pal.routeCase, case)
+      Roads.polyline(r.x, r.z, 1, r.n, pal.route, fill)
     end
   end
 
-  -- Landmarks: icons, with their names once the zoom is close enough for them not to pile up
+  -- Junctions and landmarks, with their names once the zoom is close enough for them not to pile up; the signs of
+  -- the routes when it is far out
   local names = Map.ppm > 0.06
+  if names then
+    for _, j in ipairs(Graph.junctions) do
+      local px, py = Map.toScreen(j.x, j.z)
+      if px > x1 - 20 and px < x2 + 20 and py > y1 - 20 and py < y2 + 20 then
+        D.circle(px, py, D.px(5), pal.jctRing)
+        D.circle(px, py, D.px(3.4), pal.jctFill)
+        Win.mapLabel(j.name, px + D.px(8), py + D.px(4.3), pal)
+      end
+    end
+  end
   for _, l in ipairs(Info.landmarks) do
     local px, py = Map.toScreen(l.x, l.z)
     if px > x1 - 20 and px < x2 + 20 and py > y1 - 20 and py < y2 + 20 then
       local rr = D.px(l.type == 'SP' and 5 or 7.5)
       Icon.landmark(l.type, px, py, rr)
-      if names then
-        local label = nameOf(l) or l.group
-        local font = D.fFor(label, 'Medium')
-        D.text(label, 12, px + rr + D.px(4) + 1, py + D.px(4.5) + 1, S.roadEdge, font)
-        D.text(label, 12, px + rr + D.px(4), py + D.px(4.5), S.soft, font)
-      end
+      if names then Win.mapLabel(nameOf(l) or l.group, px + rr + D.px(3.5), py + D.px(4.3), pal) end
     end
   end
+  Roads.drawShields(pal)
 
   -- Other players: never on an official server (the server says so), elsewhere the owner's choice
   if Info.features.players == true then
@@ -2857,22 +3741,30 @@ function Win.drawMap(x1, y1, x2, y2)
     end
   end
 
-  -- The destination
+  -- The destination (edged on the day map)
   local dest = Route.dest
   if dest then
     local px, py = Map.toScreen(dest.x, dest.z)
     local rr = D.px(7)
+    if pal.pinEdge then
+      local o = D.px(1.2)
+      D.triangle(px - rr * 0.62, py - rr * 1.3 + o, px + rr * 0.62, py - rr * 1.3 + o, px, py + o, pal.pinEdge)
+      D.circle(px, py - rr * 1.9, rr + o, pal.pinEdge)
+    end
     D.triangle(px - rr * 0.62, py - rr * 1.3, px + rr * 0.62, py - rr * 1.3, px, py, S.yellow)
     D.circle(px, py - rr * 1.9, rr, S.yellow)
     D.circle(px, py - rr * 1.9, rr * 0.42, S.onLight)
   end
 
-  -- The player's car: an arrow the way it faces
+  -- The player's car: a halo, and an arrow the way it faces
   if Map.hasCar then
     local px, py = Map.toScreen(Map.carX, Map.carZ)
-    local rr = clamp(D.px(9), 6, 16)
-    Icon.arrow(px, py, rr + D.px(2.5), Map.carAngle - Map.angle, S.carEdge)
-    Icon.arrow(px, py + D.px(0.5), rr, Map.carAngle - Map.angle, S.carFill)
+    local halo = D.px(17)
+    local a = Map.carAngle - Map.angle
+    D.circle(px, py, halo, pal.carHalo)
+    D.ring(px, py, halo, pal.carRing, pen(1))
+    Icon.car(px, py, D.px(12.1), a, S.carEdge)
+    Icon.car(px, py, D.px(9.5), a, S.carFill)
   end
   Win.popClip()
 
@@ -2891,36 +3783,144 @@ function Win.drawMap(x1, y1, x2, y2)
     D.text(message, 14, cx, cy + D.px(5), S.soft, font, 0)
   end
 
+  -- Over the map
   local top, bottom = y1, y2
   if Guide.active then
-    Win.drawGuidance(x1, top, x2, top + D.px(S.guideH), false)
-    top = top + D.px(S.guideH)
+    Win.drawGuidance(x1, top, x2, top + guideH, false)
+    top = top + guideH
   end
-  top = top + Win.drawCaption(x1, top, x2)
-  if Route.dest and not Guide.active then
-    Win.drawRouteBar(x1, bottom - D.px(S.barH), x2, bottom)
-    bottom = bottom - D.px(S.barH)
-  elseif Guide.active then
-    local w = Win.pillWidth(t.stopGuide, 12.5)
-    if Win.pill(t.stopGuide, x2 - w - D.px(8), bottom - D.px(32), x2 - D.px(8), bottom - D.px(8), nil, 12.5) then Guide.stop(true) end
+  -- What is said (no room for it in the smallest window: the panel shows the manoeuvre)
+  if not C then top = top + Win.drawCaption(x1, top, x2) end
+  if cardH > 0 then
+    Win.drawCard(x1, y2 - cardH, x2, y2)
+    bottom = y2 - cardH
   end
-
-  -- Scale bar and north
-  local metres, pixels = Map.scaleBar(D.px(84))
-  local sx, sy = x1 + D.px(10), bottom - D.px(10)
-  local figure, unit = fmtDist(metres)
-  D.rect(sx - D.px(5), sy - D.px(20), sx + pixels + D.px(5), sy + D.px(5), S.surface, D.px(2))
-  D.polyline({ sx, sy - D.px(5), sx, sy, sx + pixels, sy, sx + pixels, sy - D.px(5) }, S.soft, math.max(1, D.px(1.5)))
-  D.text(figure .. ' ' .. unit, 11.5, sx + pixels / 2, sy - D.px(5), S.soft, D.fNum('Medium'), 0)
-  -- North: the arrow points to it, the letter sits at its tail
-  local nx, ny = x2 - D.px(22), top + D.px(22)
-  local dirX, dirY = -Map.sin, -Map.cos
-  D.circle(nx, ny, D.px(15), S.surface)
-  Icon.arrow(nx + dirX * D.px(5), ny + dirY * D.px(5), D.px(6), -Map.angle, S.red)
-  D.text('N', 10, nx - dirX * D.px(6.5), ny - dirY * D.px(6.5) + D.px(3.6), S.soft, D.fNum('Bold'), 0)
-
-  Win.drawToast(x1, bottom, x2)
+  local controls = bottom
+  if not Map.follow then
+    Win.drawHere(x2 - D.px(8), bottom - D.px(8))
+    controls = bottom - D.px(44)
+  end
+  local playing = Win.drawNowPlaying(x1, bottom)
+  Win.drawCompass(x1 + D.px(8), top + D.px(8))
+  Win.drawZoom(x2 - D.px(8), top + (controls - top) / 2 - (playing > 0 and D.px(6) or 0))
+  Win.drawToast(x1, bottom - playing, x2)
   return top, bottom
+end
+
+-- The bar under the map: the menu, the road the car is on, the trip while guiding, the clock
+function Win.drawBar(x1, y1, x2, y2)
+  local t, C = tr(), Win.compact
+  local cy = (y1 + y2) / 2
+  D.rect(x1, y1, x2, y2, S.bar, D.px(5), CF.Bottom)
+  D.rect(x1, y1, x2, y1 + D.hair(), S.hair)
+  local mw = D.px(C and 34 or 70)
+  local over, menu = Win.hit(x1 + D.px(3), y1 + D.px(3), x1 + mw - D.px(3), y2 - D.px(3))
+  D.rect(x1 + D.px(3), y1 + D.px(3), x1 + mw - D.px(3), y2 - D.px(3), over and S.buttonOver or S.buttonBar, D.px(4))
+  Icon.grid(x1 + D.px(3) + (C and (mw - D.px(6)) / 2 or D.px(13)), cy, D.px(5.2), S.text)
+  if not C then D.text(t.menu, 12, x1 + D.px(26), cy + D.px(4.4), S.text, D.fFor(t.menu, 'SemiBold')) end
+  local right = x2 - D.px(18)
+  if Clock.text ~= '' then D.text(Clock.text, C and 13 or 14, right, cy + D.px(5), S.text, D.fNum('SemiBold'), 1) end
+  right = right - D.px(C and 40 or 46) - D.px(6)
+  if Guide.active and Clock.tripText then
+    D.rect(right + D.px(2), y1 + D.px(6), right + D.px(2) + D.hair(), y2 - D.px(6), S.hair)
+    if C or not Clock.etaText then
+      local w = D.text(Clock.tripText, 11.5, right - D.px(4), cy + D.px(4.3), S.text, D.fFor(Clock.tripText, 'SemiBold'), 1)
+      right = right - D.px(4) - w - D.px(8)
+    else
+      local w = D.text(Clock.etaText, 12, right - D.px(6), cy + D.px(4.3), S.text, D.fFor(Clock.etaText, 'SemiBold'), 1)
+      local w2 = D.text(Clock.leftText, 12, right - D.px(18) - w, cy + D.px(4.3), S.text, D.fFor(Clock.leftText, 'SemiBold'), 1)
+      right = right - D.px(18) - w - w2 - D.px(8)
+    end
+  end
+  local road = Win.road
+  if road and not (C and Guide.active) then
+    local x = x1 + mw + D.px(4)
+    D.rect(x, y1 + D.px(6), x + D.hair(), y2 - D.px(6), S.hair)
+    Icon.road(x + D.px(12), cy, D.px(5.5), S.label)
+    D.clip(road, 12, x + D.px(22), cy + D.px(4.3), right - D.px(6), S.soft, D.fFor(road, 'Medium'))
+  end
+  Win.hit(x1, y1, x2, y2)
+  if menu then Win.panel = 'menu' end
+end
+
+-- The strip at the top: grip dots and the name (it moves the window), the close button
+function Win.drawFrame(x1, y1, x2)
+  local h = D.px(S.frameH)
+  D.rect(x1, y1, x2, y1 + h, S.frame, D.px(5), CF.Top)
+  for i = 0, 2 do
+    for j = 0, 1 do D.circle(x1 + D.px(11 + i * 4), y1 + D.px(8 + j * 4), D.px(1.1), S.gripDot) end
+  end
+  D.text(tr().brand, 9, x1 + D.px(25), y1 + D.px(12.6), S.dim, D.fNum('Bold'))
+  local over, close = Win.hit(x2 - D.px(20), y1, x2, y1 + h)
+  Icon.close(x2 - D.px(10), y1 + h / 2, D.px(4), over and S.text or S.soft)
+  D.rect(x1, y1 + h - D.hair(), x2, y1 + h, S.hairSoft)
+  if close then Win.setOpen(false) end
+end
+
+-- Back from a page: the menu goes to the map, the diagnostics to where they were opened from, the rest to the menu
+function Win.back()
+  if Win.panel == 'menu' then
+    Win.panel = nil
+  elseif Win.panel == 'diag' and Win.from == 'settings' then
+    Win.panel = 'settings'
+  else
+    Win.panel = 'menu'
+  end
+end
+
+-- The header of a page: back (and where to), the title, tabs or the clock, and the map (from every page but the
+-- menu, whose back is the map already). Returns the tab clicked
+function Win.drawHeader(x1, y1, x2, title, backLabel, tabs, selected)
+  local t, C = tr(), Win.compact
+  local h = D.px(S.headerH)
+  local y2 = y1 + h
+  local cy = y1 + h / 2
+  D.rect(x1, y1, x2, y2, S.header)
+  D.rect(x1, y2 - D.hair(), x2, y2, S.hairSoft)
+  local font = D.fFor(backLabel, 'Medium')
+  local bw = D.px(24) + D.measure(backLabel, 12.5, font) + D.px(8)
+  local overBack, back = Win.hit(x1, y1, x1 + bw, y2)
+  Icon.back(x1 + D.px(14), cy, D.px(5), overBack and S.text or S.soft)
+  D.text(backLabel, 12.5, x1 + D.px(24), cy + D.px(4.6), overBack and S.soft or S.label, font)
+  D.rect(x1 + bw, y1 + D.px(7), x1 + bw + D.hair(), y2 - D.px(7), S.hair)
+  local right = x2 - D.px(10)
+  local toMap = false
+  if Win.panel ~= 'menu' then
+    local mw = D.px(C and 30 or 58)
+    local bx = x2 - mw - D.px(6)
+    local over, clicked = Win.hit(bx, y1 + D.px(4), bx + mw, y2 - D.px(4))
+    D.rect(bx, y1 + D.px(4), bx + mw, y2 - D.px(4), over and S.buttonOver or S.buttonHeader, D.px(4))
+    Icon.map(bx + (C and mw / 2 or D.px(14)), cy, D.px(5.5), S.soft)
+    if not C then D.text(t.map, 12, bx + D.px(26), cy + D.px(4.4), S.text, D.fFor(t.map, 'SemiBold')) end
+    toMap = clicked
+    right = bx - D.px(8)
+  end
+  local titleEnd = right
+  local tab = nil
+  if tabs then
+    local tw = D.px(C and 54 or 72)
+    local th = h - D.px(10)
+    local x = right - tw * #tabs
+    D.rect(x - D.px(2), y1 + D.px(3), x + tw * #tabs + D.px(2), y1 + D.px(7) + th, S.tabTrack, D.px(6))
+    for i, label in ipairs(tabs) do
+      local tx = x + (i - 1) * tw
+      local over, clicked = Win.hit(tx, y1 + D.px(3), tx + tw, y2 - D.px(3))
+      if clicked then tab = i end
+      if i == selected then
+        D.rect(tx, y1 + D.px(5), tx + tw, y1 + D.px(5) + th, S.cellLight, D.px(4))
+      elseif over then
+        D.rect(tx, y1 + D.px(5), tx + tw, y1 + D.px(5) + th, S.rowOver, D.px(4))
+      end
+      D.text(label, 12, tx + tw / 2, cy + D.px(4.4), i == selected and S.onLight or S.soft, D.fFor(label, 'SemiBold'), 0)
+    end
+    titleEnd = x - D.px(8)
+  elseif Clock.text ~= '' then
+    titleEnd = right - D.text(Clock.text, 13.5, right, cy + D.px(5), S.label, D.fNum('SemiBold'), 1) - D.px(8)
+  end
+  D.clip(title, 15, x1 + bw + D.px(10), cy + D.px(5.4), titleEnd, S.text, D.fFor(title, 'SemiBold'))
+  if back then Win.back() end
+  if toMap then Win.panel = nil end
+  return tab
 end
 
 -- A scrolled list inside the window: rows are laid from y1 - scroll; returns the top of the first row and a function
@@ -2951,6 +3951,86 @@ function Win.endList(key, x1, y1, x2, y2, contentHeight)
   end
 end
 
+-- Streamer mode: the radio silent, and the PC's music paused (the navi can't make that silent)
+function Win.setStreamer(on)
+  setOption('streamer', on == true)
+  if on and Music.playing and Music.command('mediaPlayPause') then Music.playing, Win.hold, Win.holdUntil = false, 'music', now + 10 end
+end
+
+-- The menu: six tiles. Small ones (the smallest window) show only their icon and title
+Win.tiles = { 'dest', 'audio', 'route', 'settings', 'streamer', 'diag' }
+Win.tileIcons = { dest = Icon.flag, audio = Icon.note, route = Icon.route, settings = Icon.sliders, streamer = Icon.cast, diag = Icon.pulse }
+Win.tileTitles = { dest = 'destination', audio = 'audio', route = 'route', settings = 'settings', streamer = 'streamer', diag = 'diagnostics' }
+
+function Win.tileText(key)
+  local t = tr()
+  local dot = lang == 'en' and ': ' or '・'
+  if key == 'dest' then return t.landmarkCount(#Info.landmarks) end
+  if key == 'audio' then
+    if Radio.playing() then return t.radio .. dot .. (Radio.name or '') end
+    if Music.shown() and Music.playing then return t.music .. dot .. Music.title end
+    return t.audioSub
+  end
+  if key == 'route' then
+    if not Route.dest then return t.noDest end
+    local metres = Guide.active and Guide.remaining() or Route.data and Route.data.length
+    if not metres then return Route.destName() end
+    local figure, unit = fmtDist(metres)
+    return t.routeTo(Route.destName(), figure .. ' ' .. unit)
+  end
+  if key == 'settings' then return t.settingsSub end
+  if key == 'streamer' then return t.streamerSub end
+  return t.diagSub
+end
+
+function Win.drawMenu(x1, y1, x2, y2)
+  local t = tr()
+  local pad, gap = D.px(8), D.px(6)
+  local tw = (x2 - x1 - pad * 2 - gap * 2) / 3
+  local th = (y2 - y1 - pad * 2 - gap) / 2
+  local big = th > D.px(80)
+  for i, key in ipairs(Win.tiles) do
+    local x = x1 + pad + ((i - 1) % 3) * (tw + gap)
+    local y = y1 + pad + math.floor((i - 1) / 3) * (th + gap)
+    local over, clicked = Win.hit(x, y, x + tw, y + th)
+    D.rect(x, y, x + tw, y + th, over and S.tileOver or S.tile, D.px(7))
+    D.frame(x, y, x + tw, y + th, S.hairSoft, D.px(7))
+    local title = t[Win.tileTitles[key]]
+    if big then
+      Win.tileIcons[key](x + D.px(24), y + D.px(26), D.px(11), S.tileIcon)
+      D.clip(title, 15.5, x + D.px(14), y + th - D.px(30), x + tw - D.px(6), S.text, D.fFor(title, 'SemiBold'))
+      local sub = Win.tileText(key)
+      D.clip(sub, 11, x + D.px(14), y + th - D.px(12), x + tw - D.px(8), S.label, D.fFor(sub, 'Medium'))
+    else
+      local ir = D.px(8.5)
+      Win.tileIcons[key](x + tw / 2, y + th * 0.38, ir, S.tileIcon)
+      local size = D.fit(title, 13, D.fFor(title, 'SemiBold'), tw - D.px(8))
+      D.text(title, size, x + tw / 2, y + th * 0.38 + ir + D.px(17), S.text, D.fFor(title, 'SemiBold'), 0)
+    end
+    -- What is on: something plays, guidance runs (the small tiles leave that to the map's green panel), streamer mode
+    if key == 'audio' and (Radio.playing() or Music.shown() and Music.playing) then D.circle(x + tw - D.px(12.5), y + D.px(15.5), D.px(3.5), S.green) end
+    if key == 'route' and Guide.active and big then
+      D.rect(x + tw - D.px(56), y + D.px(10), x + tw - D.px(10), y + D.px(28), S.sign, D.px(3))
+      D.text(t.guiding, 10.5, x + tw - D.px(33), y + D.px(23), S.text, D.fFor(t.guiding, 'SemiBold'), 0)
+    end
+    if key == 'streamer' and big then
+      local sx, sy = x + tw - D.px(50), y + D.px(12)
+      D.rect(sx, sy, sx + D.px(36), sy + D.px(20), opts.streamer and S.blue or S.switchOff, D.px(10))
+      D.circle(opts.streamer and sx + D.px(26) or sx + D.px(10), sy + D.px(10), D.px(7), opts.streamer and S.text or S.label)
+    elseif key == 'streamer' and opts.streamer then
+      D.circle(x + tw - D.px(12.5), y + D.px(15.5), D.px(3.5), S.yellow)
+    end
+    if clicked then
+      if key == 'streamer' then
+        Win.setStreamer(not opts.streamer)
+      else
+        Win.panel = key
+        if key == 'diag' then Win.from = 'menu' end
+      end
+    end
+  end
+end
+
 -- The landmarks of the list: of the type chosen, with the search's text in a name; parking areas first, then
 -- stations, then the rest, each in the server's order. Made again only when the choice changes
 local TYPE_ORDER = { PA = 1, ST = 2, SP = 3 }
@@ -2975,9 +4055,9 @@ function Win.landmarkList()
   return list
 end
 
+-- Destinations: the landmarks, by type and the search typed in the menu entry; guide there, or move there
 function Win.drawLandmarks(x1, y1, x2, y2)
-  local t = tr()
-  -- Types to show, and the search typed in the menu entry
+  local t, C = tr(), Win.compact
   local cy = y1 + D.px(17)
   local cx = x1 + D.px(8)
   for _, key in ipairs(Win.filters) do
@@ -2994,25 +4074,26 @@ function Win.drawLandmarks(x1, y1, x2, y2)
     D.clip(label, 12.5, cx + D.px(6), cy + D.px(4.5), x2 - D.px(8), S.label, D.fFor(label, 'Medium'))
   end
   local top = y1 + D.px(34)
+  D.rect(x1, top - D.hair(), x2, top, S.hairSoft)
   local list = Win.landmarkList()
   if #list == 0 then
     D.text(t.noLandmarks, 14, (x1 + x2) / 2, top + D.px(40), S.label, D.fText('Medium'), 0)
     Win.drawToast(x1, y2, x2)
     return
   end
-  local rowH = D.px(S.rowH)
+  local rowH = D.px(C and 32 or 36)
   local y = Win.beginList('landmarks', x1, top, x2, y2)
   local canTeleport = Tele.available()
   for _, l in ipairs(list) do
     if y + rowH > top and y < y2 then
       local over = Win.inside(x1, y, x2, y + rowH) and Win.mouse.y >= top and not Win.drag
-      if over then D.rect(x1 + D.px(4), y + 1, x2 - D.px(6), y + rowH - 1, rgbm(1, 1, 1, 0.05), D.px(3)) end
+      if over then D.rect(x1 + D.px(4), y + 1, x2 - D.px(6), y + rowH - 1, S.rowOver, D.px(3)) end
       Icon.landmark(l.type, x1 + D.px(20), y + rowH / 2, D.px(l.type == 'SP' and 6 or 9))
       local bx = x2 - D.px(12)
       local bh = D.px(24)
       if canTeleport then
-        local w = Win.pillWidth(t.teleport, 12)
-        if Win.pill(t.teleport, bx - w, y + rowH / 2 - bh / 2, bx, y + rowH / 2 + bh / 2, nil, 12) then Tele.ask(l.id) end
+        local w = Win.pillWidth(t.teleportHere, 12)
+        if Win.pill(t.teleportHere, bx - w, y + rowH / 2 - bh / 2, bx, y + rowH / 2 + bh / 2, nil, 12) then Tele.ask(l.id) end
         bx = bx - w - D.px(5)
       end
       local w = Win.pillWidth(t.guideTo, 12)
@@ -3039,103 +4120,517 @@ function Win.drawLandmarks(x1, y1, x2, y2)
   Win.drawToast(x1, y2, x2)
 end
 
-function Win.drawRadio(x1, y1, x2, y2)
+-- The left part of the audio and route pages (its top when compact): returns its right and bottom
+function Win.sidePanel(x1, y1, x2, y2)
+  local px2 = Win.compact and x2 or x1 + math.floor((x2 - x1) * 0.42 + 0.5)
+  local py2 = Win.compact and y1 + D.px(62) or y2
+  D.rect(x1, y1, px2, py2, S.side)
+  if Win.compact then D.rect(x1, py2, x2, py2 + D.hair(), S.hairSoft) else D.rect(px2, y1, px2 + D.hair(), y2, S.hairSoft) end
+  return px2, py2
+end
+
+-- Previous, play or pause, next around cx: r the play button's, icon the others' size, gap their distance from it.
+-- Returns -1, 0 or 1 for what was pressed
+function Win.transport(cx, cy, r, gap, icon, playing)
+  local _, prev = Win.hit(cx - gap - icon * 2, cy - r, cx - gap + icon * 2, cy + r)
+  local over, toggle = Win.hit(cx - r, cy - r, cx + r, cy + r)
+  local _, next = Win.hit(cx + gap - icon * 2, cy - r, cx + gap + icon * 2, cy + r)
+  Icon.prev(cx - gap, cy, icon, S.soft)
+  D.circle(cx, cy, r, over and S.lightOver or S.cellLight)
+  if playing then Icon.pause(cx, cy, r * 0.4, S.onLight) else Icon.play(cx + D.px(1), cy, r * 0.4, S.onLight) end
+  Icon.next(cx + gap, cy, icon, S.soft)
+  return prev and -1 or toggle and 0 or next and 1 or nil
+end
+
+-- The number of characters of a text (for the size of a title)
+local function chars(s)
+  local _, n = s:gsub('[^\128-\191]', '')
+  return n
+end
+
+-- A station of the list: plays or stops it; the player's own can be removed
+function Win.stationRow(s, x1, y, x2, rowH)
   local t = tr()
+  local current = Radio.url == s.url and Radio.state ~= 'stopped'
+  local cy = y + rowH / 2
+  local right = x2 - D.px(12)
+  local remove = false
+  if s.user then
+    remove = select(2, Win.hit(right - D.px(16), cy - D.px(11), right + D.px(4), cy + D.px(11)))
+    right = right - D.px(22)
+  end
+  local over, pressed = Win.hit(x1 + D.px(4), y + 1, right, y + rowH - 1)
+  if current or over then D.rect(x1 + D.px(4), y + 1, x2 - D.px(4), y + rowH - 1, current and S.selected or S.rowOver, D.px(4)) end
+  if s.user then Icon.close(x2 - D.px(18), cy, D.px(3.6), S.dim) end
+  if current then Icon.eq(x1 + D.px(18), cy, D.px(5), S.route) else Icon.play(x1 + D.px(18), cy, D.px(4.5), S.soft) end
+  local tag = s.user and t.mine or t.preset
+  local tw = D.text(tag, 11, right, cy + D.px(4.2), S.dim, D.fText('Medium'), 1)
+  D.clip(s.name, 13.5, x1 + D.px(34), cy + D.px(4.8), right - tw - D.px(10), current and S.text or S.soft, D.fFor(s.name, current and 'SemiBold' or 'Medium'))
+  if remove then
+    if current then Radio.stop() end
+    Stations.remove(s.url)
+  elseif pressed then
+    if current then Radio.stop() else Radio.play(s) end
+  end
+end
+
+-- Adding a station from the clipboard (typing one: the menu entry)
+function Win.addRow(x1, y, x2, h, line)
+  local t = tr()
+  local cy = y + h / 2
+  if line then D.rect(x1 + D.px(8), y, x2 - D.px(8), y + D.hair(), S.hairSoft) end
+  if not ui.getClipboardText then
+    D.clip(t.addHint, 11.5, x1 + D.px(12), cy + D.px(4), x2 - D.px(8), S.dim, D.fText())
+    return
+  end
+  local over, clicked = Win.hit(x1 + D.px(4), y + 1, x2 - D.px(4), y + h - 1)
+  if over then D.rect(x1 + D.px(4), y + 1, x2 - D.px(4), y + h - 1, S.rowOver, D.px(4)) end
+  Icon.plus(x1 + D.px(18), cy, D.px(4.5), S.soft)
+  D.clip(t.addUrl, 12, x1 + D.px(30), cy + D.px(4.5), x2 - D.px(8), S.soft, D.fText('Medium'))
+  if clicked then
+    local text = try(ui.getClipboardText)
+    local ok, reason = Stations.add('', type(text) == 'string' and text or '')
+    Win.say(ok and t.added or reason == 'full' and t.full or t.badUrl, ok)
+  end
+end
+
+-- The radio: what plays (and the volume, streamer mode) on the left, the stations on the right
+function Win.drawRadioTab(x1, y1, x2, y2)
+  local t, C = tr(), Win.compact
   if not Radio.allowed() then
     D.text(t.noRadio, 14, (x1 + x2) / 2, y1 + D.px(60), S.label, D.fText('Medium'), 0)
     return
   end
-  -- What plays: station, state, what the stream says about itself; play or stop; volume
-  local headH = D.px(64)
-  D.rect(x1, y1, x2, y1 + headH, rgbm(1, 1, 1, 0.04))
-  local playing = Radio.state == 'playing' or Radio.state == 'connecting' or Radio.state == 'silent'
-  local bx, by, br = x1 + D.px(28), y1 + D.px(24), D.px(15)
-  local _, clicked = Win.hit(bx - br, by - br, bx + br, by + br)
-  D.circle(bx, by, br, playing and S.cellLight or S.blue)
-  if playing then Icon.stop(bx, by, br * 0.5, S.onLight) else Icon.play(bx, by, br * 0.5, S.text) end
-  local stations = Radio.list()
-  if clicked then
-    if playing then
-      Radio.stop()
-    else
-      -- The station of last time, else the first of the list
-      local pick = stations[1]
-      for _, s in ipairs(stations) do
-        if s.url == opts.station then pick = s end
-      end
-      if pick then Radio.play(pick) end
-    end
-  end
+  local px2, py2 = Win.sidePanel(x1, y1, x2, y2)
+  local p = D.px(C and 10 or 14)
+  local playing = Radio.playing()
   local meta = Radio.url and Radio.meta[Radio.url] or nil
   local title = Radio.name or t.radio
-  local state = Radio.state == 'playing' and t.nowPlaying or Radio.state == 'connecting' and t.connecting or Radio.state == 'silent' and t.noSound
-    or Radio.state == 'failed' and t.noPlayer or t.stopped
-  if opts.streamer then state = t.streamerOn end
-  if Radio.state == 'playing' and meta and (meta.description or meta.name) then state = tostring(meta.description or meta.name) end
-  local tx = bx + br + D.px(12)
-  D.clip(title, 15, tx, y1 + D.px(22), x2 - D.px(10), S.text, D.fFor(title, 'SemiBold'))
-  D.clip(state, 12.5, tx, y1 + D.px(40), x2 - D.px(10), opts.streamer and S.yellow or S.label, D.fFor(state, 'Medium'))
-  local volume = Win.slider('radioVol', tx, y1 + D.px(53), x2 - D.px(60), opts.radioVol)
-  if volume then setOption('radioVol', volume) end
-  D.text(string.format('%d%%', math.floor(opts.radioVol * 100 + 0.5)), 12, x2 - D.px(12), y1 + D.px(57), S.label, D.fNum('Medium'), 1)
+  local sub = meta and (meta.description or meta.name) or ''
+  if meta and meta.bitrate then sub = sub .. (sub ~= '' and (lang == 'en' and ' · ' or '・') or '') .. tostring(meta.bitrate) .. 'k' end
+  local state, stateColor = t.stopped, S.label
+  if Radio.state == 'playing' then state, stateColor = t.nowPlaying, S.green
+  elseif Radio.state == 'connecting' then state = t.connecting
+  elseif Radio.state == 'silent' then state, stateColor = t.noSound, S.yellow
+  elseif Radio.state == 'failed' then state, stateColor = t.noPlayer, S.negText end
+  if opts.streamer then state, stateColor = t.streamerOn, S.yellow end
+  local action
+  if C then
+    local maxX = px2 - D.px(170)
+    D.text(t.radio, 10.5, x1 + p, y1 + D.px(16), S.label, D.fText('SemiBold'))
+    D.clip(title, 15, x1 + p, y1 + D.px(35), maxX, S.text, D.fFor(title, 'SemiBold'))
+    local line = sub ~= '' and Radio.state == 'playing' and not opts.streamer and sub or state
+    D.clip(line, 11, x1 + p, y1 + D.px(51), maxX, line == sub and S.label or stateColor, D.fFor(line, 'Medium'))
+    -- The volume in steps: no room for its bar
+    local cy = y1 + D.px(30)
+    local sx = px2 - D.px(142)
+    local _, louder = Win.hit(sx - D.px(10), cy - D.px(12), sx + D.px(10), cy + D.px(12))
+    Icon.speaker(sx, cy, D.px(5.5), S.label, opts.radioVol > 0.5 and 2 or opts.radioVol > 0 and 1 or 0)
+    if louder then setOption('radioVol', opts.radioVol >= 1 and 0 or math.min(1, opts.radioVol + 0.25)) end
+    action = Win.transport(px2 - D.px(70), cy, D.px(16), D.px(38), D.px(6), playing)
+  else
+    D.text(t.radio, 10.5, x1 + p, y1 + D.px(18), S.label, D.fText('SemiBold'))
+    if Radio.state == 'playing' then
+      local lx = px2 - p - D.px(34)
+      D.rect(lx, y1 + D.px(8), lx + D.px(34), y1 + D.px(22), S.red, D.px(3))
+      D.text(t.live, 9, lx + D.px(17), y1 + D.px(19), S.text, D.fNum('Bold'), 0)
+    end
+    D.clip(title, chars(title) > 9 and 15.5 or 18, x1 + p, y1 + D.px(44), px2 - p, S.text, D.fFor(title, 'SemiBold'))
+    if sub ~= '' then D.clip(sub, 11.5, x1 + p, y1 + D.px(62), px2 - p, S.label, D.fFor(sub, 'Medium')) end
+    local sx = x1 + p
+    if Radio.state == 'playing' and not opts.streamer then
+      D.circle(sx + D.px(3.5), y1 + D.px(78.5), D.px(3.5), S.green)
+      sx = sx + D.px(11)
+    end
+    D.clip(state, 11, sx, y1 + D.px(82), px2 - p, stateColor, D.fFor(state, 'SemiBold'))
+    action = Win.transport((x1 + px2) / 2, y1 + D.px(110), D.px(19), D.px(42), D.px(7), playing)
+    local vy = y2 - D.px(46)
+    Icon.speaker(x1 + p + D.px(6), vy, D.px(5.5), S.label, 2)
+    local volume = Win.slider('radioVol', x1 + p + D.px(22), vy, px2 - p - D.px(36), opts.radioVol)
+    if volume then setOption('radioVol', volume) end
+    D.text(string.format('%d%%', math.floor(opts.radioVol * 100 + 0.5)), 11, px2 - p, vy + D.px(4), S.label, D.fNum('SemiBold'), 1)
+    D.rect(x1 + D.px(8), y2 - D.px(30), px2 - D.px(8), y2 - D.px(30) + D.hair(), S.hairSoft)
+    D.text(t.streamer, 12, x1 + p, y2 - D.px(11), S.soft, D.fText('Medium'))
+    if Win.switch(px2 - p, y2 - D.px(15), opts.streamer) then Win.setStreamer(not opts.streamer) end
+  end
+  if action == 0 then Radio.toggle() elseif action then Radio.step(action) end
 
-  local top = y1 + headH
-  local footH = D.px(34)
-  local bottom = y2 - footH
-  local rowH = D.px(S.rowH)
-  local y = Win.beginList('radio', x1, top, x2, bottom)
+  -- The stations; the last row (compact) or the foot adds one
+  local lx1, ly1 = C and x1 or px2, C and py2 + D.px(2) or y1 + D.px(4)
+  local footH = C and 0 or D.px(32)
+  local ly2 = y2 - footH
+  local rowH = D.px(C and 30 or 34)
+  local stations = Radio.list()
+  local y = Win.beginList('radio', lx1, ly1, x2, ly2)
   for _, s in ipairs(stations) do
-    if y + rowH > top and y < bottom then
-      local current = Radio.url == s.url and Radio.state ~= 'stopped'
-      local bh = D.px(24)
-      local rx = x2 - D.px(12)
-      if s.user then
-        if select(2, Win.hit(rx - bh, y + rowH / 2 - bh / 2, rx, y + rowH / 2 + bh / 2)) then
-          if current then Radio.stop() end
-          Stations.remove(s.url)
-        end
-        Icon.close(rx - bh / 2, y + rowH / 2, bh * 0.18, S.dim)
-        rx = rx - bh - D.px(4)
+    if y + rowH > ly1 and y < ly2 then Win.stationRow(s, lx1, y, x2, rowH) end
+    y = y + rowH
+  end
+  local count = #stations
+  if C then
+    if y + rowH > ly1 and y < ly2 then Win.addRow(lx1, y, x2, rowH, false) end
+    count = count + 1
+  end
+  Win.endList('radio', lx1, ly1, x2, ly2, count * rowH)
+  if not C then Win.addRow(px2, ly2, x2, footH, true) end
+  Win.drawToast(lx1, ly2, x2)
+end
+
+-- The PC's music: what its app plays, with its cover, time and keys; the pause for the voice
+function Win.drawMusicTab(x1, y1, x2, y2)
+  local t, C = tr(), Win.compact
+  local px2, py2 = Win.sidePanel(x1, y1, x2, y2)
+  local p = D.px(C and 10 or 14)
+  local can = Music.api ~= false and Music.canCommand()
+  local title = not can and t.noMusic or Music.shown() and Music.title or t.noTrack
+  local artist = can and Music.shown() and Music.artist or ''
+  local position, duration = Music.positionNow(), Music.duration
+  local timed = can and Music.shown() and duration > 0 and position >= 0
+  local action
+  if C then
+    local maxX = can and px2 - D.px(120) or px2 - p
+    D.text(t.pcMusic, 10.5, x1 + p, y1 + D.px(16), S.label, D.fText('SemiBold'))
+    D.clip(title, can and 15 or 12.5, x1 + p, y1 + D.px(35), maxX, can and S.text or S.yellow, D.fFor(title, 'SemiBold'))
+    local sub = artist
+    if timed then sub = (sub ~= '' and (sub .. (lang == 'en' and ' · ' or '・')) or '') .. fmtTrack(position) .. ' / ' .. fmtTrack(duration) end
+    if sub ~= '' then D.clip(sub, 11, x1 + p, y1 + D.px(51), maxX, S.label, D.fFor(sub, 'Medium')) end
+    if can then action = Win.transport(px2 - D.px(70), y1 + D.px(30), D.px(16), D.px(38), D.px(6), Music.playing) end
+    if timed then
+      D.rect(x1 + p, py2 - D.px(9), px2 - p, py2 - D.px(6), S.track, D.px(2))
+      D.rect(x1 + p, py2 - D.px(9), x1 + p + (px2 - p * 2 - x1) * clamp(position / duration, 0, 1), py2 - D.px(6), S.blue, D.px(2))
+    end
+    D.clip(t.pcVolume, 11.5, x1 + D.px(10), py2 + D.px(22), x2 - D.px(10), S.label, D.fText('Medium'))
+  else
+    local cs = D.px(64)
+    local cx1, cy1 = x1 + p, y1 + D.px(12)
+    D.rect(cx1, cy1, cx1 + cs, cy1 + cs, S.cover, D.px(4))
+    local cover = can and Music.cover and Music.data ~= nil and ui.drawImage ~= nil and pcall(ui.drawImage, Music.data, at1(cx1, cy1), at2(cx1 + cs, cy1 + cs))
+    if not cover then Icon.note(cx1 + cs / 2, cy1 + cs / 2, D.px(10), S.coverNote) end
+    D.frame(cx1, cy1, cx1 + cs, cy1 + cs, S.hairSoft, D.px(4))
+    local tx = cx1 + cs + D.px(10)
+    D.clip(t.pcMusic, 10.5, tx, y1 + D.px(26), px2 - D.px(8), S.label, D.fText('SemiBold'))
+    D.clip(title, can and 15 or 12.5, tx, y1 + D.px(48), px2 - D.px(8), can and S.text or S.yellow, D.fFor(title, 'SemiBold'))
+    if artist ~= '' then D.clip(artist, 11.5, tx, y1 + D.px(65), px2 - D.px(8), S.label, D.fFor(artist, 'Medium')) end
+    local cy = y1 + D.px(96)
+    if timed then
+      local frac = clamp(position / duration, 0, 1)
+      D.rect(x1 + p, cy - D.px(2), px2 - p, cy + D.px(2), S.track, D.px(2))
+      D.rect(x1 + p, cy - D.px(2), x1 + p + (px2 - x1 - p * 2) * frac, cy + D.px(2), S.blue, D.px(2))
+      D.text(fmtTrack(position), 10.5, x1 + p, cy + D.px(15), S.label, D.fNum('Medium'))
+      D.text(fmtTrack(duration), 10.5, px2 - p, cy + D.px(15), S.label, D.fNum('Medium'), 1)
+    end
+    if can then action = Win.transport((x1 + px2) / 2, cy + D.px(40), D.px(19), D.px(42), D.px(7), Music.playing) end
+    local rx = px2 + D.px(14)
+    D.clip(t.pcTitle, 14, rx, y1 + D.px(24), x2 - D.px(10), S.text, D.fFor(t.pcTitle, 'SemiBold'))
+    for i, line in ipairs(t.pcLines) do
+      if line ~= '' then D.clip(line, 11.5, rx, y1 + D.px(48 + (i - 1) * 17), x2 - D.px(10), S.label, D.fFor(line, 'Medium')) end
+    end
+  end
+  -- The pause for the voice (the smallest window has it in the settings only)
+  if not C then
+    D.rect(px2 + D.px(8), y2 - D.px(30), x2 - D.px(8), y2 - D.px(30) + D.hair(), S.hairSoft)
+    D.text(t.musicPause, 12, px2 + D.px(14), y2 - D.px(11), S.soft, D.fText('Medium'))
+    if Win.switch(x2 - D.px(14), y2 - D.px(15), opts.musicPause) then setOption('musicPause', not opts.musicPause) end
+  end
+  if action then
+    Win.hold, Win.holdUntil = 'music', now + 10
+    if action == 0 then
+      Music.pausedByNavi = false
+      if Music.command('mediaPlayPause') then Music.playing = not Music.playing end
+    else
+      Music.command(action > 0 and 'mediaNextTrack' or 'mediaPreviousTrack')
+    end
+  end
+end
+
+function Win.drawAudio(x1, y1, x2, y2)
+  if Win.audioTab == 'music' then Win.drawMusicTab(x1, y1, x2, y2) else Win.drawRadioTab(x1, y1, x2, y2) end
+end
+
+-- A manoeuvre of the route's list: its sign, the way and where, how far
+function Win.manoeuvreRow(m, dist, x1, y, x2, rowH)
+  local cy = y + rowH / 2
+  local cell = rowH - D.px(10)
+  local cx1 = x1 + D.px(10)
+  D.rect(cx1, cy - cell / 2, cx1 + cell, cy + cell / 2, S.sign, D.px(3))
+  Icon.manoeuvre(m, cx1 + cell / 2, cy, cell * 0.34, S.text)
+  local figure, unit = fmtDist(math.max(0, dist))
+  local dw = D.text(figure .. ' ' .. unit, 12.5, x2 - D.px(14), cy + D.px(4.5), S.label, D.fNum('Medium'), 1)
+  local way, what = Win.manoeuvreTexts(m)
+  local tx, maxX = cx1 + cell + D.px(10), x2 - D.px(22) - dw
+  if what ~= '' then
+    D.clip(way, 13, tx, cy - D.px(1), maxX, S.text, D.fFor(way, 'SemiBold'))
+    D.clip(what, 10.5, tx, cy + D.px(12), maxX, S.label, D.fFor(what, 'Medium'))
+  else
+    D.clip(way, 13, tx, cy + D.px(4.5), maxX, S.text, D.fFor(way, 'SemiBold'))
+  end
+  D.rect(x1 + D.px(10), y + rowH - D.hair(), x2 - D.px(10), y + rowH, S.hairSoft)
+end
+
+-- The route: where to, what is left and when it arrives, the manoeuvres ahead; start or stop the guidance, clear
+function Win.drawRoutePage(x1, y1, x2, y2)
+  local t, C = tr(), Win.compact
+  if not Route.dest then
+    local cx = (x1 + x2) / 2
+    D.text(t.noDest, 14, cx, y1 + D.px(56), S.label, D.fText('Medium'), 0)
+    local w = Win.pillWidth(t.destination)
+    if Win.pill(t.destination, cx - w / 2, y1 + D.px(72), cx + w / 2, y1 + D.px(100), 'light') then Win.panel = 'dest' end
+    return
+  end
+  local px2, py2 = Win.sidePanel(x1, y1, x2, y2)
+  local p = D.px(C and 10 or 14)
+  local name = Route.destName()
+  local metres, seconds
+  if Guide.active then
+    metres, seconds = Guide.remaining()
+  elseif Route.state == 'ready' and Route.data then
+    metres, seconds = Route.data.length, Route.data.seconds
+  end
+  local info, infoColor = t.searching, S.label
+  if metres then
+    local figure, unit = fmtDist(metres)
+    local d = figure .. ' ' .. unit
+    info = (Guide.active and t.left(d) or d) .. (lang == 'en' and ' · ' or '・') .. fmtMinutes(seconds)
+  elseif Route.state == 'noroute' then
+    info, infoColor = t.noRoute, S.negText
+  elseif Route.state == 'failed' then
+    info, infoColor = t.routeFailed, S.negText
+  end
+  local action = Guide.active and 'stop' or (Route.state == 'ready' and Route.data) and 'start' or nil
+  local label = action == 'stop' and t.stopGuide or action == 'start' and t.startGuide or nil
+  local pressed, clear = false, false
+  if C then
+    local bh = D.px(26)
+    local cy = y1 + D.px(31)
+    local bx = px2 - D.px(8)
+    local over
+    over, clear = Win.hit(bx - bh, cy - bh / 2, bx, cy + bh / 2)
+    D.rect(bx - bh, cy - bh / 2, bx, cy + bh / 2, over and S.buttonOver or S.button, D.px(S.radius))
+    Icon.close(bx - bh / 2, cy, D.px(3.6), S.soft)
+    bx = bx - bh - D.px(6)
+    if label then
+      local w = Win.pillWidth(label, 12.5)
+      pressed = Win.pill(label, bx - w, cy - bh / 2, bx, cy + bh / 2, action == 'stop' and 'red' or 'blue', 12.5)
+      bx = bx - w - D.px(8)
+    end
+    D.text(t.destination, 10.5, x1 + p, y1 + D.px(16), S.label, D.fText('SemiBold'))
+    D.clip(name, 15, x1 + p, y1 + D.px(35), bx, S.text, D.fFor(name, 'SemiBold'))
+    local line = Guide.active and Clock.eta and (info .. (lang == 'en' and ' · ' or '・') .. t.eta(Clock.eta)) or info
+    D.clip(line, 11, x1 + p, y1 + D.px(51), bx, infoColor, D.fFor(line, 'Medium'))
+  else
+    D.text(t.destination, 10.5, x1 + p, y1 + D.px(18), S.label, D.fText('SemiBold'))
+    if Guide.active then
+      local bx = px2 - p - D.px(46)
+      D.rect(bx, y1 + D.px(8), bx + D.px(46), y1 + D.px(26), S.sign, D.px(3))
+      D.text(t.guiding, 10.5, bx + D.px(23), y1 + D.px(21), S.text, D.fFor(t.guiding, 'SemiBold'), 0)
+    end
+    D.clip(name, chars(name) > 9 and 15.5 or 18, x1 + p, y1 + D.px(44), px2 - p, S.text, D.fFor(name, 'SemiBold'))
+    D.clip(info, 11.5, x1 + p, y1 + D.px(62), px2 - p, infoColor, D.fFor(info, 'Medium'))
+    if Guide.active and Clock.eta then
+      local eta = t.eta(Clock.eta)
+      D.clip(eta, 11, x1 + p, y1 + D.px(82), px2 - p, S.green, D.fFor(eta, 'SemiBold'))
+    end
+    local by1, by2 = y2 - D.px(44), y2 - D.px(16)
+    local cw = Win.pillWidth(t.clear, 12.5)
+    clear = Win.pill(t.clear, px2 - p - cw, by1, px2 - p, by2, nil, 12.5)
+    if label then pressed = Win.pill(label, x1 + p, by1, px2 - p - cw - D.px(6), by2, action == 'stop' and 'red' or 'blue', 12.5) end
+  end
+  if clear then
+    Route.clear()
+    return
+  end
+  if pressed then
+    if action == 'stop' then
+      Guide.stop(true)
+    elseif Guide.start() then
+      Win.panel = nil
+    end
+  end
+
+  -- The manoeuvres ahead
+  local lx1, ly1 = C and x1 or px2, C and py2 + D.px(2) or y1
+  if not C then
+    D.text(t.nextTurns, 10.5, lx1 + D.px(14), y1 + D.px(18), S.label, D.fText('SemiBold'))
+    ly1 = y1 + D.px(26)
+  end
+  local r = Guide.active and Guide.route or Route.data
+  local s = Guide.active and Guide.s or 0
+  local rowH = D.px(C and 30 or 36)
+  local y = Win.beginList('route', lx1, ly1, x2, y2)
+  local count = 0
+  if r then
+    for i = Guide.active and Guide.index or 1, #r.man do
+      local m = r.man[i]
+      if m.announce and (m.tpl == 'call' or m.tpl == 'arrive') and m.at >= s - 5 then
+        if y + rowH > ly1 and y < y2 then Win.manoeuvreRow(m, m.at - s, lx1, y, x2, rowH) end
+        y = y + rowH
+        count = count + 1
       end
-      local over, pressed = Win.hit(x1 + D.px(4), y + 1, rx, y + rowH - 1)
-      if current or over then D.rect(x1 + D.px(4), y + 1, x2 - D.px(6), y + rowH - 1, current and rgbm(1, 1, 1, 0.10) or rgbm(1, 1, 1, 0.05), D.px(3)) end
-      if pressed then
-        if current then Radio.stop() else Radio.play(s) end
+    end
+  end
+  Win.endList('route', lx1, ly1, x2, y2, count * rowH)
+end
+
+-- What the map's colours mean, on a strip of the map in a theme's colours
+function Win.drawLegend(x, y, w, h, theme, title)
+  local t = tr()
+  local pal = PAL[theme]
+  local day = theme == 'day'
+  D.rect(x, y, x + w, y + h, pal.bg, D.px(5))
+  D.frame(x, y, x + w, y + h, S.hair, D.px(5))
+  D.clip(title, 10.5, x + D.px(8), y + D.px(13), x + w - D.px(8), day and S.legendDayTitle or S.label, D.fFor(title, 'SemiBold'))
+  local cw = (w - D.px(12)) / 4
+  local yy = y + h - D.px(26)
+  local cases = { pal.mainCase, pal.rampCase, pal.surfCase, pal.routeCase }
+  local fills = { pal.main, pal.ramp, pal.surf, pal.route }
+  local widths = { { 7.5, 4.6 }, { 5, 2.8 }, { 5.6, 3.6 }, { 9, 5.2 } }
+  for i = 1, 4 do
+    local lx1, lx2 = x + D.px(12) + (i - 1) * cw, x + i * cw
+    local c, f = D.px(widths[i][1]) / 2, D.px(widths[i][2]) / 2
+    D.rect(lx1 - c, yy - c, lx2 + c, yy + c, cases[i], c)
+    D.rect(lx1 - f, yy - f, lx2 + f, yy + f, fills[i], f)
+    if i == 1 then D.rect(lx1, yy - D.px(0.45), lx2, yy + D.px(0.45), pal.split) end
+    local name = t.legend[i]
+    local size = D.fit(name, 10.5, D.fFor(name, 'Medium'), cw - D.px(2))
+    D.text(name, size, x + D.px(6) + (i - 0.5) * cw, y + h - D.px(7), day and S.legendDayText or S.soft, D.fFor(name, 'Medium'), 0)
+  end
+end
+
+-- Settings by category: a column of them on the left, tabs at the top when compact
+function Win.drawSettings(x1, y1, x2, y2)
+  local t, C = tr(), Win.compact
+  local cats = t.cats
+  local x0, top = x1, y1
+  if C then
+    local th = D.px(26)
+    local tw = (x2 - x1) / #cats
+    D.rect(x1, y1, x2, y1 + th, S.side)
+    for i, name in ipairs(cats) do
+      local cx1 = x1 + (i - 1) * tw
+      local _, clicked = Win.hit(cx1, y1, cx1 + tw, y1 + th)
+      if clicked then Win.settingsCat, Win.scroll.settings = i, 0 end
+      if i == Win.settingsCat then D.rect(cx1, y1 + th - D.px(3), cx1 + tw, y1 + th, S.blue) end
+      local size = D.fit(name, 11.5, D.fFor(name, 'SemiBold'), tw - D.px(4))
+      D.text(name, size, cx1 + tw / 2, y1 + th / 2 + D.px(4.2), i == Win.settingsCat and S.text or S.label, D.fFor(name, 'SemiBold'), 0)
+    end
+    top = y1 + th
+  else
+    local cw = D.px(104)
+    D.rect(x1, y1, x1 + cw, y2, S.side)
+    for i, name in ipairs(cats) do
+      local cy = y1 + D.px(6 + (i - 1) * 32)
+      local over, clicked = Win.hit(x1 + D.px(6), cy, x1 + cw - D.px(6), cy + D.px(28))
+      if clicked then Win.settingsCat, Win.scroll.settings = i, 0 end
+      if i == Win.settingsCat then
+        D.rect(x1 + D.px(6), cy, x1 + cw - D.px(6), cy + D.px(28), S.selected, D.px(4))
+        D.rect(x1 + D.px(6), cy + D.px(6), x1 + D.px(9), cy + D.px(22), S.blue, D.px(2))
+      elseif over then
+        D.rect(x1 + D.px(6), cy, x1 + cw - D.px(6), cy + D.px(28), S.rowOver, D.px(4))
       end
-      if current then Icon.stop(x1 + D.px(20), y + rowH / 2, D.px(5), S.blue) else Icon.play(x1 + D.px(20), y + rowH / 2, D.px(5), S.soft) end
-      local tag = s.user and t.mine or t.preset
-      local tw = D.measure(tag, 11.5, D.fText('Medium'))
-      D.clip(s.name, 14, x1 + D.px(36), y + rowH / 2 + D.px(5), rx - tw - D.px(14), S.text, D.fFor(s.name, 'Medium'))
-      D.text(tag, 11.5, rx - D.px(4), y + rowH / 2 + D.px(4), S.dim, D.fText('Medium'), 1)
+      D.clip(name, 13, x1 + D.px(18), cy + D.px(18.5), x1 + cw - D.px(8), i == Win.settingsCat and S.text or S.label, D.fFor(name, 'SemiBold'))
+    end
+    D.rect(x1 + cw, y1, x1 + cw + D.hair(), y2, S.hairSoft)
+    x0 = x1 + cw
+  end
+
+  local rowH = D.px(C and 30 or 34)
+  local right = x2 - D.px(14)
+  local y = Win.beginList('settings', x0, top, x2, y2)
+  local start = y
+  local function label(text)
+    D.text(text, C and 13 or 13.5, x0 + D.px(14), y + rowH / 2 + D.px(5), S.text, D.fFor(text, 'Medium'))
+    D.rect(x0 + D.px(10), y + rowH - D.hair(), x2 - D.px(10), y + rowH, S.hairSoft)
+  end
+  local function toggle(text, key, change)
+    label(text)
+    if Win.switch(right, y + rowH / 2, opts[key]) then
+      if change then change(not opts[key]) else setOption(key, not opts[key]) end
     end
     y = y + rowH
   end
-  Win.endList('radio', x1, top, x2, bottom, #stations * rowH)
-
-  -- Streamer mode, and adding a station from the clipboard (typing one: the menu entry)
-  D.rect(x1, bottom, x2, bottom + 1, S.hairSoft)
-  local cy = bottom + footH / 2
-  D.text(t.streamer, 12.5, x1 + D.px(12), cy + D.px(4.5), S.soft, D.fText('Medium'))
-  local sw = x1 + D.px(12) + D.measure(t.streamer, 12.5, D.fText('Medium')) + D.px(50)
-  if Win.switch(sw, cy, opts.streamer) then setOption('streamer', not opts.streamer) end
-  if ui.getClipboardText then
-    local w = Win.pillWidth(t.paste, 12)
-    if Win.pill(t.paste, x2 - w - D.px(10), cy - D.px(12), x2 - D.px(10), cy + D.px(12), nil, 12) then
-      local text = try(ui.getClipboardText)
-      local ok, reason = Stations.add('', type(text) == 'string' and text or '')
-      Win.say(ok and t.added or reason == 'full' and t.full or t.badUrl, ok)
+  local function choice(text, key, values, names)
+    label(text)
+    local selected = 1
+    for i, v in ipairs(values) do
+      if opts[key] == v then selected = i end
     end
-  else
-    D.clip(t.addHint, 11.5, sw + D.px(12), cy + D.px(4), x2 - D.px(8), S.dim, D.fText())
+    local i = Win.seg(right, y + rowH / 2, names, selected, C and 11.5 or 12)
+    if i then
+      setOption(key, values[i])
+      if key == 'capture' then Win.captureBroken = false end
+    end
+    y = y + rowH
   end
-  Win.drawToast(x1, bottom, x2)
+  local function level(text, key)
+    label(text)
+    D.text(string.format('%d%%', math.floor(opts[key] * 100 + 0.5)), 12, right - D.px(C and 128 or 146), y + rowH / 2 + D.px(4.3), S.label, D.fNum('SemiBold'), 1)
+    local value = Win.slider(key, right - D.px(C and 120 or 138), y + rowH / 2, right - D.px(6), opts[key])
+    if value then setOption(key, value) end
+    y = y + rowH
+  end
+  local function button(text, name, style)
+    label(text)
+    local w = Win.pillWidth(name, 12.5)
+    local clicked = Win.pill(name, right - w, y + rowH / 2 - D.px(12), right, y + rowH / 2 + D.px(12), style, 12.5)
+    y = y + rowH
+    return clicked
+  end
+
+  local cat = Win.settingsCat
+  if cat == 1 then
+    toggle(t.voice, 'voice', function(on)
+      setOption('voice', on)
+      if not on and Voice.speaking then Voice.clear() end
+    end)
+    level(t.voiceVol, 'voiceVol')
+    toggle(t.chime, 'chime')
+    toggle(t.cautions, 'cautions')
+    toggle(t.strip, 'strip')
+    -- The voice: which pack speaks, or why nothing is spoken
+    local voice = t.voiceNone
+    if Voice.suspect then
+      voice = t.voiceFailed
+    elseif Voice.state == 'ready' then
+      voice = t.voiceName(tostring(Info.voice.name or Info.voice.pack))
+      if Info.voice.credit and Info.voice.credit ~= '' then voice = voice .. (lang == 'en' and '  ·  ' or '　') .. t.voiceCredit(Info.voice.credit) end
+    end
+    D.clip(voice, 11.5, x0 + D.px(14), y + rowH / 2 + D.px(4.5), x2 - D.px(10), (Voice.suspect or Voice.state ~= 'ready') and S.yellow or S.label, D.fFor(voice, 'Medium'))
+    y = y + rowH
+  elseif cat == 2 then
+    choice(t.mapTheme, 'mapTheme', { 'auto', 'day', 'night' }, { t.themeAuto, t.day, t.night })
+    choice(t.roadColors, 'roadColors', { 'type', 'route' }, { t.byType, t.byRoute })
+    choice(t.mapMode, 'mode', { 'north', 'heading' }, { t.north, t.heading })
+    choice(t.units, 'units', { 'km', 'mi' }, { 'km', 'mi' })
+    local lh, gap = D.px(52), D.px(8)
+    local lw = (x2 - x0 - D.px(28) - gap) / 2
+    Win.drawLegend(x0 + D.px(14), y + D.px(8), lw, lh, 'day', t.legendDay)
+    Win.drawLegend(x0 + D.px(14) + lw + gap, y + D.px(8), lw, lh, 'night', t.legendNight)
+    y = y + lh + D.px(16)
+  elseif cat == 3 then
+    level(t.radioVol, 'radioVol')
+    toggle(t.streamer, 'streamer', Win.setStreamer)
+    toggle(t.musicPause, 'musicPause')
+  elseif cat == 4 then
+    toggle(t.canvas, 'canvas')
+    choice(t.capture, 'capture', { 'flag', 'window', 'off' }, { t.captureFlag, t.captureWindow, t.off })
+    choice(t.join, 'join', { true, false }, { t.joined, t.oneByOne })
+  else
+    if button(t.resetAll, t.reset) then
+      for _, key in ipairs(RESETTABLE) do setOption(key, OPTION_DEFAULTS[key]) end
+      Map.span = opts.span
+    end
+    if button(t.diagnostics, t.open) then Win.panel, Win.from = 'diag', 'settings' end
+  end
+  Win.endList('settings', x0, top, x2, y2, y - start)
 end
 
 -- Diagnostics ----------------------------------------------------------------------------------------------------------
 -- What can only be found out in the game (does a click go through to the game, how soon a clip sounds, which stream
--- formats play, which way a teleported car faces, do the options persist), as lines the player can copy and send us.
+-- formats play, which way a teleported car faces, do the options persist, can the script reach the PC's music and the
+-- music folder), as lines the player can copy and send us.
 
-local Diag = { streams = {}, copiedAt = -100, copiedHow = nil, media = 'not asked' }
+local Diag = { streams = {}, copiedAt = -100, copiedHow = nil, media = 'not asked', folder = { state = 'not checked' } }
+Diag.musicExts = { 'mp3', 'm4a', 'aac', 'flac', 'ogg', 'wav', 'wma' }
 
 -- Whether Windows can play media at all here (CSP answers later)
 function Diag.askMedia()
@@ -3170,6 +4665,82 @@ Diag.apis = {
   { 'physics.disableCarCollisions', function() return type(physics) == 'table' and physics.disableCarCollisions end },
   { 'os.preciseClock', function() return os.preciseClock end },
 }
+
+-- The music folder (Documents\Assetto Corsa\music): can the script find it and list it, and can a media player open
+-- the first file of each kind there. Only when the player asks (a button of the page): one file at a time, silent
+function Diag.checkFolder()
+  local f = { state = 'checking', results = {}, queue = {} }
+  Diag.folder = f
+  local ids = field(ac, 'FolderID')
+  local id = ids ~= nil and field(ids, 'ACDocuments') or nil
+  local base = id ~= nil and try(ac.getFolder, id) or nil
+  if type(base) ~= 'string' or base == '' then
+    f.state = ac.getFolder and 'no Documents folder' or 'no ac.getFolder'
+    return
+  end
+  local path = base:gsub('[/\\]+$', '') .. '\\music'
+  local files = type(io) == 'table' and try(io.scanDir, path, '*') or nil
+  f.path = path
+  f.exists = type(io) == 'table' and try(io.dirExists, path)
+  f.listed = type(files) == 'table' and #files or nil
+  for _, ext in ipairs(Diag.musicExts) do
+    local first = nil
+    for _, name in ipairs(type(files) == 'table' and files or {}) do
+      if type(name) == 'string' and name:lower():sub(-#ext - 1) == '.' .. ext then
+        first = name
+        break
+      end
+    end
+    f.results[ext] = first and 'waiting' or 'no file'
+    if first then f.queue[#f.queue + 1] = { ext = ext, file = path .. '\\' .. first } end
+  end
+  f.state = #f.queue > 0 and 'testing' or 'done'
+end
+
+function Diag.folderTick()
+  local f = Diag.folder
+  if f.state ~= 'testing' then return end
+  local test = f.current
+  if not test then
+    test = table.remove(f.queue, 1)
+    if not test then
+      f.state = 'done'
+      if f.player then
+        method(f.player, 'pause')
+        method(f.player, 'setSource', nil)
+      end
+      return
+    end
+    if f.player == nil and ui.MediaPlayer then
+      local ok, created = pcall(ui.MediaPlayer)
+      f.player = ok and created or false
+    end
+    if not f.player then
+      f.results[test.ext] = 'no media player'
+      return
+    end
+    test.at = now
+    method(f.player, 'setVolume', 0)
+    method(f.player, 'setSource', test.file)
+    method(f.player, 'play')
+    f.current = test
+    return
+  end
+  local duration = tonumber(method(f.player, 'duration'))
+  local result = nil
+  if duration and duration > 0 then
+    result = string.format('duration %.1f s', duration)
+  elseif method(f.player, 'playing') == true and method(f.player, 'hasAudio') == true then
+    result = 'plays'
+  elseif now - test.at > 6 then
+    result = 'no answer'
+  end
+  if result then
+    f.results[test.ext] = result
+    method(f.player, 'pause')
+    f.current = nil
+  end
+end
 
 -- The streams to try: the server's stations and test addresses, then the player's own. One the server relays is tried
 -- three ways: as it is, and through the server as AAC and as MP3 (which of them the media player plays)
@@ -3218,6 +4789,8 @@ function Diag.lines()
   add('roads: %.2f ms a frame, %s, %d vertices drawn, clip %s', Map.drawMs,
     Canvas.active() and string.format('canvas (%d renders, %d px)', Canvas.renders, Canvas.size) or (Canvas.failed and 'direct (canvas failed)' or 'direct'),
     Map.drawn, D.canClip and 'yes' or 'no')
+  add('map: theme %s (%s), headlights %s, roads by %s, clock %s', Theme.name, opts.mapTheme, Map.lights == nil and 'unknown' or tostring(Map.lights), opts.roadColors,
+    tostring(Clock.source or 'none'))
   add('mouse: capture %s%s, clicks in the window %d, wheel %d, wantCaptureMouse %s', opts.capture, Win.captureBroken and ' (window capture failed)' or '', Win.clicks, Win.wheels,
     tostring(uiState.wantCaptureMouse))
   add('media players: %s (Media Foundation: %s)', ui.MediaPlayer and 'yes' or 'no', Diag.media)
@@ -3225,6 +4798,28 @@ function Diag.lines()
     Voice.latencyMs and string.format('%.0f ms after play()', Voice.latencyMs) or 'not measured', Voice.failures)
   add('chime: %s, %s, played %d', opts.chime and 'on' or 'off', Chime.player == false and 'no player' or not Chime.url() and 'none from the server'
     or Chime.loaded and 'loaded' or 'not loaded', Chime.played)
+  -- The PC's music: are the functions there, and what does it read now
+  local function has(name) return field(ac, name) ~= nil and 'yes' or 'no' end
+  add('music: currentlyPlaying %s, mediaPlayPause %s, mediaNextTrack %s, mediaPreviousTrack %s, pause for the voice %s, keys sent %d', has('currentlyPlaying'),
+    has('mediaPlayPause'), has('mediaNextTrack'), has('mediaPreviousTrack'), opts.musicPause and 'on' or 'off', Music.commands)
+  if Music.api == nil then
+    add('music now: not read yet')
+  elseif Music.api == false then
+    add('music now: error %s', tostring(Music.error))
+  else
+    add('music now: %s, title "%s", artist "%s", album "%s", %s of %s s, cover %s', Music.playing and 'playing' or 'not playing', Music.title, Music.artist, Music.album,
+      tostring(Music.position), tostring(Music.duration), Music.cover and 'yes' or 'no')
+  end
+  local f = Diag.folder
+  if f.state == 'not checked' then
+    add('music folder: not checked')
+  else
+    add('music folder: %s, Documents\\Assetto Corsa\\music %s, %s', f.state, f.exists == true and 'exists' or f.exists == false and 'missing' or 'unknown',
+      f.listed and string.format('%d files listed', f.listed) or 'not listed')
+    for _, ext in ipairs(Diag.musicExts) do
+      if f.results and f.results[ext] then add('music %s: %s', ext, f.results[ext]) end
+    end
+  end
   add('radio: %s%s', Radio.state, Radio.heardAfter and Radio.state == 'playing' and string.format(', heard after %.1f s', Radio.heardAfter) or '')
   local relay = Info.data and type(Info.data.radioRelay) == 'table' and Info.data.radioRelay
   if relay then
@@ -3276,6 +4871,7 @@ function Win.drawDiagnostics(x1, y1, x2, y2)
   if button(t.voice .. ' ' .. t.test) then
     Voice.say({ clips = { 'dist.500m', 'br.fork', 'dir.right' }, fallback = { 'sys.start' }, urgent = true, tag = 'test' })
   end
+  if button(t.checkFolder) and Diag.folder.state ~= 'testing' then Diag.checkFolder() end
   local top = cy + D.px(18)
   local lineH = D.px(18)
   local streams = Diag.streamList()
@@ -3292,79 +4888,19 @@ function Win.drawDiagnostics(x1, y1, x2, y2)
     y = y + lineH + D.px(6)
   end
   for _, line in ipairs(lines) do
-    if y + lineH > top and y < y2 then D.clip(line, 11.5, x1 + D.px(8), y + lineH * 0.5 + D.px(4), x2 - D.px(8), S.soft, D.font(S.fontText, 'Regular')) end
+    if y + lineH > top and y < y2 then D.clip(line, 11.5, x1 + D.px(8), y + lineH * 0.5 + D.px(4), x2 - D.px(8), S.soft, D.fFor(line, 'Regular')) end
     y = y + lineH
   end
   Win.endList('diag', x1, top, x2, y2, #streams * (lineH + D.px(6)) + #lines * lineH + D.px(6))
 end
 
-function Win.drawSettings(x1, y1, x2, y2)
-  local t = tr()
-  local rowH = D.px(S.rowH)
-  local rows = 10
-  local y = Win.beginList('settings', x1, y1, x2, y2)
-  local top = y
-  local right = x2 - D.px(14)
-  local function label(text, value)
-    D.text(text, 14, x1 + D.px(14), y + rowH / 2 + D.px(5), S.text, D.fText('Medium'))
-    if value then D.text(value, 12.5, right - D.px(150), y + rowH / 2 + D.px(4.5), S.label, D.fNum('Medium'), 1) end
-    D.rect(x1 + D.px(10), y + rowH - 1, x2 - D.px(10), y + rowH, S.hairSoft)
-  end
-  local function toggle(text, key)
-    label(text)
-    if Win.switch(right, y + rowH / 2, opts[key]) then setOption(key, not opts[key]) end
-    y = y + rowH
-  end
-  local function choice(text, key, values, names)
-    label(text)
-    local bx = right
-    for i = #values, 1, -1 do
-      local w = D.measure(names[i], 12.5, D.fFor(names[i], 'SemiBold')) + D.px(18)
-      if Win.pill(names[i], bx - w, y + rowH / 2 - D.px(12), bx, y + rowH / 2 + D.px(12), opts[key] == values[i] and 'light' or nil, 12.5) then setOption(key, values[i]) end
-      bx = bx - w - D.px(3)
-    end
-    y = y + rowH
-  end
-  local function level(text, key)
-    label(text, string.format('%d%%', math.floor(opts[key] * 100 + 0.5)))
-    local value = Win.slider(key, right - D.px(138), y + rowH / 2, right - D.px(6), opts[key])
-    if value then setOption(key, value) end
-    y = y + rowH
-  end
-
-  toggle(t.voice, 'voice')
-  if not opts.voice and (Voice.current or #Voice.queue > 0) and Voice.speaking then Voice.clear() end
-  toggle(t.chime, 'chime')
-  level(t.voiceVol, 'voiceVol')
-  level(t.radioVol, 'radioVol')
-  choice(t.mapMode, 'mode', { 'north', 'heading' }, { t.north, t.heading })
-  choice(t.units, 'units', { 'km', 'mi' }, { 'km', 'mi' })
-  toggle(t.cautions, 'cautions')
-  toggle(t.strip, 'strip')
-  toggle(t.streamer, 'streamer')
-
-  -- The voice: which pack speaks, or why nothing is spoken
-  local voice = Voice.suspect and t.voiceFailed or Voice.state == 'ready' and (tostring(Info.voice.name or Info.voice.pack) ..
-    (Info.voice.credit and Info.voice.credit ~= '' and ('  ' .. t.voiceCredit(Info.voice.credit)) or '')) or t.voiceNone
-  D.clip(voice, 12.5, x1 + D.px(14), y + rowH / 2 + D.px(4.5), x2 - D.px(10), (Voice.suspect or Voice.state ~= 'ready') and S.yellow or S.label, D.fFor(voice, 'Medium'))
-  y = y + rowH
-
-  local w1, w2 = Win.pillWidth(t.reset), Win.pillWidth(t.diagnostics)
-  if Win.pill(t.reset, x1 + D.px(14), y + D.px(6), x1 + D.px(14) + w1, y + D.px(32)) then
-    for _, key in ipairs(RESETTABLE) do setOption(key, OPTION_DEFAULTS[key]) end
-    Map.span = opts.span
-  end
-  if Win.pill(t.diagnostics, right - w2, y + D.px(6), right, y + D.px(32)) then Win.panel = 'diag' end
-  y = y + D.px(40)
-  Win.endList('settings', x1, y1, x2, y2, y - top)
-  return rows
-end
-
-Win.titleItems = { { 'settings', Icon.sliders }, { 'radio', Icon.radio }, { 'landmarks', Icon.flag } }
 Win.filters = { 'all', 'PA', 'ST', 'SP' }
-Win.panels = {
-  landmarks = { title = 'landmarks', draw = Win.drawLandmarks },
-  radio = { title = 'radio', draw = Win.drawRadio },
+Win.audioTabs = { tr().radio, tr().music }
+Win.pages = {
+  menu = { title = 'menu', draw = Win.drawMenu },
+  dest = { title = 'destination', draw = Win.drawLandmarks },
+  audio = { title = 'audio', draw = Win.drawAudio, tabs = true },
+  route = { title = 'route', draw = Win.drawRoutePage },
   settings = { title = 'settings', draw = Win.drawSettings },
   diag = { title = 'diagnostics', draw = Win.drawDiagnostics },
 }
@@ -3388,75 +4924,35 @@ function Win.layout()
   Win.x = math.floor(clamp(x, 0, math.max(0, W - Win.w)) + 0.5)
   Win.y = math.floor(clamp(y, 0, math.max(0, H - Win.h)) + 0.5)
   D.sc = scr * clamp(opts.w / S.winW, 0.82, 1.35)
-end
-
--- A button of the title strip, x2 its right end: returns clicked and its left end
-function Win.titleButton(icon, x2, y1, h, active)
-  local w = D.px(S.button)
-  local x1 = x2 - w
-  local over, clicked = Win.hit(x1, y1, x2, y1 + h)
-  if over then D.rect(x1, y1 + D.px(3), x2, y1 + h - D.px(3), rgbm(1, 1, 1, 0.10), D.px(3)) end
-  icon((x1 + x2) / 2, y1 + h / 2, D.px(5.5), active and S.text or S.soft)
-  if active then D.rect(x1 + D.px(5), y1 + h - D.px(3), x2 - D.px(5), y1 + h - D.px(1), S.blue, D.px(1)) end
-  return clicked, x1
+  Win.compact = Win.w / D.sc < 440
 end
 
 function Win.drawWindow()
   local t = tr()
   local x1, y1, x2, y2 = Win.x, Win.y, Win.x + Win.w, Win.y + Win.h
-  local titleH = D.px(S.titleH)
-  D.rect(x1, y1, x2, y2, S.panel, D.px(S.radius))
-  D.rect(x1, y1, x2, y1 + titleH, S.title, D.px(S.radius), CF.Top)
-
-  -- Title strip: buttons from the right; what is left of it moves the window
-  local bx = x2 - D.px(3)
-  local clicked
-  clicked, bx = Win.titleButton(Icon.close, bx, y1, titleH, false)
-  if clicked then Win.setOpen(false) end
-  for _, item in ipairs(Win.titleItems) do
-    local key = item[1]
-    clicked, bx = Win.titleButton(item[2], bx, y1, titleH, Win.panel == key or (key == 'settings' and Win.panel == 'diag'))
-    if clicked then Win.panel = Win.panel ~= key and key or nil end
-  end
-  if not Win.panel then
-    clicked, bx = Win.titleButton(Icon.plus, bx, y1, titleH, false)
-    if clicked then Map.zoom(1.5) end
-    clicked, bx = Win.titleButton(Icon.minus, bx, y1, titleH, false)
-    if clicked then Map.zoom(1 / 1.5) end
-    clicked, bx = Win.titleButton(Icon.mode, bx, y1, titleH, false)
-    if clicked then setOption('mode', opts.mode == 'heading' and 'north' or 'heading') end
-    clicked, bx = Win.titleButton(Icon.here, bx, y1, titleH, Map.follow)
-    if clicked then Map.recentre() end
-  end
-
-  local tx = x1 + D.px(12)
-  local panel = Win.panel and Win.panels[Win.panel]
-  local title = panel and t[panel.title] or t.title
-  if panel then
-    local over, back = Win.hit(x1, y1, x1 + D.px(30), y1 + titleH)
-    Icon.back(x1 + D.px(15), y1 + titleH / 2, D.px(5), over and S.text or S.soft)
-    if back then Win.panel = Win.panel == 'diag' and 'settings' or nil end
-    tx = x1 + D.px(30)
-  end
-  D.clip(title, S.sizeTitle, tx, y1 + titleH / 2 + D.px(5.4), bx - D.px(6), S.text, D.fFor(title, 'SemiBold'))
-  local titleEnd = bx
-
-  -- Body: the map, or a list over it
-  local by1 = y1 + titleH
-  if Win.panel and Win.panels[Win.panel] then
-    D.rect(x1, by1, x2, y2, S.panel, D.px(S.radius), CF.Bottom)
-    Win.panels[Win.panel].draw(x1, by1, x2, y2)
+  local g = D.px(S.grip)
+  Win.gripX, Win.gripY = x2 - g, y2 - g
+  D.rect(x1, y1, x2, y2, S.screen, D.px(5))
+  local top = y1 + D.px(S.frameH)
+  local page = Win.panel and Win.pages[Win.panel] or nil
+  if not page then Win.panel = nil end
+  if page then
+    local back = Win.panel == 'menu' and t.map or (Win.panel == 'diag' and Win.from == 'settings') and t.settings or t.menu
+    local tab = Win.drawHeader(x1, top, x2, t[page.title], back, page.tabs and Win.audioTabs or nil, Win.audioTab == 'music' and 2 or 1)
+    if tab then Win.audioTab = tab == 2 and 'music' or 'radio' end
+    page.draw(x1, top + D.px(S.headerH), x2, y2)
   else
-    local top, bottom = Win.drawMap(x1, by1, x2, y2)
-    Win.mapTop, Win.mapBottom = top, bottom
+    local barH = D.px(Win.compact and 24 or 26)
+    Win.mapTop, Win.mapBottom = Win.drawMap(x1, top, x2, y2 - barH)
+    Win.drawBar(x1, y2 - barH, x2, y2)
   end
-  D.frame(x1, y1, x2, y2, S.hair, D.px(S.radius))
+  Win.drawFrame(x1, y1, x2)
+  D.frame(x1, y1, x2, y2, S.hair, D.px(5))
 
   -- The grip to size the window by
-  local g = D.px(S.grip)
   for i = 1, 3 do
     local o = g * i / 4
-    D.line(x2 - o - D.px(2), y2 - D.px(3), x2 - D.px(3), y2 - o - D.px(2), rgbm(1, 1, 1, 0.35), math.max(1, D.px(1.2)))
+    D.line(x2 - o - D.px(2), y2 - D.px(3), x2 - D.px(3), y2 - o - D.px(2), S.gripDot, math.max(1, D.px(1.2)))
   end
 
   -- What is left of the click: the grip, the strip, the map
@@ -3464,16 +4960,16 @@ function Win.drawWindow()
   if m.clicked and not Win.drag and Win.inside(x1, y1, x2, y2) then
     if Win.inside(x2 - g, y2 - g, x2, y2) then
       Win.drag = 'size'
-    elseif Win.inside(x1, y1, titleEnd, y1 + titleH) then
+    elseif Win.inside(x1, y1, x2, top) then
       Win.drag = 'move'
       Win.grabX, Win.grabY = m.x - x1, m.y - y1
-    elseif not Win.panel and Win.inside(x1, Win.mapTop or by1, x2, Win.mapBottom or y2) then
+    elseif not page and Win.mapTop and Win.inside(x1, Win.mapTop, x2, Win.mapBottom) then
       Win.drag = 'map'
       Win.press = { x = m.x, y = m.y, at = now, moved = 0, lastX = m.x, lastY = m.y }
     end
     m.clicked = false
   end
-  if not Win.panel and m.wheel ~= 0 and Win.inside(x1, by1, x2, y2) then
+  if not page and m.wheel ~= 0 and Win.mapTop and Win.inside(x1, Win.mapTop, x2, Win.mapBottom) then
     Map.zoom(1.2 ^ clamp(m.wheel, -4, 4), m.x, m.y)
     m.wheel = 0
   end
@@ -3550,6 +5046,7 @@ function Win.draw()
     return
   end
   Win.hover, Win.drag = false, nil
+  Win.gripX, Win.gripY = math.huge, math.huge
   if not opts.strip then return end
   -- Closed: while guiding, the next manoeuvre in a strip where the window would be; what is said under it
   D.sc = Win.scr
@@ -3722,6 +5219,7 @@ local function step(dt)
   if togglePressed() then Win.setOpen(not Win.open) end
   Info.update()
   Map.readCar()
+  Theme.update()
   -- The map is asked for when the window is first opened: a player who never opens it never loads it
   if Win.opened then Graph.update() end
   Voice.update()
@@ -3732,7 +5230,11 @@ local function step(dt)
   end
   Voice.tick()
   Radio.tick(dt)
+  Music.tick()
   Tele.tick()
+  Clock.update()
+  Win.updateRoad()
+  Diag.folderTick()
 end
 
 function script.update(dt)
@@ -3752,6 +5254,7 @@ local function giveUp(err)
   pcall(Voice.clear)
   pcall(Chime.release)
   pcall(Radio.stop)
+  pcall(Music.release)
 end
 
 function script.drawUI()
@@ -3785,6 +5288,6 @@ if type(hook) == 'table' then
   hook.S, hook.cfg, hook.opts, hook.setOption, hook.Stations, hook.Net, hook.Info, hook.Graph, hook.Geo, hook.Map, hook.Roads, hook.Canvas = S, cfg, opts, setOption,
     Stations, Net, Info, Graph, Geo, Map, Roads, Canvas
   hook.Voice, hook.Radio, hook.Tele, hook.Route, hook.Guide, hook.Win, hook.Diag, hook.Menu, hook.clipsText = Voice, Radio, Tele, Route, Guide, Win, Diag, Menu, clipsText
-  hook.Chime = Chime
+  hook.Chime, hook.Theme, hook.Clock, hook.Music, hook.PAL, hook.Icon, hook.OPTION_DEFAULTS = Chime, Theme, Clock, Music, PAL, Icon, OPTION_DEFAULTS
   hook.state = function() return { now = now, broken = broken, supported = supported, helloTries = helloTries } end
 end
