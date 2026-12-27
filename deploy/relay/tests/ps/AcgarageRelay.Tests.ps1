@@ -179,19 +179,6 @@ Describe 'Get-RelayFirewallRuleSpec' {
     }
 }
 
-Describe 'Get-RelayExtraPort' {
-    It 'is the port after an HTTP port when there are more HTTP ports than game ports' {
-        @(Get-RelayExtraPort -GamePorts @(9600) -HttpPorts @(8081, 8082)) | Should -Be @(8082)
-        @(Get-RelayExtraPort -GamePorts @(9600, 9601) -HttpPorts @(8081, 8082, 8083, 8084)) | Should -Be @(8082, 8084)
-        @(Get-RelayExtraPort -GamePorts @(9600, 9601) -HttpPorts @(8091, 8081, 8092, 8082)) | Should -Be @(8082, 8092)
-    }
-    It 'is none for one HTTP port per server, or a port that does not follow another' {
-        @(Get-RelayExtraPort -GamePorts @(9600) -HttpPorts @(8081)).Count | Should -Be 0
-        @(Get-RelayExtraPort -GamePorts @(9600, 9601) -HttpPorts @(8081, 8082)).Count | Should -Be 0
-        @(Get-RelayExtraPort -GamePorts @(9600) -HttpPorts @(8081, 8090)).Count | Should -Be 0
-    }
-}
-
 Describe 'tunnel names' {
     It 'accepts <Name>' -ForEach @(@{ Name = 'acgarage' }, @{ Name = 'ac-relay_2' }, @{ Name = 'a.b+c=d' }) {
         Test-TunnelName -Name $Name | Should -BeTrue

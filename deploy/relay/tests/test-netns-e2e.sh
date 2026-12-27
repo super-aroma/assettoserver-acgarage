@@ -326,8 +326,11 @@ run_case() {  # run_case MODE TUNNEL
     expect_contains "$t status: TCP check" "$out" "[ OK ] TCP 10.96.0.2:9601 accepts connections"
     expect_contains "$t status: HTTP /INFO check" "$out" "[ OK ] GET http://10.96.0.2:8082/INFO -> name='fake AssettoServer'"
     expect_contains "$t status: /INFO ip check" "$out" "[ OK ] /INFO publishes ip=198.51.100.1 (this VPS)"
-    sed 's/^GAME_PORTS=.*/GAME_PORTS=9600/' "$conf" >"$conf.extra"
-    expect_contains "$t status: extra port" "$(nsx "$VPS" env ACGRELAY_CONF="$conf.extra" bash "$STATUS" 2>&1 || true)" "[ OK ] TCP 10.96.0.2:8082 accepts connections (extra port)"
+    # 8090: nothing listens there
+    sed 's/^HTTP_PORTS=.*/HTTP_PORTS=8081,8082,8090/' "$conf" >"$conf.extra"
+    expect_contains "$t status: extra port" "$(nsx "$VPS" env ACGRELAY_CONF="$conf.extra" bash "$STATUS" 2>&1 || true)" "[WARN] TCP 10.96.0.2:8090 does not answer (extra port)"
+    sed 's/^HTTP_PORTS=.*/HTTP_PORTS=8081,8090/' "$conf" >"$conf.extra"
+    expect_contains "$t status: a server is missing" "$(nsx "$VPS" env ACGRELAY_CONF="$conf.extra" bash "$STATUS" 2>&1 || true)" "[FAIL] GET http://10.96.0.2:8090/INFO failed"
     expect_contains "$t status: jump position check" "$out" "[ OK ] nat/PREROUTING jumps to ACGRELAY-PREROUTING first"
     expect_contains "$t status: counters listed" "$out" "dpt:9601 to:10.96.0.2"
     if [[ $tunnel == wireguard ]]; then
