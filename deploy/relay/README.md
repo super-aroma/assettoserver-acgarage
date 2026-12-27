@@ -49,17 +49,18 @@ ssh -i <SSH鍵> ubuntu@<VPSのIP> "shred -u ~/acgarage-relay/home-peer.conf"
 cd <キットの場所>\deploy\relay\windows
 Get-ChildItem . | Unblock-File
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
-Disable-NetAdapterBinding -Name '*' -ComponentID ms_tcpip6
 .\Install-RelayClient.ps1 -ConfigPath $env:USERPROFILE\Downloads\home-peer.conf -RemoveSourceConfig
 ```
 
-以後、この PC の通信はすべて VPS を通ります。VPS が止まると、この PC はネットにつながりません。
+以後、この PC の IPv4 の通信はすべて VPS を通ります。VPS が止まると、この PC はネットにつながりません。
 
 ## 5. サーバーを起動する
 
 `server_cfg.ini`:
 
 ```ini
+[SERVER]
+REGISTER_TO_LOBBY=1
 TCP_PORT=9600
 UDP_PORT=9600
 HTTP_PORT=8081
@@ -113,7 +114,6 @@ sudo bash vps/setup-relay.sh --game-ports 9600,9601 --http-ports 8081,8082
 ```powershell
 .\Register-ServerTask.ps1 -Unregister -TaskName AssettoServer   # 自動起動を登録した場合
 .\Install-RelayClient.ps1 -Uninstall
-Enable-NetAdapterBinding -Name '*' -ComponentID ms_tcpip6
 ```
 
 VPS:
