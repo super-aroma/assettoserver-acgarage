@@ -2,18 +2,11 @@
 
 English | [Русский](README.ru.md) (DaDoro's fork only)
 
-The AssettoServer of the ACGarage Shutoko servers. It is [DaDoro's Living AI Traffic fork](https://github.com/DaDoro/AssettoServer) (commit `db9b8be`, 2026-10-22) of [AssettoServer](https://github.com/compujuckel/AssettoServer) 0.0.54 with the changes below. DaDoro's AI traffic is kept as it is; the sections marked (ACGarage) describe the additions.
+A modified version of [DaDoro's Living AI Traffic fork](https://github.com/DaDoro/AssettoServer) (commit `db9b8be`, 2026-10-22) of [AssettoServer](https://github.com/compujuckel/AssettoServer) 0.0.54.
 
-## Changes by ACGarage
+Modified by ACGarage since 2026-11-30. Every change is in the git history after `db9b8be`. Questions about these changes go to the issues of this repository, not to DaDoro or the AssettoServer team.
 
-Modified by ACGarage since 2026-11-30. Every change is in the git history after `db9b8be`; in short:
-
-- **AI cars yield to players** ([details](#yielding-to-players-acgarage)): an AI car in the passing lane with a player close behind speeds up gradually and moves over one lane, indicating first.
-- **AiTraceReport** (`utils/AiTraceReport.exe`): a summary of an `--ai-trace` recording for checking the yielding.
-- **Public server without port forwarding** ([details](#public-server-without-port-forwarding-acgarage)): a VPS + WireGuard relay kit in `deploy/relay/`, with setup scripts and tests.
-- **CI**: tests on every pull request, a Windows build of every push to `main`, and releases from `v*` tags that AC Garage can download (first: `v0.0.54-acg.1`, 2026-12-01).
-
-Questions about these changes go to the issues of this repository, not to DaDoro or the AssettoServer team.
+Relay kit: [deploy/relay](deploy/relay/README.md) (Japanese)
 
 ## Living AI Traffic (DaDoro's fork)
 
@@ -71,31 +64,6 @@ Command line options:
 | `--ai-trace <dir>` | record the whole AI traffic to a JSONL file for analysis |
 
 Admin commands for testing traffic: `/where` (your position and the nearest AI spline point), `/tp <x> <z> [km/h]`, `/tppt <point> [km/h]`, `/tpramp [n] [km/h]` (list of on-ramps or teleport ahead of one), `/tpzone <segment> [km/h]`.
-
-## Yielding to players (ACGarage)
-
-Added on top of the fork: an AI car in the passing lane with a player close behind speeds up gradually and moves over one lane once there is a safe gap, indicating first. As in Japan, only the passing lane yields: the lane with no lane on its fast side (an on-ramp lane merging into it doesn't count). Cars in the middle lane of three, in the slow lane and slow drivers don't react. On by default, options are in `AiParams.YieldToPlayers` of `extra_cfg.yml`:
-
-```yaml
-AiParams:
-  YieldToPlayers:
-    Enabled: true
-    PassingLaneOnly: true    # false: cars in any lane with a slower lane beside them yield
-    TimeGapSeconds: 1.5      # a player closer than this (s at its speed) presses the car
-    MinSecondsBehind: 1      # for this long before the car reacts
-    BoostKph: 40             # speeds up by at most this much while pressed
-    BoostKphPerSecond: 2     # step by step
-    MaxSpeedKph: 140         # and not above this
-    IncentiveMs2: 1          # extra lane change advantage towards the slow lane
-```
-
-It is part of the lane change logic, so it is off whenever `LaneChanges` is off. With `--ai-trace` the events are `yield_start` and `yield_end`.
-
-To check it on a test server, record a trace with `--ai-trace <dir>` and summarise it with `utils/AiTraceReport.exe <dir>` (the newest trace in the folder, or a single file; it also works while the server is running). The report shows how often AI cars yielded and how quickly they moved over, lane changes back towards the passing lane soon after moving over (`--window`, 20 s), lane changes that make a player behind brake harder than 1.5 m/s², and AI cars still above their normal speed after yielding. Every listed case has its spline point (`pt`), which an admin can visit with `/tppt <pt>`.
-
-## Public server without port forwarding (ACGarage)
-
-`deploy/relay/` makes a server on a home PC public without opening any port on the home router: a small VPS (for example Oracle Cloud Always Free) forwards the game and HTTP ports to the PC over WireGuard, and the lobby registration leaves through the VPS too, so players and the lobby only see the VPS address. It has a setup script for an Ubuntu VPS, PowerShell scripts for the Windows PC (tunnel service, firewall, optional auto start with a daily restart) and automated tests. The guide is in Japanese: [deploy/relay/README.md](deploy/relay/README.md).
 
 ## Limitations
 

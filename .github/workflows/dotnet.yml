@@ -55,7 +55,9 @@ jobs:
         target_commitish: ${{ inputs.ref || github.sha }}
         prerelease: ${{ contains(inputs.tag || github.ref_name, '-pre') }}
         make_latest: ${{ contains(inputs.tag || github.ref_name, '-pre') && 'false' || 'true' }}
-        generate_release_notes: true
+        # The same short text for every release, no list of changes
+        body: |
+          Modified version of [AssettoServer](https://github.com/compujuckel/AssettoServer) by ACGarage, under the AGPL-3.0. Source code: this tag.
         files: |
           out-linux-x64/assetto-server-linux-x64.tar.gz
           out-linux-arm64/assetto-server-linux-arm64.tar.gz
