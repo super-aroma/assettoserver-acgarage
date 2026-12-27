@@ -122,7 +122,7 @@ validate_settings() {
     local ng nh
     ng=$(tr ',' '\n' <<<"$GAME_PORTS" | wc -l)
     nh=$(tr ',' '\n' <<<"$HTTP_PORTS" | wc -l)
-    (( ng == nh )) || warn "$ng game port(s) but $nh HTTP port(s); every AssettoServer instance needs one of each"
+    (( ng <= nh )) || warn "$ng game port(s) but $nh HTTP port(s); every AssettoServer instance needs one of each"
 }
 
 # ------------------------------------------------------------- file helpers

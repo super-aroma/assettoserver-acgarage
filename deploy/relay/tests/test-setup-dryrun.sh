@@ -222,6 +222,11 @@ if (( RC != 0 )); then pass "[invalid] --root without --dry-run"; else fail "[in
 if [[ ! -e $TMP/bad/etc/wireguard/wg0.conf ]]; then pass "[invalid] nothing written for invalid input"; else fail "[invalid] files written for invalid input"; fi
 expect_contains "[invalid] good port list with spaces is accepted" "$(setup "$TMP/sp" --game-ports '9600, 9601' --http-ports '8081, 8082' --endpoint 198.51.100.10; echo "$RC $(grep ^GAME_PORTS "$TMP/sp/etc/acgarage-relay/relay.conf")")" "0 GAME_PORTS=9600,9601"
 
+setup "$TMP/extra" --http-ports 8081,8082 --endpoint 198.51.100.10
+if (( RC == 0 )) && [[ $OUT != *"needs one of each"* ]]; then pass "[ports] an extra HTTP port: no warning"; else fail "[ports] an extra HTTP port: no warning"; fi
+setup "$TMP/few" --game-ports 9600,9601 --endpoint 198.51.100.10
+expect_contains "[ports] fewer HTTP ports than game ports" "$OUT" "needs one of each"
+
 echo "# 13. a foreign wg0.conf is never overwritten"
 R13=$TMP/r13
 mkdir -p "$R13/etc/wireguard"

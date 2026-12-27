@@ -170,15 +170,18 @@ foreach ($p in $game) {
     if ($udp.Count -gt 0) { Write-Ok ("UDP {0} is open" -f $p) }
     else { Write-Fail ("nothing listens on UDP {0}: is UDP_PORT={0}?" -f $p) }
 }
+$servers = 0
+$noInfo = @()
 foreach ($p in $http) {
     $tcp = @(Get-NetTCPConnection -State Listen -LocalPort $p -ErrorAction SilentlyContinue)
     if ($tcp.Count -eq 0) {
-        Write-Fail ("nothing listens on TCP {0}: is AssettoServer running with HTTP_PORT={0}?" -f $p)
+        $noInfo += @{ Port = $p; Listening = $false; Problem = "nothing listens on TCP {0}: is AssettoServer running with HTTP_PORT={0}?" -f $p }
         continue
     }
     try {
         $r = Invoke-RestMethod -Uri ("http://127.0.0.1:{0}/INFO" -f $p) -TimeoutSec 5 -UseBasicParsing
         Write-Ok ("http://127.0.0.1:{0}/INFO: '{1}', {2}/{3} players, tcp {4}, udp {5}" -f $p, $r.name, $r.clients, $r.maxclients, $r.tport, $r.port)
+        $servers++
         if ($r.tport -ne $r.port) { Write-Warn ("TCP_PORT {0} and UDP_PORT {1} differ; the relay forwards both protocols on the same number" -f $r.tport, $r.port) }
         if (-not ($game -contains [int]$r.port)) { Write-Fail ("this server uses game port {0}, which the relay does not forward" -f $r.port) }
         if ([string]::IsNullOrEmpty($r.ip)) {
@@ -189,8 +192,14 @@ foreach ($p in $http) {
             Write-Fail ("/INFO publishes ip={0}, not the VPS: your home IP may be public. Restart AssettoServer while the tunnel is up." -f (Get-MaskedIPv4 $r.ip))
         }
     } catch {
-        Write-Fail ("GET http://127.0.0.1:{0}/INFO failed: {1}" -f $p, $_.Exception.Message)
+        $noInfo += @{ Port = $p; Listening = $true; Problem = "GET http://127.0.0.1:{0}/INFO failed: {1}" -f $p, $_.Exception.Message }
     }
+}
+# One HTTP port per game port has to answer /INFO; only then the others are extra ports
+foreach ($n in $noInfo) {
+    if ($servers -lt @($game).Count) { Write-Fail $n.Problem }
+    elseif ($n.Listening) { Write-Ok ("TCP {0} is listening (extra port)" -f $n.Port) }
+    else { Write-Warn ("nothing listens on TCP {0} (extra port)" -f $n.Port) }
 }
 
 # ---------------------------------------------------------------- firewall

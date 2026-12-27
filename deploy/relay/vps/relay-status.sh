@@ -146,12 +146,15 @@ for p in ${GAME_PORTS//,/ }; do
         bad "TCP $HOME_IP:$p does not answer (server not running, wrong TCP_PORT, or Windows Firewall)"
     fi
 done
+servers=0
+no_info=()
 for p in ${HTTP_PORTS//,/ }; do
     url="http://$HOME_IP:$p/INFO"
     if body=$(curl -fsS -m 6 "$url" 2>/dev/null); then
         name=$(json_str name <<<"$body")
         clients=$(grep -oE '"clients": *[0-9]+' <<<"$body" | head -n1 | grep -oE '[0-9]+$')
         info_ip=$(json_str ip <<<"$body")
+        servers=$((servers + 1))
         ok "GET $url -> name='${name:-?}' clients=${clients:-?}"
         if [[ -n $ENDPOINT && $ENDPOINT =~ ^[0-9.]+$ ]]; then
             if [[ $info_ip == "$ENDPOINT" ]]; then
@@ -163,7 +166,17 @@ for p in ${HTTP_PORTS//,/ }; do
             fi
         fi
     else
-        bad "GET $url failed (server not running, wrong HTTP_PORT, or Windows Firewall)"
+        no_info+=("$p")
+    fi
+done
+# One HTTP port per game port has to answer /INFO; only then the others are extra ports
+for p in "${no_info[@]}"; do
+    if (( servers < $(tr ',' '\n' <<<"$GAME_PORTS" | wc -l) )); then
+        bad "GET http://$HOME_IP:$p/INFO failed (server not running, wrong HTTP_PORT, or Windows Firewall)"
+    elif timeout 4 bash -c "exec 3<>/dev/tcp/$HOME_IP/$p" 2>/dev/null; then
+        ok "TCP $HOME_IP:$p accepts connections (extra port)"
+    else
+        warn "TCP $HOME_IP:$p does not answer (extra port)"
     fi
 done
 
