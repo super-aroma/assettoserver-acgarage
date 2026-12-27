@@ -228,6 +228,26 @@ function Get-TunnelServiceName {
     return ('WireGuardTunnel$' + $TunnelName)
 }
 
+function Get-RelayExtraPort {
+    <#
+    .SYNOPSIS
+    HTTP ports beyond one per game port that follow another HTTP port and have no /INFO
+    (9600 with 8081, 8082 -> 8082). Callers wrap the call in @().
+    #>
+    [CmdletBinding()]
+    [OutputType([int])]
+    param(
+        [Parameter(Mandatory = $true)][int[]]$GamePorts,
+        [Parameter(Mandatory = $true)][int[]]$HttpPorts
+    )
+    if ($HttpPorts.Count -le $GamePorts.Count) { return }
+    $extra = @()
+    foreach ($p in ($HttpPorts | Sort-Object)) {
+        if ($HttpPorts -contains ($p - 1) -and $extra -notcontains ($p - 1)) { $extra += $p }
+    }
+    foreach ($p in $extra) { Write-Output $p }
+}
+
 function Get-RelayFirewallRuleSpec {
     <#
     .SYNOPSIS
@@ -421,6 +441,6 @@ function Get-MaskedIPv4 {
 Export-ModuleMember -Function @(
     'Get-RelayFirewallGroup', 'ConvertTo-PortList', 'ConvertFrom-WireGuardConfig', 'Split-AllowedIpList',
     'Get-RelayMode', 'Get-RelayClientInfo', 'Test-RelayClientConfig', 'Test-TunnelName',
-    'Get-TunnelServiceName', 'Get-RelayFirewallRuleSpec', 'ConvertTo-TimeOfDay', 'Get-NextDailyRun',
+    'Get-TunnelServiceName', 'Get-RelayExtraPort', 'Get-RelayFirewallRuleSpec', 'ConvertTo-TimeOfDay', 'Get-NextDailyRun',
     'Get-ServerTaskConfig', 'Get-RunnerArgumentString', 'ConvertTo-ConfigWithPortNote', 'Invoke-NativeCommand', 'Get-MaskedIPv4'
 )

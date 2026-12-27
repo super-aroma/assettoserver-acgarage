@@ -170,8 +170,14 @@ foreach ($p in $game) {
     if ($udp.Count -gt 0) { Write-Ok ("UDP {0} is open" -f $p) }
     else { Write-Fail ("nothing listens on UDP {0}: is UDP_PORT={0}?" -f $p) }
 }
+$extra = @(Get-RelayExtraPort -GamePorts $game -HttpPorts $http)
 foreach ($p in $http) {
     $tcp = @(Get-NetTCPConnection -State Listen -LocalPort $p -ErrorAction SilentlyContinue)
+    if ($extra -contains $p) {
+        if ($tcp.Count -gt 0) { Write-Ok ("TCP {0} is listening (extra port)" -f $p) }
+        else { Write-Warn ("nothing listens on TCP {0} (extra port)" -f $p) }
+        continue
+    }
     if ($tcp.Count -eq 0) {
         Write-Fail ("nothing listens on TCP {0}: is AssettoServer running with HTTP_PORT={0}?" -f $p)
         continue

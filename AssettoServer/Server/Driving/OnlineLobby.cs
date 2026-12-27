@@ -16,8 +16,8 @@ namespace AssettoServer.Server.Driving;
 /// <summary>
 /// ACGarage Online (Driving.Online.Public): lists this server in the server browser of the AC Garage app with a
 /// heartbeat a minute to {Driving.Ranking.Url}/v1/lobby/heartbeat, signed like a report by official servers. The
-/// ranking server takes the address from the connection, never from the body, and drops a server after 3 minutes
-/// without a heartbeat.
+/// ranking server takes the address from the connection, never from the body (so over IPv4: Ipv4HttpClient), and drops
+/// a server after 3 minutes without a heartbeat.
 /// </summary>
 public sealed class OnlineLobby : BackgroundService
 {
@@ -32,7 +32,7 @@ public sealed class OnlineLobby : BackgroundService
     private readonly EntryCarManager _entryCarManager;
     private readonly DrivingParams _params;
     private readonly OfficialRefusals _refusals;
-    private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(10) };
+    private readonly HttpClient _http = Ipv4HttpClient.Create(TimeSpan.FromSeconds(10));
     // Statuses already logged: a refused heartbeat is logged once, not every minute
     private readonly HashSet<int> _warned = new();
     private readonly DistinctProblems _problems = new();

@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net;
+using System.Net.Sockets;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -297,6 +298,32 @@ public class OnlineTests
         Assert.That((heartbeat.Name, heartbeat.Kind, heartbeat.Clients, heartbeat.MaxClients), Is.EqualTo(("Night run", "timeattack", 1, 1)),
             "the ranking server needs 1 slot at least and no more players than slots");
         Assert.That(OnlineLobby.Heartbeat(new ServerConfiguration { Track = "ks_nordschleife" }, new OnlineParams(), 0, 1, [], "v").Track, Is.EqualTo("ks_nordschleife"));
+    }
+
+    [Test]
+    public async Task HeartbeatClient_ConnectsOverIpv4Only()
+    {
+        using var client = Ipv4HttpClient.Create(TimeSpan.FromSeconds(10));
+        using var v4 = new TcpListener(IPAddress.Loopback, 0);
+        v4.Start();
+        var accepted = Task.Run(async () =>
+        {
+            using var peer = await v4.AcceptTcpClientAsync();
+            var stream = peer.GetStream();
+            _ = await stream.ReadAsync(new byte[4096]);
+            await stream.WriteAsync("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"u8.ToArray());
+            return ((IPEndPoint)peer.Client.RemoteEndPoint!).AddressFamily;
+        });
+        Assert.That(await client.GetStringAsync($"http://localhost:{((IPEndPoint)v4.LocalEndpoint).Port}/"), Is.EqualTo("ok"));
+        Assert.That(await accepted, Is.EqualTo(AddressFamily.InterNetwork));
+
+        if (!Socket.OSSupportsIPv6) return;
+        using var v6 = new TcpListener(IPAddress.IPv6Loopback, 0);
+        v6.Start();
+        int port = ((IPEndPoint)v6.LocalEndpoint).Port;
+        Assert.ThrowsAsync<HttpRequestException>(() => client.GetStringAsync($"http://localhost:{port}/"));
+        Assert.ThrowsAsync<HttpRequestException>(() => client.GetStringAsync($"http://[::1]:{port}/"));
+        Assert.That(v6.Pending(), Is.False, "nothing came in over IPv6");
     }
 
     [Test]

@@ -234,7 +234,9 @@ if ($info.Mode -eq 'full') {
 }
 Write-Host ''
 Write-Host 'Next:'
-Write-Host ('  1. server_cfg.ini: REGISTER_TO_LOBBY=1, TCP_PORT=UDP_PORT={0}, HTTP_PORT={1} (per server)' -f ($game -join '/'), ($http -join '/'))
+$extra = @(Get-RelayExtraPort -GamePorts $game -HttpPorts $http)
+$serverHttp = @($http | Where-Object { $extra -notcontains $_ })
+Write-Host ('  1. server_cfg.ini: REGISTER_TO_LOBBY=1, TCP_PORT=UDP_PORT={0}, HTTP_PORT={1} (per server)' -f ($game -join '/'), ($serverHttp -join '/'))
 Write-Host '  2. (re)start AssettoServer AFTER the tunnel is up, e.g. with .\Register-ServerTask.ps1'
 Write-Host '  3. check everything: .\Test-Relay.ps1'
 if (-not $RemoveSourceConfig -and -not $reinstallFromStored) {
