@@ -499,6 +499,16 @@ public class AccParams
         { 4, [0.0f, 0.7f, 0.9f, 1.0f] },
         { 5, [0.0f, 0.6f, 0.8f, 0.9f, 1.0f] }
     };
+    [YamlMember(Description = "Use LaneSpeedGradient with TwoWayTraffic too, counting only the lanes of the car's own direction. false = with TwoWayTraffic every lane with a lane on its left gets the full offset")]
+    public bool LaneSpeedGradientTwoWay { get; set; } = false;
+    [YamlMember(Description = "A car that changes lanes takes on the speed of its new lane: it speeds up to overtake and slows down again after moving back. false = the desired speed stays the one of the lane it spawned in")]
+    public bool SpeedFollowsLane { get; set; } = false;
+    [YamlMember(Description = "Car models with a lower speed limit, e.g. lorries and buses. Every part of a model name counts: 'truck' matches 'my_truck_red'")]
+    public List<string> HeavyModels { get; set; } = [];
+    [YamlMember(Description = "Desired speed of HeavyModels is at most this (km/h) in the slowest lane")]
+    public float HeavyMaxSpeedKph { get; set; } = 90;
+    [YamlMember(Description = "Desired speed of HeavyModels is at most this (km/h) in the fastest lane, lanes in between by LaneSpeedFractions")]
+    public float HeavyMaxPassingSpeedKph { get; set; } = 105;
     [YamlMember(Description = "Look ahead for cars and corners at least this far (m)")]
     public float MinLookaheadMeters { get; set; } = 100.0f;
     [YamlMember(Description = "Look ahead for cars and corners this many seconds at current speed, if longer than MinLookaheadMeters")]

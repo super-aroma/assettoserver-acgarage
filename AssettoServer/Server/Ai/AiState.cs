@@ -412,6 +412,8 @@ public class AiState
         {
             InitialMaxSpeed *= 1 - RandomRange(aiParams.Acc.SlowDriverMinSlowdown, aiParams.Acc.SlowDriverMaxSlowdown);
         }
+        _laneFreeSpeed = InitialMaxSpeed - fastLaneOffset;
+        InitialMaxSpeed = CapHeavySpeed(InitialMaxSpeed, CurrentSplinePointId);
         CurrentSpeed = InitialMaxSpeed;
         TargetSpeed = InitialMaxSpeed;
         MaxSpeed = InitialMaxSpeed;
@@ -420,7 +422,7 @@ public class AiState
     private float LaneSpeedOffset(int pointId)
     {
         var aiParams = _configuration.Extra.AiParams;
-        if (AccEnabled && aiParams.Acc.LaneSpeedGradient && !aiParams.TwoWayTraffic)
+        if (AccEnabled && aiParams.Acc.LaneSpeedGradient && (!aiParams.TwoWayTraffic || aiParams.Acc.LaneSpeedGradientTwoWay))
             return aiParams.RightLaneOffsetMs * GetLaneSpeedFraction(pointId);
 
         return _spline.Points[pointId].LeftId >= 0 ? aiParams.RightLaneOffsetMs : 0;
@@ -433,10 +435,38 @@ public class AiState
         int index = lanes.IndexOf(pointId);
         if (lanes.Length <= 1 || index < 0) return 0;
 
-        if (_configuration.Extra.AiParams.Acc.LaneSpeedFractions.TryGetValue(lanes.Length, out var fractions) && fractions.Count == lanes.Length)
-            return fractions[index];
+        int count = lanes.Length;
+        if (_configuration.Extra.AiParams.TwoWayTraffic)
+        {
+            var forward = _spline.Operations.GetForwardVector(pointId);
+            int own = index;
+            count = 0;
+            for (int i = 0; i < lanes.Length; i++)
+            {
+                if (i != own && Vector3.Dot(_spline.Operations.GetForwardVector(lanes[i]), forward) <= 0) continue;
+                if (i == own) index = count;
+                count++;
+            }
+        }
 
-        return (float)index / (lanes.Length - 1);
+        return AiLaneSpeed.Fraction(index, count, _configuration.Extra.AiParams.Acc.LaneSpeedFractions);
+    }
+
+    // Desired speed without the offset of the lane the car is in
+    private float _laneFreeSpeed;
+
+    /// <summary>The desired speed moves with the car to its new lane (Acc.SpeedFollowsLane)</summary>
+    private void UpdateLaneSpeed(int pointId)
+    {
+        if (!AccEnabled || !_configuration.Extra.AiParams.Acc.SpeedFollowsLane) return;
+        InitialMaxSpeed = CapHeavySpeed(MathF.Max(1, _laneFreeSpeed + LaneSpeedOffset(pointId)), pointId);
+    }
+
+    private float CapHeavySpeed(float speed, int pointId)
+    {
+        var acc = _configuration.Extra.AiParams.Acc;
+        if (!AccEnabled || !AiLaneSpeed.IsHeavy(EntryCar.Model, acc.HeavyModels)) return speed;
+        return AiLaneSpeed.CapHeavy(speed, GetLaneSpeedFraction(pointId), acc.HeavyMaxSpeedKph / 3.6f, acc.HeavyMaxPassingSpeedKph / 3.6f);
     }
 
     private static float RandomRange(float min, float max) => min + Random.Shared.NextSingle() * (max - min);
@@ -3178,6 +3208,7 @@ public class AiState
         }
 
         CurrentSplinePointId = pointId;
+        UpdateLaneSpeed(pointId);
         _currentVecLength = length;
         _currentVecProgress = Math.Clamp(progress, 0, length);
         CalculateTangents();
