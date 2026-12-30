@@ -1,3 +1,4 @@
+using AssettoServer.Server.Ai.Configuration;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -124,9 +125,12 @@ public partial class ACExtraConfiguration : ObservableObject
         serializer.Serialize(stream, this);
     }
         
-    public static ACExtraConfiguration FromFile(string path)
+    /// <param name="trackAiParams">Traffic settings of the track (TrackAiDefaults), used where the file sets none</param>
+    public static ACExtraConfiguration FromFile(string path, string? trackAiParams = null)
     {
-        using var stream = File.OpenText(path);
+        using TextReader stream = trackAiParams == null
+            ? File.OpenText(path)
+            : new StringReader(TrackAiDefaults.Merge(File.ReadAllText(path), trackAiParams));
 
         var deserializer = new DeserializerBuilder()
             .IgnoreUnmatchedProperties()
