@@ -320,6 +320,17 @@ public partial class AiParams : ObservableObject
     public int AiBehaviorUpdateIntervalHz { get; set; } = 2;
     [YamlMember(Description = "Enable AI car headlights during the day. Set to false to switch headlights by sun altitude, each car with its own twilight threshold (fork default: false, as in 0.0.55; 0.0.54: always on). --ai-vanilla turns it on")]
     public bool EnableDaytimeLights { get; set; } = false;
+    [YamlMember(Description = "Position of the track in degrees, for the headlights of AI cars. Only used when the track has no entry in cfg/data_track_params.ini; without either the headlights are always on")]
+    public double? TrackLatitude { get; set; }
+    public double? TrackLongitude { get; set; }
+    [YamlMember(Description = "Tunnels, usually given by the track (#ai: lines of ai/config.yml): AI cars switch their headlights on inside them during the day. One list per tunnel, its axis as x, y, z, x, y, z, ...")]
+    public List<List<float>>? Tunnels { get; set; }
+    [YamlMember(Description = "Half width of the tunnels, measured from the axis (m)")]
+    public float TunnelHalfWidthMeters { get; set; } = 9;
+    [YamlMember(Description = "Headlights go on up to this many seconds after driving into a tunnel, different for every car")]
+    public float TunnelLightsOnMaxSeconds { get; set; } = 0.8f;
+    [YamlMember(Description = "Headlights go off at the latest this many seconds after driving out of a tunnel, different for every car")]
+    public float TunnelLightsOffMaxSeconds { get; set; } = 3;
     [YamlMember(Description = "AI cars inside these areas will ignore all player obstacles")]
     public List<Sphere>? IgnorePlayerObstacleSpheres { get; set; }
     [YamlMember(Description = "Override some settings for newly spawned cars based on the number of lanes")]
@@ -503,6 +514,10 @@ public class AccParams
     public bool LaneSpeedGradientTwoWay { get; set; } = false;
     [YamlMember(Description = "A car that changes lanes takes on the speed of its new lane: it speeds up to overtake and slows down again after moving back. false = the desired speed stays the one of the lane it spawned in")]
     public bool SpeedFollowsLane { get; set; } = false;
+    [YamlMember(Description = "SpeedFollowsLane: how fast the desired speed moves to the one of the new lane (m/s^2). Lower = gentler. 0 = at once")]
+    public float LaneSpeedChangeMs2 { get; set; } = 0.8f;
+    [YamlMember(Description = "Accelerating builds up at most this fast (m/s^3), braking is never delayed. 0 = off")]
+    public float MaxAccelerationJerkMs3 { get; set; } = 0;
     [YamlMember(Description = "Car models with a lower speed limit, e.g. lorries and buses. Every part of a model name counts: 'truck' matches 'my_truck_red'")]
     public List<string> HeavyModels { get; set; } = [];
     [YamlMember(Description = "Desired speed of HeavyModels is at most this (km/h) in the slowest lane")]

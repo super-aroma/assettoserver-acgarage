@@ -88,9 +88,12 @@ public class WeatherManager : CriticalBackgroundService
 
     private void UpdateSunPosition()
     {
-        if (TrackParams != null)
+        // A track without an entry in data_track_params.ini can bring its position itself (ai/config.yml)
+        double? latitude = TrackParams?.Latitude ?? _configuration.Extra.AiParams.TrackLatitude;
+        double? longitude = TrackParams?.Longitude ?? _configuration.Extra.AiParams.TrackLongitude;
+        if (latitude != null && longitude != null)
         {
-            CurrentSunPosition = SunCalc.GetSunPosition(CurrentDateTime.ToDateTimeUtc(), TrackParams.Latitude, TrackParams.Longitude);
+            CurrentSunPosition = SunCalc.GetSunPosition(CurrentDateTime.ToDateTimeUtc(), latitude.Value, longitude.Value);
         }
     }
 

@@ -39,4 +39,22 @@ public class AiLaneSpeedTests
         Assert.That(AiLaneSpeed.CapHeavy(35, 1, 25, 29), Is.EqualTo(29));
         Assert.That(AiLaneSpeed.CapHeavy(20, 1, 25, 29), Is.EqualTo(20));
     }
+
+    [Test]
+    public void SpeedMovesGentlyToTheNewLane()
+    {
+        Assert.That(AiLaneSpeed.Approach(0, 8, 0.8f, 0.5f), Is.EqualTo(0.4f).Within(1e-5));
+        Assert.That(AiLaneSpeed.Approach(8, 0, 0.8f, 0.5f), Is.EqualTo(7.6f).Within(1e-5));
+        Assert.That(AiLaneSpeed.Approach(7.9f, 8, 0.8f, 0.5f), Is.EqualTo(8));
+        Assert.That(AiLaneSpeed.Approach(0, 8, 0, 0.5f), Is.EqualTo(8));
+    }
+
+    [Test]
+    public void AccelerationBuildsUpButBrakingIsNeverDelayed()
+    {
+        Assert.That(AiLaneSpeed.LimitJerk(2, 0.2f, 1, 0.1f), Is.EqualTo(0.3f).Within(1e-5));
+        Assert.That(AiLaneSpeed.LimitJerk(2, -4, 1, 0.1f), Is.EqualTo(0.1f).Within(1e-5));
+        Assert.That(AiLaneSpeed.LimitJerk(-5, 1, 1, 0.1f), Is.EqualTo(-5));
+        Assert.That(AiLaneSpeed.LimitJerk(2, 0, 0, 0.1f), Is.EqualTo(2));
+    }
 }

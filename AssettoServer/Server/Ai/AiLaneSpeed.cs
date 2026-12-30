@@ -14,6 +14,18 @@ public static class AiLaneSpeed
         return (float)index / (count - 1);
     }
 
+    /// <summary>Moves a value to its target at most <paramref name="rate"/> per second; at once with a rate of 0</summary>
+    public static float Approach(float value, float target, float rate, float seconds)
+    {
+        if (rate <= 0) return target;
+        float step = rate * seconds;
+        return value < target ? MathF.Min(target, value + step) : MathF.Max(target, value - step);
+    }
+
+    /// <summary>Accelerating builds up gradually. Less acceleration and braking apply at once.</summary>
+    public static float LimitJerk(float acceleration, float lastAcceleration, float maxJerk, float seconds) =>
+        maxJerk <= 0 ? acceleration : MathF.Min(acceleration, MathF.Max(lastAcceleration, 0) + maxJerk * seconds);
+
     public static bool IsHeavy(string model, IReadOnlyList<string> heavyModels)
     {
         foreach (var part in heavyModels)
