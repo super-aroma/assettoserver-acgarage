@@ -260,8 +260,9 @@ public class AiState
         Color.FromArgb(18, 46, 43)
     ];
 
-    public AiState(EntryCar entryCar, SessionManager sessionManager, WeatherManager weatherManager, ACServerConfiguration configuration, EntryCarManager entryCarManager, AiSpline spline, AiTrace trace, AiPlayerLanes playerLanes, AiMerges merges, PoliceService policeService, ClosureService closures)
+    public AiState(EntryCar entryCar, SessionManager sessionManager, WeatherManager weatherManager, ACServerConfiguration configuration, EntryCarManager entryCarManager, AiSpline spline, AiTrace trace, AiPlayerLanes playerLanes, AiMerges merges, PoliceService policeService, ClosureService closures, AiTunnels? tunnels = null)
     {
+        _tunnels = tunnels;
         _policeService = policeService;
         _closures = closures;
         EntryCar = entryCar;
@@ -412,6 +413,11 @@ public class AiState
         {
             InitialMaxSpeed *= 1 - RandomRange(aiParams.Acc.SlowDriverMinSlowdown, aiParams.Acc.SlowDriverMaxSlowdown);
         }
+        _laneFreeSpeed = InitialMaxSpeed - fastLaneOffset;
+        _laneOffset = fastLaneOffset;
+        _lastAccAcceleration = 0;
+        _lastAccUpdate = 0;
+        InitialMaxSpeed = CapHeavySpeed(InitialMaxSpeed, CurrentSplinePointId);
         CurrentSpeed = InitialMaxSpeed;
         TargetSpeed = InitialMaxSpeed;
         MaxSpeed = InitialMaxSpeed;
@@ -420,7 +426,7 @@ public class AiState
     private float LaneSpeedOffset(int pointId)
     {
         var aiParams = _configuration.Extra.AiParams;
-        if (AccEnabled && aiParams.Acc.LaneSpeedGradient && !aiParams.TwoWayTraffic)
+        if (AccEnabled && aiParams.Acc.LaneSpeedGradient && (!aiParams.TwoWayTraffic || aiParams.Acc.LaneSpeedGradientTwoWay))
             return aiParams.RightLaneOffsetMs * GetLaneSpeedFraction(pointId);
 
         return _spline.Points[pointId].LeftId >= 0 ? aiParams.RightLaneOffsetMs : 0;
@@ -433,10 +439,52 @@ public class AiState
         int index = lanes.IndexOf(pointId);
         if (lanes.Length <= 1 || index < 0) return 0;
 
-        if (_configuration.Extra.AiParams.Acc.LaneSpeedFractions.TryGetValue(lanes.Length, out var fractions) && fractions.Count == lanes.Length)
-            return fractions[index];
+        int count = lanes.Length;
+        if (_configuration.Extra.AiParams.TwoWayTraffic)
+        {
+            var forward = _spline.Operations.GetForwardVector(pointId);
+            int own = index;
+            count = 0;
+            for (int i = 0; i < lanes.Length; i++)
+            {
+                if (i != own && Vector3.Dot(_spline.Operations.GetForwardVector(lanes[i]), forward) <= 0) continue;
+                if (i == own) index = count;
+                count++;
+            }
+        }
 
-        return (float)index / (lanes.Length - 1);
+        return AiLaneSpeed.Fraction(index, count, _configuration.Extra.AiParams.Acc.LaneSpeedFractions);
+    }
+
+    // Headlights in tunnels, each car a little earlier or later
+    private readonly AiTunnels? _tunnels;
+    private TunnelLights _tunnelLights;
+    private float _tunnelLightsVariation;
+
+    // Desired speed without the offset of the lane the car is in
+    private float _laneFreeSpeed;
+
+    // Offset of the lane, on its way to the one of a new lane
+    private float _laneOffset;
+    private float _lastAccAcceleration;
+    private long _lastAccUpdate;
+
+    /// <summary>The desired speed moves with the car to its new lane (Acc.SpeedFollowsLane), gently (Acc.LaneSpeedChangeMs2)</summary>
+    private void UpdateLaneSpeed(int pointId, float seconds)
+    {
+        var acc = _configuration.Extra.AiParams.Acc;
+        if (!AccEnabled || !acc.SpeedFollowsLane) return;
+        _laneOffset = AiLaneSpeed.Approach(_laneOffset, LaneSpeedOffset(pointId), acc.LaneSpeedChangeMs2, seconds);
+        // A heavy vehicle moving back gets slower as gently as it got faster
+        float limit = CapHeavySpeed(MathF.Max(1, _laneFreeSpeed + _laneOffset), pointId);
+        InitialMaxSpeed = limit >= InitialMaxSpeed ? limit : AiLaneSpeed.Approach(InitialMaxSpeed, limit, acc.LaneSpeedChangeMs2, seconds);
+    }
+
+    private float CapHeavySpeed(float speed, int pointId)
+    {
+        var acc = _configuration.Extra.AiParams.Acc;
+        if (!AccEnabled || !AiLaneSpeed.IsHeavy(EntryCar.Model, acc.HeavyModels)) return speed;
+        return AiLaneSpeed.CapHeavy(speed, GetLaneSpeedFraction(pointId), acc.HeavyMaxSpeedKph / 3.6f, acc.HeavyMaxPassingSpeedKph / 3.6f);
     }
 
     private static float RandomRange(float min, float max) => min + Random.Shared.NextSingle() * (max - min);
@@ -556,6 +604,8 @@ public class AiState
             
         CalculateTangents();
         
+        _tunnelLights.Reset(_tunnels?.Contains(pointId) == true);
+        _tunnelLightsVariation = Random.Shared.NextSingle();
         _driverType = PickDriverType();
         SetRandomSpeed();
         SetRandomColor();
@@ -1489,6 +1539,9 @@ public class AiState
         var accParams = _configuration.Extra.AiParams.Acc;
         float speed = CurrentSpeed;
         long now = _sessionManager.ServerTimeMilliseconds;
+        float sinceUpdate = _lastAccUpdate == 0 ? 0 : Math.Clamp((now - _lastAccUpdate) / 1000.0f, 0, 1);
+        _lastAccUpdate = now;
+        UpdateLaneSpeed(CurrentSplinePointId, sinceUpdate);
         // Pressed by a car behind: gradually faster until there is a gap to move over (DesiredSpeed)
         _onDuty = _driverType == AiDriverType.Police && _policeService.TryGetAssignment(this, out _duty);
         if (!_onDuty) _duty = default;
@@ -1711,6 +1764,9 @@ public class AiState
         }
 
         acceleration = Math.Clamp(acceleration, -EntryCar.AiDeceleration, _onDuty ? PoliceMaxAcceleration() : MathF.Max(_accMaxAcceleration, _passMaxAcceleration));
+        if (!_onDuty && _passMaxAcceleration <= 0 && speed > 0)
+            acceleration = AiLaneSpeed.LimitJerk(acceleration, _lastAccAcceleration, accParams.MaxAccelerationJerkMs3, sinceUpdate);
+        _lastAccAcceleration = acceleration;
 
         if (speed == 0)
         {
@@ -3632,6 +3688,12 @@ public class AiState
             Status.Gas = 0;
         }
         var lights = GetLights(_configuration.Extra.AiParams.EnableDaytimeLights, _weatherManager.CurrentSunPosition, _randomTwilight);
+        if (_tunnels != null)
+        {
+            var aiParams = _configuration.Extra.AiParams;
+            _tunnelLights.Update(_tunnels.Contains(CurrentSplinePointId), currentTime, aiParams.TunnelLightsOnMaxSeconds * _tunnelLightsVariation, aiParams.TunnelLightsOffMaxSeconds * (0.3f + 0.7f * _tunnelLightsVariation));
+            if (_tunnelLights.On) lights |= CarStatusFlags.LightsOn | CarStatusFlags.HighBeamsOff;
+        }
         bool jerkHorn = false;
         // Police asking a player to stop: flashes the high beam
         if (_onDuty && _duty.Phase == PursuitPhase.Requested && _sessionManager.ServerTimeMilliseconds / 250 % 2 == 0)
