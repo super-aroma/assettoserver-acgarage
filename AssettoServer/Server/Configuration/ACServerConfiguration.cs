@@ -1,4 +1,5 @@
-﻿using System;
+﻿using AssettoServer.Server.Ai.Configuration;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
@@ -226,7 +227,12 @@ public class ACServerConfiguration
             cfg.ToFile(extraCfgPath);
         }
         
-        Extra = ACExtraConfiguration.FromFile(extraCfgPath);
+        // "content~tmp": Content Manager's name for the folder while its integrity verification is off (AiSplineLocator)
+        string contentPath = Directory.Exists("content") || !Directory.Exists("content~tmp") ? "content" : "content~tmp";
+        string? trackAiParams = TrackAiDefaults.Read(Path.Join(contentPath, $"tracks/{Server.Track}/ai/config.yml"));
+        if (trackAiParams != null)
+            Log.Information("Using the traffic settings that come with the track. Values in extra_cfg.yml take precedence");
+        Extra = ACExtraConfiguration.FromFile(extraCfgPath, trackAiParams);
 
         if (Regex.IsMatch(Server.Name, @"x:\w+$"))
         {

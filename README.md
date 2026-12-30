@@ -48,6 +48,8 @@ AiParams:
     Enabled: false
 ```
 
+A track can bring its own traffic settings: lines starting with `#ai: ` in its `ai/config.yml` hold `AiParams` values, for example `#ai: PlayerRadiusMeters: 500`. They replace the defaults on that track; every value set in `extra_cfg.yml` wins over them. They are comments, so other AssettoServer versions still load the track.
+
 The server log shows what is on at startup:
 
 ```
